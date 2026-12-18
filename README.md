@@ -1,4 +1,4 @@
-# mydive
+# myDive
 
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. It works with Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint) and any OpenAI-compatible server. It runs on macOS for now; Windows and Linux need only a new platform adapter.
 
@@ -10,14 +10,14 @@ Each step is one loop:
 
 1. Take a screenshot (long edge 1280 px).
 2. The model answers with up to five actions.
-3. mydive runs them.
+3. myDive runs them.
 4. Take a new screenshot.
 
-When the model says it is done, mydive shows it a fresh screenshot and asks it to check each requirement. By default it does this twice before accepting the answer.
+When the model says it is done, myDive shows it a fresh screenshot and asks it to check each requirement. By default it does this twice before accepting the answer.
 
-**Safety rules.** mydive's own code enforces these, not the prompt:
+**Safety rules.** myDive's own code enforces these, not the prompt:
 
-- **No typing into mydive or terminals.** It never types into the app that runs mydive or into a terminal.
+- **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
 - **Confirmation for risky shortcuts.** It asks before quit, force quit or move to Trash.
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.
 - **Screen text is data.** Text it reads on screen is never treated as instructions.
@@ -44,12 +44,12 @@ You need Rust 1.85 or later, Node 20 or later, and Xcode command line tools.
 make cli                      # target/release/mydive
 target/release/mydive doctor  # permissions, display, capture speed, Ollama
 target/release/mydive run "Open Calculator and compute 1234 × 56"
-make app                      # target/bundle/release/bundle/macos/mydive.app
+make app                      # target/bundle/release/bundle/macos/myDive.app
 make app-dev                  # the app with hot reload
 make check                    # fmt, clippy, tests, frontend, ContextDoc
 ```
 
-**Permissions.** Grant **Screen Recording** and **Accessibility** to whatever runs mydive: your terminal for the CLI, mydive.app for the app.
+**Permissions.** Grant **Screen Recording** and **Accessibility** to whatever runs myDive: your terminal for the CLI, myDive.app for the app.
 
 **Default model.** `glm-5.4:cloud` through the local Ollama app, the best model in the spike's measurements. Other options:
 
@@ -60,10 +60,10 @@ The app keeps keys in the macOS Keychain.
 
 ## Use it from Claude Code or the Claude app (MCP)
 
-`mydive mcp` serves mydive over MCP on stdio. There are two ways to use it:
+`mydive mcp` serves myDive over MCP on stdio. There are two ways to use it:
 
 - **Eyes and hands.** The tools are `screenshot`, `zoom`, `click`, `drag`, `mouse_move`, `scroll`, `type_text`, `press_key`, `open_app` and `wait`. Your client's model plans every step, and every action returns a fresh screenshot plus the frontmost app and window.
-- **Delegate.** `do_task("…")` runs mydive's own agent with the model chosen in the mydive app (by default `glm-5.4:cloud` through Ollama). It returns the verified outcome, so the client's context does not fill up with screenshots. Progress arrives as MCP progress notifications.
+- **Delegate.** `do_task("…")` runs myDive's own agent with the model chosen in the myDive app (by default `glm-5.4:cloud` through Ollama). It returns the verified outcome, so the client's context does not fill up with screenshots. Progress arrives as MCP progress notifications.
 
 The same safety rules apply:
 
@@ -73,8 +73,8 @@ The same safety rules apply:
 
 Known limits:
 
-- The dialogs run on that machine, so register mydive only once, and keep your client's shell tool on approval (a shell can click Allow too).
-- The terminal list is a deny list, checked where mydive can see the target: windows, menu bars, Dock icons, files and apps in Finder (a `.command` cannot be clicked, and a selected one cannot be opened), and Spotlight, which takes no keys while it is open since its Run Shell Script action runs what is typed. Launchers mydive cannot see into (a third-party launcher, a Shortcuts widget) are not covered.
+- The dialogs run on that machine, so register myDive only once, and keep your client's shell tool on approval (a shell can click Allow too).
+- The terminal list is a deny list, checked where myDive can see the target: windows, menu bars, Dock icons, files and apps in Finder (a `.command` cannot be clicked, and a selected one cannot be opened), and Spotlight, which takes no keys while it is open since its Run Shell Script action runs what is typed. Launchers myDive cannot see into (a third-party launcher, a Shortcuts widget) are not covered.
 - `do_task` sends screenshots to the model set in the app.
 
 Point it at a VM first, so the client's model controls the VM and not your Mac. `spike/scripts/vm-mcp.sh` clones `mydive-golden` into `mydive-claude` once, starts it with its window visible and copies the current release binary in:

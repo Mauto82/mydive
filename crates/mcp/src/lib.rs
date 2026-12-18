@@ -245,7 +245,7 @@ impl Pause {
 
     fn question(&self) -> String {
         format!(
-            "mydive stopped because {}.\n\nLet it continue using the mouse and keyboard?",
+            "myDive stopped because {}.\n\nLet it continue using the mouse and keyboard?",
             self.cause
         )
     }

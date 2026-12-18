@@ -1,6 +1,6 @@
-# Blog notes: building mydive in two days
+# Blog notes: building myDive in two days
 
-Material for a blog post about mydive. The numbers come from `docs/experiments.md` (section
+Material for a blog post about myDive. The numbers come from `docs/experiments.md` (section
 numbers in brackets, e.g. [§16]). Media lives outside the repo, in `~/Developer/mydive-media/`
 (see its README). Everything shown in media was recorded in disposable macOS VMs.
 
@@ -17,7 +17,7 @@ numbers in brackets, e.g. [§16]). Media lives outside the repo, in `~/Developer
 | Dec 18, 09:59 | Rust core + Tauri app MVP committed; Rust agent matches the spike | [§18–19], commit 87aa839 |
 | Dec 18, 12:54 | MCP server, then red-teamed by the ContextDoc agents: six safety claims broken and fixed | [§20], commit 04b6fe1 |
 | Dec 18, afternoon | Suites again (no regression), JPEG A/B, the `.txt.txt` rename fix | [§21–23], commit c259b32 |
-| Dec 18, 16:46 | Claude drives mydive over MCP (no API key needed, no Ollama credits) | [§24], commit b1aeb0e |
+| Dec 18, 16:46 | Claude drives myDive over MCP (no API key needed, no Ollama credits) | [§24], commit b1aeb0e |
 | Dec 18, 16:00–16:20 | Blog media recorded with Claude through MCP in a 1920×1080 VM | [§25] |
 | Dec 18, evening | Resume dialog names the real cause, exact-text check for "type: …", no restored windows in the MCP clones | [§26] |
 
@@ -46,7 +46,7 @@ bigger model or richer perception.
 
 1. **The first run typed into the wrong window.** The local model's keystrokes went to whatever
    app was in front: my terminal and the Claude chat [§1]. That is why every later run happens in
-   a throwaway VM, and why mydive refuses to type into its own host app or into any terminal.
+   a throwaway VM, and why myDive refuses to type into its own host app or into any terminal.
 2. **"It can't copy and paste" was three harness bugs** [§14]: a clipboard restore racing the
    paste, modifier keys lost on `shift+Down`, and keys sent to Open panels 0.3 s before they
    accept input. Fixing them took copy-between-docs from 0/2 to 2/2.
@@ -76,7 +76,7 @@ bigger model or richer perception.
     triple click did not select the Seats number and "3" became "13", the exact lesson glm-5.4 had
     written for itself in §15. Claude caught it at the next look.
 13. **No API key, so Claude drives through MCP** [§24]: a managed company account has no API
-    credits, so mydive became an MCP server and Claude Code became the model.
+    credits, so myDive became an MCP server and Claude Code became the model.
 14. **The dialog that blamed the user's mouse** [§26]: after a Deny, the resume question said
     "it stopped because you moved the mouse". One fixed text for two causes; the pause now
     remembers why it happened.
@@ -91,7 +91,7 @@ All paths are relative to `~/Developer/mydive-media/`. Details in that folder's 
 |---|---|---|
 | `screens/app-run-e2e/01…07` | The Tauri app running real tasks with glm-5.4 (1024×768 VM): task window, HUD while checking the result, Done after 4 steps, a run stopped by the user, the HUD asking before ⌘Q, "Stopped: not allowed" | [§19] |
 | `screens/app-2026-12-18/01…04` | Settings (Ollama, provider menu, OpenRouter with the EU-only switch and the keychain key field, screenshot format) and the empty History, at 1920×1080 | product tour |
-| `screens/app-2026-12-18/05-doctor-…` | `mydive doctor` in Terminal: permissions MISSING because macOS grants them to the terminal, not to mydive | [§25] |
+| `screens/app-2026-12-18/05-doctor-…` | `mydive doctor` in Terminal: permissions MISSING because macOS grants them to the terminal, not to myDive | [§25] |
 | `screens/mcp/01-confirm-…` | The confirmation dialog for ⌘Q, driven over MCP | [§20], [§25] |
 | `screens/mcp/02…03` | The "13 seats" mistake and the fix | anecdote 12 |
 | `screens/mcp/04-finder-…` | "New Folder With Items" with the three PDFs | [§25] |

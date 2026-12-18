@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "mydive",
+  "productName": "myDive",
   "version": "0.1.0",
   "identifier": "org.mydive.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "mydive",
+        "title": "myDive",
         "url": "index.html",
         "width": 600,
         "height": 720,
@@ -22,7 +22,7 @@
       },
       {
         "label": "hud",
-        "title": "mydive",
+        "title": "myDive",
         "url": "hud.html",
         "width": 360,
         "height": 176,

@@ -971,7 +971,7 @@ impl DialogConfirmer {
         let text: String = text.replace(['"', '\\'], "'").chars().take(1200).collect();
         let text = text.replace('\n', "\\n");
         let script = format!(
-            "display dialog \"{text}\" with title \"mydive\" \
+            "display dialog \"{text}\" with title \"myDive\" \
              buttons {{\"Deny\", \"Allow\"}} default button \"Deny\" giving up after 60"
         );
         Command::new("osascript")
@@ -984,7 +984,7 @@ impl DialogConfirmer {
 
 impl Confirmer for DialogConfirmer {
     fn confirm(&self, what: &str) -> bool {
-        Self::dialog(&format!("mydive wants to run:\n\n{what}"))
+        Self::dialog(&format!("myDive wants to run:\n\n{what}"))
     }
 
     fn ask(&self, question: &str) -> bool {

@@ -1,4 +1,4 @@
-# mydive — Analisi di fattibilità
+# myDive — Analisi di fattibilità
 
 *17 dicembre 2026*
 
@@ -112,18 +112,18 @@ Ogni passo invia uno screenshot di tutto lo schermo al modello: dove viene elabo
 
 - **OpenRouter** (azienda statunitense) offre `eu.openrouter.ai`: le richieste vengono elaborate e instradate solo verso server in UE/SEE, Regno Unito e Svizzera. Limiti: solo piani Business/Enterprise, non tutti i modelli sono disponibili in regione, la residenza copre il contenuto delle richieste e non i dati dell'account. Disponibile un DPA con clausole contrattuali standard e un'appendice per l'elaborazione solo in UE, da richiedere per iscritto.
 - **Alternative**: Mistral (azienda francese, hosting in UE); Claude tramite AWS Bedrock o Google Vertex in una regione europea; modelli locali via Ollama, l'unica opzione in cui gli screenshot non lasciano il computer.
-- L'app mostra per ogni provider dove vengono elaborati i dati e permette di limitarsi ai provider in UE. La conformità resta una valutazione di chi usa l'app (il titolare del trattamento): mydive dà gli strumenti, non la garanzia.
+- L'app mostra per ogni provider dove vengono elaborati i dati e permette di limitarsi ai provider in UE. La conformità resta una valutazione di chi usa l'app (il titolare del trattamento): myDive dà gli strumenti, non la garanzia.
 
-### mydive come server MCP
+### myDive come server MCP
 
-mydive espone le sue funzioni via MCP, così Claude Code, l'app Claude e altri client MCP possono usarlo. Due modalità:
+myDive espone le sue funzioni via MCP, così Claude Code, l'app Claude e altri client MCP possono usarlo. Due modalità:
 
-- **Occhi e mani**: strumenti a basso livello (`screenshot`, `click`, `type`, `key`, `open_app`, `ax_tree`, `click_element`). Ragiona il modello del client; mydive esegue applicando le sue protezioni.
-- **Delegato**: un solo strumento, `do_task(obiettivo)`. mydive esegue l'intero ciclo con un modello veloce ed economico e restituisce un riepilogo con l'esito verificato. Il client non riempie il suo contesto di screenshot.
+- **Occhi e mani**: strumenti a basso livello (`screenshot`, `click`, `type`, `key`, `open_app`, `ax_tree`, `click_element`). Ragiona il modello del client; myDive esegue applicando le sue protezioni.
+- **Delegato**: un solo strumento, `do_task(obiettivo)`. myDive esegue l'intero ciclo con un modello veloce ed economico e restituisce un riepilogo con l'esito verificato. Il client non riempie il suo contesto di screenshot.
 
 Note:
-- Claude Code e l'app Claude hanno già un computer use proprio. Il valore di mydive come MCP: open source, multipiattaforma, qualsiasi modello, e il delegato economico.
-- Le protezioni restano lato mydive: l'app del client MCP conta come "app ospite" (niente tasti inviati lì), le azioni rischiose chiedono conferma all'utente tramite MCP elicitation, il movimento del mouse interrompe.
+- Claude Code e l'app Claude hanno già un computer use proprio. Il valore di myDive come MCP: open source, multipiattaforma, qualsiasi modello, e il delegato economico.
+- Le protezioni restano lato myDive: l'app del client MCP conta come "app ospite" (niente tasti inviati lì), le azioni rischiose chiedono conferma all'utente tramite MCP elicitation, il movimento del mouse interrompe.
 - Rust: SDK MCP ufficiale (`rmcp`), trasporto stdio.
 
 ### Voce
@@ -161,7 +161,7 @@ Note:
 |---|---|---|
 | **0. Spike** (1–2 settimane) | Script Python su Mac: screenshot → Claude computer use → azione; poi lo stesso con Ollama + Qwen-VL. Misura di latenza e successo su 10 task di prova | Numeri reali al posto delle stime del §4; decisione go/no-go |
 | **1. MVP macOS** (prima versione 18/12/2026, manca Anthropic) | Tauri + core Rust, trait provider (Anthropic + Ollama + OpenRouter), impostazioni in SQLite e chiavi nel Portachiavi, cattura + input, comandi via testo, kill switch e conferme | App firmata e utilizzabile |
-| **1b. Server MCP** | Interfaccia MCP sul core: strumenti "occhi e mani" e `do_task` | mydive usabile da Claude Code e dall'app Claude |
+| **1b. Server MCP** | Interfaccia MCP sul core: strumenti "occhi e mani" e `do_task` | myDive usabile da Claude Code e dall'app Claude |
 | **2. Percezione ibrida** | Albero AX, tool `click_element`, screenshot solo sui cambiamenti | Latenza dimezzata o meglio, click più precisi |
 | **3. Voce + overlay** | whisper.cpp, TTS, overlay che evidenzia i target, push-to-talk | UX vicina a Skydive |
 | **4. Windows** | Adattatori Graphics Capture, SendInput, UI Automation | |

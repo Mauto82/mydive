@@ -425,7 +425,7 @@ fn doctor(ollama_host: &str) -> Result<()> {
     );
     if !p.accessibility || !p.screen_recording {
         println!(
-            "  grant them in System Settings > Privacy & Security to the app that runs mydive (your terminal), then restart it"
+            "  grant them in System Settings > Privacy & Security to the app that runs myDive (your terminal), then restart it"
         );
     }
     let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());

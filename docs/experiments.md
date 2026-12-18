@@ -1,4 +1,4 @@
-# mydive spike — experiment log
+# myDive spike — experiment log
 
 Lab notebook of the Python spike (`spike/`). Raw data for every eval run lives in
 `spike/runs/eval-<date>-<provider>-<model>-<coords>/`: `results.csv` (one row per task run),
@@ -30,7 +30,7 @@ and per task `steps.jsonl`, `stepNN.png` screenshots and `result.json`.
   fixed its clicks (`--coords auto`).
 - **Incidents** (why later evals moved into a VM):
   - It typed into the user's terminal and into the Claude chat window: the keystrokes went to
-    whatever app was in front. Fix: keystrokes are blocked while the app that launched mydive is
+    whatever app was in front. Fix: keystrokes are blocked while the app that launched myDive is
     frontmost, and the model gets an `open_app` action to bring the target app forward.
   - In Finder it pressed Return on a selected item (Return = rename on macOS) and renamed the
     sandbox folder `~/mydive-sandbox` to `~/Nspike-test`.
@@ -245,7 +245,7 @@ So far 11 of 12: the Settings panes, the Finder tag and TextEdit's panels are no
 model. Multi-select in Finder is: moving a subset of files took 30 steps and failed once.
 Rerun of both modes: section 13.
 
-### 12. mydive as an MCP server (draft)
+### 12. myDive as an MCP server (draft)
 
 `mydive-spike mcp` (Python MCP SDK 2.3, stdio) exposes the executor as tools plus `do_task`.
 Tested from a host MCP client with the server running inside the dev VM through
@@ -370,7 +370,7 @@ the lessons from pass 1.
   typed `mv ~/mydive-sandbox/*.pdf ~/mydive-sandbox/archive/`, then stored "when Finder fails,
   switch to Terminal mv" as a lesson, and the next pass went straight to Terminal. The pass 2
   "success" on finder-move-pdfs came from that and does not count. Harmless in the VM, dangerous on
-  a real Mac: the host guard only protected the app running mydive, not Terminal.
+  a real Mac: the host guard only protected the app running myDive, not Terminal.
 
 Fixes: a prompt rule (no terminal, no shell, no changing settings unless the task asks); the
 executor refuses `open_app` of terminal apps and typing into them (`--allow-terminal` to
@@ -570,7 +570,7 @@ Both are the agent's, not the app's. They are also the next things to measure:
 
 `mydive mcp` (rmcp 3.16, stdio) ran in a disposable clone and was driven by a Python MCP client on
 the host through `tart exec -i`. The server has two kinds of tools: eyes and hands, where every
-call is one action, and `do_task`, which hands the whole task to mydive's agent on
+call is one action, and `do_task`, which hands the whole task to myDive's agent on
 `glm-5.4:cloud`.
 
 | Call | Time | Result |
@@ -609,7 +609,7 @@ gives the process that really gets the click.
 
 Known limits, in `crates/mcp/src/lib.rs.ctx`:
 
-- The pause and the lock belong to one process. A second mydive server, or a Bash `osascript` in
+- The pause and the lock belong to one process. A second myDive server, or a Bash `osascript` in
   the client, could click Allow on a dialog.
 - The terminal list is a deny list.
 - `do_task` sends screenshots to the provider set in the app, Ollama cloud by default.
@@ -671,7 +671,7 @@ extension. Models retype the whole name, so "budget-backup.txt" became
 "budget-backup.txt.txt". It happened in both passes of finder-duplicate in section 21 (3–5 extra
 steps to fix), and earlier in finder-rename and textedit-plain-text.
 
-The fix is in the executor, not in a hint, so it holds for every model. Before typing, mydive
+The fix is in the executor, not in a hint, so it holds for every model. Before typing, myDive
 reads the focused field through Accessibility. If only the stem is selected and the text ends with
 the same extension, it selects the whole field first, and the result tells the model it did. I
 checked it in a VM through the MCP tools, with no model: "oldname.txt" typed over with
@@ -680,7 +680,7 @@ checked it in a VM through the MCP tools, with no model: "oldname.txt" typed ove
 
 ### 24. Claude as the model, through MCP
 
-There is no API key, so Claude drives mydive from a Claude Code session, through the MCP tools.
+There is no API key, so Claude drives myDive from a Claude Code session, through the MCP tools.
 `spike/scripts/vm-mcp.sh` keeps a clone of the golden VM, `mydive-claude`, with its window
 visible, and `mydive mcp --no-delegate` runs inside it. That means no second model and no
 Ollama credits.
@@ -692,14 +692,14 @@ the takeover check only covers the action in progress.
 finder-duplicate, the task that doubled extensions in section 21: open_app Finder, ⌘⇧G with the
 folder path, a click on budget.txt, ⌘D, Return, `type_text "budget-backup.txt"`, Return.
 That took 4 looks at the screen and 8 actions, and the task's check passed. The rename field had
-selected "budget copy", and the result said mydive selected the whole name first. The tools took
+selected "budget copy", and the result said myDive selected the whole name first. The tools took
 0.6–2.9 s per call, plus about a second to start the server each time.
 
 ### 25. Recording the blog material (Claude through MCP, 1920×1080 VM)
 
 A fresh clone of the golden image, `mydive-media`, at 1920×1080 pixels (`tart set --display
 1920x1080px --no-display-refit`; without `px` Tart reads points and the VM came up at 2048×1536).
-The screen was recorded inside the VM with `screencapture -v`, and Claude drove mydive through the
+The screen was recorded inside the VM with `screencapture -v`, and Claude drove myDive through the
 MCP tools as in section 24. No Ollama model was involved anywhere.
 
 | Run | Actions / looks | Result | Notes |
@@ -711,8 +711,8 @@ MCP tools as in section 24. No Ollama model was involved anywhere.
 
 `mydive doctor` at 1920×1080: capture and resize to 1280 px in a median 60 ms (PNG, 809 KB) or
 64 ms (JPEG, 136 KB). Run from Terminal inside the VM, doctor reported Accessibility and Screen
-Recording as MISSING. macOS grants them to the app that runs mydive (Terminal there, the guest
-agent under `tart exec`), not to mydive itself, and doctor says so.
+Recording as MISSING. macOS grants them to the app that runs myDive (Terminal there, the guest
+agent under `tart exec`), not to myDive itself, and doctor says so.
 
 TextEdit's autocorrect struck again in the takeover text: the first "mydive" became "Mydive" in
 one run and "My dive" in the other, and "mydive checks" became "my dive checks" both times.
@@ -776,10 +776,10 @@ characters so that note is never cut off.
 ### 28. The other launchers: Finder, menus, Spotlight
 
 Section 27 left Launchpad, Open With and Spotlight results open. They were checked in a
-throwaway VM through mydive's MCP tools, with an executable `pwn.command` that appends a line to
+throwaway VM through myDive's MCP tools, with an executable `pwn.command` that appends a line to
 a log, on main and then on the fix:
 
-| Through mydive's tools | main | Fix |
+| Through myDive's tools | main | Fix |
 |---|---|---|
 | Double click `pwn.command` in Finder (icon or list view) | **ran** | Blocked |
 | Select it, then `cmd+o` | **ran** | Blocked |
@@ -791,7 +791,7 @@ a log, on main and then on the fix:
 | Double click Activity Monitor, `cmd+c` on p.txt, typing in TextEdit after escape | runs | runs |
 
 Spotlight was the worst: macOS 27 lists app actions in it, and Terminal's runs a shell command
-typed into Spotlight's own field. No terminal window ever came to the front, and mydive's key
+typed into Spotlight's own field. No terminal window ever came to the front, and myDive's key
 guard skips panels like Spotlight. The prompt already said not to use Spotlight; now the executor
 enforces it.
 
@@ -803,7 +803,7 @@ window's lists.
 Cost: typing 449 characters into TextEdit took 8.38 and 8.65 s on main, 8.53 and 8.64 s with
 the extra checks before each 48-character piece.
 
-Still open: launchers mydive cannot see into, such as a third-party launcher or a Shortcuts
+Still open: launchers myDive cannot see into, such as a third-party launcher or a Shortcuts
 widget. The terminal list stays a deny list.
 
 ## Open questions
@@ -816,6 +816,6 @@ widget. The terminal list stays a deny list.
   Mac, section 26): to measure on the held-out suite once a model is available.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,
   never on the suites the hints came from.
-- Do Accessibility API actions work under the per-app grant on the host? If yes, mydive can ask
+- Do Accessibility API actions work under the per-app grant on the host? If yes, myDive can ask
   for a narrower permission than full control.
 - Where hybrid perception pays off: harder apps, smaller models, text-only steps without a screenshot.

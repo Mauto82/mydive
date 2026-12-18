@@ -383,5 +383,5 @@ pub fn run() {
             confirm_response,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running mydive");
+        .expect("error while running myDive");
 }

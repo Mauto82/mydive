@@ -8,9 +8,9 @@ tensions:
   - "focused_text reads the system-wide AXFocusedUIElement (value and AXSelectedTextRange), not the front app's: the Save panel runs in another process"
   - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
   - "opens_at and selection_opens read the AXURL of an item (Finder hands out file reference URLs, turned into paths) and ask Launch Services for its default app; an .app is its own. Only small item containers (group, cell, row, Dock item) are searched, so an empty spot in a folder does not name a file in it. keyboard_panel is a Spotlight window on screen above layer 0: system-wide AXFocusedApplication fails under tart exec, the window list does not"
-  - "host_apps walks the parent processes for .app bundles and adds mydive's own executable, so a development build outside a bundle is protected too"
-  - "Permissions belong to the responsible process: the terminal for the CLI, mydive.app for the app, tart-guest-agent in the eval VMs"
-  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (mydive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"
+  - "host_apps walks the parent processes for .app bundles and adds myDive's own executable, so a development build outside a bundle is protected too"
+  - "Permissions belong to the responsible process: the terminal for the CLI, myDive.app for the app, tart-guest-agent in the eval VMs"
+  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (myDive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"
 
 conceptualTests:
   - name: "Typing is layout independent"

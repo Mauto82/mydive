@@ -1,6 +1,6 @@
 [package]
 name = "mydive-app"
-description = "mydive desktop app (Tauri)"
+description = "myDive desktop app (Tauri)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
