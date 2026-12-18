@@ -6,10 +6,10 @@ tensions:
   - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"
   - "front_app is the owner of the frontmost layer-0 window: panels such as Spotlight sit above layer 0, so the app underneath is reported"
   - "focused_text reads the system-wide AXFocusedUIElement (value and AXSelectedTextRange), not the front app's: the Save panel runs in another process"
-  - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
+  - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used. On the Dock it reads the icon's AXURL (else its AXTitle as Name.app), so the guard sees the app a click or a drop would open"
   - "host_apps walks the parent processes for .app bundles and adds mydive's own executable, so a development build outside a bundle is protected too"
   - "Permissions belong to the responsible process: the terminal for the CLI, mydive.app for the app, tart-guest-agent in the eval VMs"
-  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (mydive wants to run: ...), ask shows the question as written"
+  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (mydive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"
 
 conceptualTests:
   - name: "Typing is layout independent"

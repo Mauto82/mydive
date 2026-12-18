@@ -67,11 +67,15 @@ The app keeps keys in the macOS Keychain.
 
 The same safety rules apply:
 
-- **Guards:** no clicks or keystrokes into the client app, a terminal or a script runner.
+- **Guards:** no clicks or keystrokes into the client app, a terminal or a script runner. A Dock icon counts as the app it opens, so no click on Terminal's icon and no file dropped on it (an executable `.command` dropped there runs).
 - **Risky shortcuts:** a dialog on that machine asks before them.
 - **Mouse takeover:** moving the mouse between two actions stops the agent, and the server stays paused until you allow it to go on. A no to that question, or to a risky shortcut, is final until you restart the server.
 
-Limits: the dialogs run on that machine, so register mydive only once, and keep your client's shell tool on approval (a shell can click Allow too). `do_task` sends screenshots to the model set in the app.
+Known limits:
+
+- The dialogs run on that machine, so register mydive only once, and keep your client's shell tool on approval (a shell can click Allow too).
+- The terminal list is a deny list, and it is checked where mydive can see the target: windows, menu bars and Dock icons. Other ways to launch an app or open a file with it (Launchpad, Finder's Open With menu, a Spotlight result) are not covered.
+- `do_task` sends screenshots to the model set in the app.
 
 Point it at a VM first, so the client's model controls the VM and not your Mac. `spike/scripts/vm-mcp.sh` clones `mydive-golden` into `mydive-claude` once, starts it with its window visible and copies the current release binary in:
 

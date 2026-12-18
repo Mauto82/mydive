@@ -743,6 +743,36 @@ opened only "Untitled" (checked in a throwaway clone). The clones made by `vm-mc
 the file. On a real Mac, apps restoring their windows is normal, so the model still has to check
 the window title before typing. That is a prompt change, and it waits for a held-out run.
 
+### 27. Review of the MCP server: four fixes
+
+A review of the merged MCP server found four problems. All four are fixed, with a test each.
+
+**Cancelling a queued call stopped the running one.** Every call shares one stop flag, and
+each call's watcher set it as soon as its request was cancelled, even while the call was still
+waiting for the desktop lock. Now a call may set the flag only while it holds the desktop. Test:
+type_text of 240 characters with a slow fake app, a screenshot queued behind it and cancelled.
+The typing finishes and every character arrives; with the old watcher it fails.
+
+**The resume dialog's cause:** section 26.
+
+**The Dock was a way into Terminal.** The click guard asks who gets a point. For Dock icons that
+is the Dock, so both of these passed. Checked in a throwaway VM through the MCP tools:
+
+| Through `click` / `drag` | Before | After |
+|---|---|---|
+| Click on Terminal's Dock icon | Terminal launched | Blocked |
+| Drag a non-executable `pwn.sh` onto it | Terminal came up and tried to run it; macOS refused (no execute permission) | Blocked |
+| Drag an executable `pwn.command` onto it | **it ran** (`/tmp/pwned-cmd` created) | Blocked, nothing created |
+| Click on TextEdit's Dock icon | runs | runs |
+
+On the Dock, `app_at` now reads the icon's AXURL (else its title), so the guard sees the app the
+icon opens; both ends of a drag were already checked. Other launchers (Launchpad, Open With,
+Spotlight results) are not covered, which the README now lists under known limits.
+
+**Typed text in the confirmation.** The dialog showed 200 of up to 5000 characters with no sign
+of the rest. It now adds "(+N more characters)", and the native dialog keeps up to 1200
+characters so that note is never cut off.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to

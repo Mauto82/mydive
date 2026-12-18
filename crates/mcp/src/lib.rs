@@ -475,18 +475,29 @@ impl MydiveServer {
     {
         let desktop = self.desktop.clone();
         let stop = self.stop.clone();
+        // The stop flag is shared by every call: only the call that holds the desktop may set it,
+        // or cancelling a call still queued for the lock would stop the one running.
+        let owns = Arc::new(AtomicBool::new(false));
         let watcher = tokio::spawn({
             let stop = stop.clone();
+            let owns = owns.clone();
             let ct = ct.clone();
             async move {
                 ct.cancelled().await;
-                stop.store(true, Ordering::Relaxed);
+                if owns.load(Ordering::SeqCst) {
+                    stop.store(true, Ordering::SeqCst);
+                }
             }
         });
         let out = tokio::task::spawn_blocking(move || {
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
-            stop.store(ct.is_cancelled(), Ordering::Relaxed);
-            f(&mut d)
+            // owns before reading the token: a cancel that lands in between is seen by the
+            // watcher or by this read.
+            owns.store(true, Ordering::SeqCst);
+            stop.store(ct.is_cancelled(), Ordering::SeqCst);
+            let out = f(&mut d);
+            owns.store(false, Ordering::SeqCst);
+            out
         })
         .await;
         watcher.abort();

@@ -14,8 +14,10 @@ use mydive_core::{
     Provider, RunOptions, Shot, TakeoverMode, WindowSig,
 };
 use mydive_mcp::{Config, Delegate, MydiveServer, ProviderFactory};
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
-use rmcp::service::RunningService;
+use rmcp::model::{
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientRequest, ContentBlock,
+};
+use rmcp::service::{PeerRequestOptions, RunningService};
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{Value, json};
 
@@ -32,6 +34,10 @@ struct Fake {
     terminal_on_return: bool,
     /// The focused text field: value and selected range.
     focused: Mutex<Option<(String, (usize, usize))>>,
+    /// How long each type_text call takes (a slow app).
+    type_delay: Duration,
+    /// A Dock along the bottom: points at or below this y are on an icon of this app.
+    dock: Option<(f64, String)>,
 }
 
 impl Fake {
@@ -84,6 +90,7 @@ impl Platform for Fake {
         Ok(())
     }
     fn type_text(&self, text: &str) -> Result<()> {
+        std::thread::sleep(self.type_delay);
         self.log(format!("type {text}"));
         if self.terminal_on_return && text == "\n" {
             *self.front.lock().unwrap() =
@@ -94,8 +101,11 @@ impl Platform for Fake {
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         self.focused.lock().unwrap().clone()
     }
-    fn app_at(&self, _: f64, _: f64) -> Option<String> {
-        self.at_point.lock().unwrap().clone()
+    fn app_at(&self, _: f64, y: f64) -> Option<String> {
+        match &self.dock {
+            Some((top, app)) if y >= *top => Some(app.clone()),
+            _ => self.at_point.lock().unwrap().clone(),
+        }
     }
     fn open_app(&self, name: &str) -> Result<()> {
         *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
@@ -698,4 +708,72 @@ async fn renaming_does_not_double_the_extension() {
             .count(),
         1
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_queued_call_does_not_stop_the_running_one() {
+    let fake = Fake {
+        type_delay: Duration::from_millis(120),
+        ..Fake::default()
+    };
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    // About 240 characters: five pieces of 48, 0.6 s of typing.
+    let long = "The quick brown fox jumps over the lazy dog. ".repeat(5) + "End.";
+    let queued_then_cancelled = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let request = ClientRequest::CallToolRequest(CallToolRequest::new(
+            CallToolRequestParams::new("screenshot"),
+        ));
+        let handle = s
+            .client
+            .send_cancellable_request(request, PeerRequestOptions::no_options())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        handle.cancel(Some("test".into())).await.unwrap();
+    };
+    let (r, ()) = tokio::join!(
+        call(&s, "type_text", json!({ "text": long })),
+        queued_then_cancelled
+    );
+    assert!(!is_error(&r), "{}", text(&r));
+    let typed: String = s
+        .fake
+        .calls()
+        .iter()
+        .filter_map(|c| c.strip_prefix("type "))
+        .collect();
+    assert_eq!(typed, long);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_clicks_or_drops_on_a_terminal_in_the_dock() {
+    // The fake screen is 1600x1000 pt (1280x800 for the model): from y 760 pt the Dock icon is Terminal's.
+    let fake = Fake {
+        dock: Some((760.0, "/System/Applications/Utilities/Terminal.app".into())),
+        ..Fake::default()
+    };
+    *fake.at_point.lock().unwrap() = Some("/System/Library/CoreServices/Finder.app".into());
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "Finder"})).await;
+    let r = call(&s, "click", json!({"x": 640, "y": 780})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    // A file dragged from a Finder window onto the icon opens in Terminal: refused too.
+    let r = call(
+        &s,
+        "drag",
+        json!({"from_x": 300, "from_y": 200, "to_x": 640, "to_y": 780}),
+    )
+    .await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    assert!(
+        s.fake
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("click") && !c.starts_with("drag"))
+    );
+    // Inside the Finder window, clicks still run.
+    let r = call(&s, "click", json!({"x": 300, "y": 200})).await;
+    assert!(!is_error(&r), "{}", text(&r));
 }
