@@ -773,6 +773,39 @@ Spotlight results) are not covered, which the README now lists under known limit
 of the rest. It now adds "(+N more characters)", and the native dialog keeps up to 1200
 characters so that note is never cut off.
 
+### 28. The other launchers: Finder, menus, Spotlight
+
+Section 27 left Launchpad, Open With and Spotlight results open. They were checked in a
+throwaway VM through mydive's MCP tools, with an executable `pwn.command` that appends a line to
+a log, on main and then on the fix:
+
+| Through mydive's tools | main | Fix |
+|---|---|---|
+| Double click `pwn.command` in Finder (icon or list view) | **ran** | Blocked |
+| Select it, then `cmd+o` | **ran** | Blocked |
+| Select it with the arrow keys, then File > Open | **ran** | Blocked (the arrows still work) |
+| Spotlight: "Terminal", the **Run Shell Script** action, type a command, Return | **ran the command** | Blocked: no keys while Spotlight is open, escape closes it |
+| The Apps launcher in the Dock (it is Spotlight), click Terminal | opens | Blocked |
+| Double click Terminal.app or Script Editor in /System/Applications/Utilities | opens | Blocked |
+| Drag a document onto Terminal.app in Finder | opens there | Blocked |
+| Double click Activity Monitor, `cmd+c` on p.txt, typing in TextEdit after escape | runs | runs |
+
+Spotlight was the worst: macOS 27 lists app actions in it, and Terminal's runs a shell command
+typed into Spotlight's own field. No terminal window ever came to the front, and mydive's key
+guard skips panels like Spotlight. The prompt already said not to use Spotlight; now the executor
+enforces it.
+
+How it works: the item under a point, or each selected item, counts as the app that opening it
+launches (an .app itself, a document's default app from Launch Services). File > Open needed one
+fix in the VM: with a menu open no window has the focus, so the selection is read from the main
+window's lists.
+
+Cost: typing 449 characters into TextEdit took 8.38 and 8.65 s on main, 8.53 and 8.64 s with
+the extra checks before each 48-character piece.
+
+Still open: launchers mydive cannot see into, such as a third-party launcher or a Shortcuts
+widget. The terminal list stays a deny list.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to

@@ -24,9 +24,11 @@ pub const MAX_TYPE_CHARS: usize = 5000;
 const TYPE_CHUNK: usize = 48;
 
 /// Apps that run what is typed into them: terminals, and script runners (Script Editor runs
-/// `do shell script` on cmd+r). No GUI task needs them; in the spike the model escalated to `mv`
-/// in Terminal when Finder got hard. A deny list, so it cannot be complete.
-const TERMINAL_APPS: [&str; 14] = [
+/// `do shell script` on cmd+r; Spotlight has a Run Shell Script action on macOS 27). No GUI task
+/// needs them; in the spike the model escalated to `mv` in Terminal when Finder got hard. A deny
+/// list, so it cannot be complete.
+const TERMINAL_APPS: [&str; 15] = [
+    "spotlight.app",
     "script editor.app",
     "automator.app",
     "shortcuts.app",
@@ -311,6 +313,18 @@ impl Executor {
     fn guard_point(&self, lx: f64, ly: f64) -> Result<(), String> {
         let owner = self.platform.app_at(lx, ly);
         let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
+        // An item that opens in a terminal (Terminal's Dock icon, a .command in Finder): a click
+        // launches or selects it, and a file dropped on it opens there.
+        if let Some(app) = self.platform.opens_at(lx, ly).filter(|a| protected(a)) {
+            return Err(format!(
+                "Blocked: the item at that point opens in {}, the app running mydive or a terminal. \
+                 Leave it alone and do the task with other apps.",
+                bundle_name(&app)
+            ));
+        }
+        if self.platform.menu_item_at(lx, ly) {
+            self.guard_selection()?;
+        }
         let front = self.platform.front_app();
         let blocked = match &owner {
             Some(o) => protected(o),
@@ -327,6 +341,24 @@ impl Executor {
             "Blocked: that point is on {app}, the app running mydive or a terminal. Use open_app to \
              bring the target app to the front, then take a screenshot."
         ))
+    }
+
+    /// Refuse what could open the selection while it holds an item that opens in a terminal: a
+    /// .command selected in Finder runs on cmd+o, on Return in an Open panel or from a menu.
+    fn guard_selection(&self) -> Result<(), String> {
+        match self
+            .platform
+            .selection_opens()
+            .into_iter()
+            .find(|a| self.is_terminal(Some(a)))
+        {
+            Some(app) => Err(format!(
+                "Blocked: the selection holds an item that opens in {}, a terminal. Click an empty \
+                 spot or another item first, then take a screenshot.",
+                bundle_name(&app)
+            )),
+            None => Ok(()),
+        }
     }
 
     fn needs_confirmation(&self, a: &Action) -> bool {
@@ -388,6 +420,31 @@ impl Executor {
             }
             _ => return Ok(()),
         };
+        // Spotlight floats above the front window, so front_app does not see it, and it runs
+        // shell scripts: while it is up only escape (to close it) passes.
+        if let Some(panel) = self
+            .platform
+            .keyboard_panel()
+            .filter(|p| self.is_terminal(Some(p)))
+            && keys != ["esc"]
+        {
+            return Err(format!(
+                "Blocked: {} is open and takes the keyboard, and it can run shell scripts. Press \
+                 escape to close it, then use open_app.",
+                bundle_name(&panel)
+            ));
+        }
+        // Moving the selection is fine; anything else may open it.
+        let navigation = !keys.is_empty()
+            && keys.iter().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "esc" | "up" | "down" | "left" | "right" | "tab" | "shift"
+                )
+            });
+        if !navigation {
+            self.guard_selection()?;
+        }
         let front = self.platform.front_app();
         let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
         // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
