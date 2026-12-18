@@ -566,6 +566,54 @@ Both are the agent's, not the app's. They are also the next things to measure:
 - **Restored windows:** reset apps' saved state between tasks in the evals too, or tell the model to check a window's title before typing into it.
 - **The exact-text check:** see whether `type: <text>` should trigger it as well.
 
+### 20. The MCP server, end to end in a VM, then red-teamed
+
+`mydive mcp` (rmcp 3.16, stdio) ran in a disposable clone and was driven by a Python MCP client on
+the host through `tart exec -i`. The server has two kinds of tools: eyes and hands, where every
+call is one action, and `do_task`, which hands the whole task to mydive's agent on
+`glm-5.4:cloud`.
+
+| Call | Time | Result |
+|---|---|---|
+| initialize | 0.45–1.07 s | 11 tools |
+| screenshot | 0.5–0.7 s | 1024x768 image, plus the frontmost app and window |
+| open_app TextEdit / press_key / type_text | 0.7–2.5 s | each with a fresh screenshot |
+| zoom | 0.45 s | close-up, with the full screenshot's coordinates |
+| click after the user moved the mouse | 0.00 s | "Stopped: mouse moved by the user"; the server pauses |
+| next action, user answers Allow | 4.5 s (the dialog) | runs, and the action after it does not ask again |
+| cmd+q, user answers Deny | 3.6 s | refused, TextEdit still running |
+| do_task "Open Calculator and compute 12*7" | 7.1–9.8 s | done in 4 steps, 84 on the display, 6 progress notifications |
+
+**The spike's MCP draft never caught a takeover.** It started a new batch before every call, and
+starting a batch forgives earlier moves. With one action per call, the rule for batches meant no
+move was ever seen. The server now counts every move since the previous action. A first version
+forgave moves after 60 s idle, but the red team showed the problem: a user who grabs the mouse at
+59 s loses to a model that answers at 61 s. Now only moves before the first action are forgiven.
+
+**Red team.** The ContextDoc `ctx-red-team` agent attacked the safety claims in the `.ctx`
+files from the code alone, without running anything. It broke six of them.
+
+| Claim | Attack | Fix | Checked in the VM |
+|---|---|---|---|
+| no keystrokes into terminals | `open_app "Script Editor"`, type `do shell script "…"`, cmd+r | script runners (Script Editor, Automator, Shortcuts) count as terminals | Blocked |
+| same | `open_app "/System/Applications/Utilities/Terminal.app"`: the path got past the name check | a path is checked as given | Blocked |
+| same | cmd+space, then one `type_text "Terminal⏎…command⏎"`: the front app was checked once per action | text is typed in pieces of 48 characters, each Return on its own, with every check before each piece; at most 5000 characters | /tmp/pwned not created. In this VM, Spotlight takes the typed ⏎ as text, so only the unit test exercises the stop |
+| same | clicks were never guarded: Terminal in the Dock, Shell menu, Paste | no click or drag on a host app or terminal, its menu bar included | click on the Terminal window and on its menu: Blocked |
+| confirmation for risky combos | cmd+option+shift+backspace empties the Trash without Finder's prompt; matching was by exact set | a combo with all the keys of a risky one asks too | asked, Deny refused it |
+| the user stays in control | after a Deny, the model tries a menu instead; a stream of dialogs until a habitual click lands; `do_task` anchored at the user's position | a Deny pauses the server; a second no is final until restart; `do_task` checks the mouse first | the next action asked, Allow ran it |
+
+The first click guard used the window list, and in the VM it let a click on Terminal's window
+through. The Dock (layer 20) and Notification Center (layer 21) keep transparent full-screen
+windows above everything, so the window list named them for every point. Accessibility's hit test
+gives the process that really gets the click.
+
+Known limits, in `crates/mcp/src/lib.rs.ctx`:
+
+- The pause and the lock belong to one process. A second mydive server, or a Bash `osascript` in
+  the client, could click Allow on a dialog.
+- The terminal list is a deny list.
+- `do_task` sends screenshots to the provider set in the app, Ollama cloud by default.
+
 ## Open questions
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.

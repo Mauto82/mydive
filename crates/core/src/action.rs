@@ -128,7 +128,7 @@ impl Action {
                 direction,
                 amount,
             } => format!("scroll{} {direction:?} {amount}", at(p)).to_lowercase(),
-            Action::Type { text } => format!("type {:?}", truncate(text, 60)),
+            Action::Type { text } => format!("type {:?}", truncate(text, 200)),
             Action::Key { combo, repeat } if *repeat > 1 => format!("key {combo} x{repeat}"),
             Action::Key { combo, .. } => format!("key {combo}"),
             Action::HoldKey { combo, secs } => format!("hold_key {combo} {secs}s"),

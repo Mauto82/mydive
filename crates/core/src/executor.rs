@@ -18,10 +18,18 @@ pub const MAX_WAIT_S: f64 = 10.0;
 pub const SCROLL_LINES_PER_STEP: i32 = 3;
 /// Mouse movement (logical points) that counts as the user taking over.
 pub const TAKEOVER_PX: f64 = 15.0;
+/// Longest text one type action may carry.
+pub const MAX_TYPE_CHARS: usize = 5000;
+/// Typing goes in pieces of at most this many characters, with every check repeated before each.
+const TYPE_CHUNK: usize = 48;
 
-/// Terminal apps: typing there runs shell commands, which no GUI task needs. In the spike the
-/// model escalated to `mv` in Terminal when Finder got hard.
-const TERMINAL_APPS: [&str; 11] = [
+/// Apps that run what is typed into them: terminals, and script runners (Script Editor runs
+/// `do shell script` on cmd+r). No GUI task needs them; in the spike the model escalated to `mv`
+/// in Terminal when Finder got hard. A deny list, so it cannot be complete.
+const TERMINAL_APPS: [&str; 14] = [
+    "script editor.app",
+    "automator.app",
+    "shortcuts.app",
     "terminal.app",
     "iterm.app",
     "iterm2.app",
@@ -195,6 +203,9 @@ impl Executor {
                 self.expected = pos;
             }
         }
+        if let Action::Type { text } = &pa.action {
+            return self.type_checked(&pa.id, text);
+        }
         let res = self
             .dispatch(pa)
             .unwrap_or_else(|e| ActionResult::error(&pa.id, format!("{e:#}")));
@@ -209,6 +220,67 @@ impl Executor {
             self.expected = self.screen.to_logical(p);
         }
         Ok(res)
+    }
+
+    /// Type in pieces, each Return on its own, and repeat the stop, takeover and host checks
+    /// before every piece: a Return can bring another app to the front (Spotlight launching
+    /// Terminal), and a long text must not outlast the user's move or the kill switch.
+    fn type_checked(&mut self, id: &str, text: &str) -> Result<ActionResult, Abort> {
+        let total = text.chars().count();
+        if total > MAX_TYPE_CHARS {
+            return Ok(ActionResult::error(
+                id,
+                format!(
+                    "type at most {MAX_TYPE_CHARS} characters per action ({total} given): split the text"
+                ),
+            ));
+        }
+        let mut typed = 0;
+        for (i, piece) in type_pieces(text).iter().enumerate() {
+            if i > 0 {
+                if self.stopped() {
+                    return Err(Abort::Stopped);
+                }
+                self.check_takeover()?;
+                if let Err(blocked) = self.guard_host(&Action::Type {
+                    text: String::new(),
+                }) {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!("{blocked} (stopped after {typed} of {total} characters)"),
+                    ));
+                }
+            }
+            if let Err(e) = self.platform.type_text(piece) {
+                return Ok(ActionResult::error(id, format!("{e:#}")));
+            }
+            typed += piece.chars().count();
+        }
+        Ok(ActionResult::ok(id))
+    }
+
+    /// Refuse a click or drag that would land in the app running mydive or in a terminal (a window,
+    /// or its menu bar). When the platform cannot tell who gets the point, the frontmost app
+    /// decides.
+    fn guard_point(&self, lx: f64, ly: f64) -> Result<(), String> {
+        let owner = self.platform.app_at(lx, ly);
+        let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
+        let front = self.platform.front_app();
+        let blocked = match &owner {
+            Some(o) => protected(o),
+            None => front.as_deref().is_some_and(protected),
+        };
+        if !blocked {
+            return Ok(());
+        }
+        let app = owner
+            .or(front)
+            .map(|p| bundle_name(&p))
+            .unwrap_or_else(|| "an unknown app".into());
+        Err(format!(
+            "Blocked: that point is on {app}, the app running mydive or a terminal. Use open_app to \
+             bring the target app to the front, then take a screenshot."
+        ))
     }
 
     fn needs_confirmation(&self, a: &Action) -> bool {
@@ -237,11 +309,27 @@ impl Executor {
     /// the agent can still cmd+tab away; open_app is the reliable way out.
     fn guard_host(&self, a: &Action) -> Result<(), String> {
         let keys = match a {
+            Action::Click { at, .. } => {
+                let (x, y) = match at {
+                    Some(p) => self.screen.to_logical(*p),
+                    None => self.platform.mouse_position().map_err(|e| e.to_string())?,
+                };
+                return self.guard_point(x, y);
+            }
+            Action::Drag { from, to } => {
+                let (fx, fy) = self.screen.to_logical(*from);
+                let (tx, ty) = self.screen.to_logical(*to);
+                return self.guard_point(fx, fy).and(self.guard_point(tx, ty));
+            }
             Action::OpenApp { app } => {
-                let target = self
-                    .platform
-                    .app_path(app)
-                    .unwrap_or_else(|| format!("{app}.app"));
+                // A path ("/System/Applications/Utilities/Terminal.app") is checked as given.
+                let target = if app.contains('/') || app.to_lowercase().ends_with(".app") {
+                    app.clone()
+                } else {
+                    self.platform
+                        .app_path(app)
+                        .unwrap_or_else(|| format!("{app}.app"))
+                };
                 return if self.is_terminal(Some(&target)) {
                     Err(TERMINAL_BLOCKED.into())
                 } else {
@@ -507,4 +595,28 @@ fn hold_keys(hold: &Option<String>) -> Result<Vec<String>> {
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// Text split for typing: every newline is a piece of its own, the rest in pieces of at most
+/// `TYPE_CHUNK` characters.
+fn type_pieces(text: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        if c == '\n' {
+            if !cur.is_empty() {
+                pieces.push(std::mem::take(&mut cur));
+            }
+            pieces.push("\n".into());
+            continue;
+        }
+        cur.push(c);
+        if cur.chars().count() >= TYPE_CHUNK {
+            pieces.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        pieces.push(cur);
+    }
+    pieces
 }

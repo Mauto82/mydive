@@ -58,6 +58,35 @@ make check                    # fmt, clippy, tests, frontend, ContextDoc
 
 The app keeps keys in the macOS Keychain.
 
+## Use it from Claude Code or the Claude app (MCP)
+
+`mydive mcp` serves mydive over MCP on stdio. There are two ways to use it:
+
+- **Eyes and hands.** The tools are `screenshot`, `zoom`, `click`, `drag`, `mouse_move`, `scroll`, `type_text`, `press_key`, `open_app` and `wait`. Your client's model plans every step, and every action returns a fresh screenshot plus the frontmost app and window.
+- **Delegate.** `do_task("…")` runs mydive's own agent with the model chosen in the mydive app (by default `glm-5.4:cloud` through Ollama). It returns the verified outcome, so the client's context does not fill up with screenshots. Progress arrives as MCP progress notifications.
+
+The same safety rules apply:
+
+- **Guards:** no clicks or keystrokes into the client app, a terminal or a script runner.
+- **Risky shortcuts:** a dialog on that machine asks before them.
+- **Mouse takeover:** moving the mouse between two actions stops the agent, and the server stays paused until you allow it to go on. A no to that question, or to a risky shortcut, is final until you restart the server.
+
+Limits: the dialogs run on that machine, so register mydive only once, and keep your client's shell tool on approval (a shell can click Allow too). `do_task` sends screenshots to the model set in the app.
+
+Point it at a disposable VM first, so the client's model controls the VM and not your Mac:
+
+```bash
+claude mcp add mydive -- tart exec -i mydive-dev sh -c 'exec ~/bin/mydive mcp --confirm none 2>/tmp/mcp.err'
+```
+
+On your own Mac:
+
+```bash
+claude mcp add mydive -- /path/to/mydive mcp
+```
+
+The app that starts the server (your terminal, or the Claude app) needs the Screen Recording and Accessibility permissions. `mydive mcp --help` lists the options: another model for `do_task`, `--no-delegate`, `--no-screenshot-after`, `--log-dir`.
+
 ## Evaluating changes
 
 Evals run in disposable Tart VMs, never on your desktop. The tasks and their checks live in `spike/tasks*.toml`.

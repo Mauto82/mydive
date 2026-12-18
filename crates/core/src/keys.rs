@@ -95,7 +95,10 @@ pub fn opens_window(keys: &[String]) -> bool {
             .any(|k| ["o", "s", "n", "w", "p", "g", "q", ","].contains(&k.as_str()))
 }
 
-/// Combos that need a human yes in `ConfirmMode::Risky`: quitting, force quit, moving to Trash.
+/// Combos that need a human yes in `ConfirmMode::Risky`: quitting, logging out, force quit,
+/// moving to Trash, emptying it. A combo is risky when it holds all the keys of one of these, so
+/// variants with extra modifiers (cmd+option+shift+backspace empties the Trash without asking,
+/// cmd+option+shift+q logs out at once) are caught too.
 pub fn is_risky(keys: &[String]) -> bool {
     let mut set: Vec<&str> = keys.iter().map(String::as_str).collect();
     set.sort_unstable();
@@ -111,7 +114,9 @@ pub fn is_risky(keys: &[String]) -> bool {
         &["command", "delete", "shift"],
         &["backspace", "command", "option"],
     ];
-    RISKY.contains(&set.as_slice())
+    RISKY
+        .iter()
+        .any(|risky| risky.iter().all(|k| set.contains(k)))
 }
 
 #[cfg(test)]
@@ -147,7 +152,11 @@ mod tests {
         assert!(is_risky(&p("cmd+q")));
         assert!(is_risky(&p("shift+cmd+q")));
         assert!(is_risky(&p("cmd+backspace")));
+        // Variants with more modifiers: empty the Trash without asking, log out at once.
+        assert!(is_risky(&p("cmd+option+shift+backspace")));
+        assert!(is_risky(&p("cmd+option+shift+q")));
         assert!(!is_risky(&p("cmd+s")));
+        assert!(!is_risky(&p("cmd+option+s")));
         assert!(opens_window(&p("cmd+s")));
         assert!(opens_window(&p("cmd+shift+g")));
         assert!(!opens_window(&p("cmd+c")));

@@ -5,6 +5,7 @@ tensions:
   - "Typing sends key events carrying the Unicode string, one character at a time: US key codes typed ' for - on an Italian layout, and paste-and-restore of the clipboard raced with the app reading it"
   - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"
   - "front_app is the owner of the frontmost layer-0 window: panels such as Spotlight sit above layer 0, so the app underneath is reported"
+  - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
   - "host_apps walks the parent processes for .app bundles and adds mydive's own executable, so a development build outside a bundle is protected too"
   - "Permissions belong to the responsible process: the terminal for the CLI, mydive.app for the app, tart-guest-agent in the eval VMs"
 

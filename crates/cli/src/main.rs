@@ -1,4 +1,4 @@
-//! mydive command line: `mydive run "task"`, `mydive doctor`.
+//! mydive command line: `mydive run "task"`, `mydive mcp`, `mydive doctor`.
 //!
 //! API keys come from the environment here (development, tests, evals). The app keeps them in
 //! the system keychain.
@@ -18,6 +18,8 @@ use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
 use mydive_macos::{DialogConfirmer, MacPlatform, permissions};
+use mydive_mcp::{Config, Delegate, MydiveServer};
+use mydive_store::{Keychain, ProviderKind as StoreKind, Settings, Store, app_db_path};
 
 #[derive(Parser)]
 #[command(name = "mydive", version, about = "Let a model operate your desktop")]
@@ -30,6 +32,8 @@ struct Cli {
 enum Cmd {
     /// Run one task on this desktop.
     Run(RunArgs),
+    /// Serve mydive over MCP (stdio) for Claude Code, the Claude app or any MCP client.
+    Mcp(McpArgs),
     /// Check permissions, the display, capture speed and the model server.
     Doctor {
         #[arg(long, default_value = DEFAULT_HOST)]
@@ -96,10 +100,47 @@ struct RunArgs {
     json: bool,
 }
 
+#[derive(clap::Args)]
+struct McpArgs {
+    /// No do_task tool: only the eyes-and-hands tools.
+    #[arg(long)]
+    no_delegate: bool,
+    /// Model for do_task. Without these flags: the provider and model chosen in the mydive app
+    /// (keys from the Keychain), or Ollama glm-5.4:cloud.
+    #[arg(long, value_enum)]
+    provider: Option<ProviderKind>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    ollama_host: Option<String>,
+    #[arg(long)]
+    base_url: Option<String>,
+    #[arg(long)]
+    eu: bool,
+    /// Ask on this machine before risky shortcuts, and before going on after a takeover.
+    /// `none` only in a disposable VM.
+    #[arg(long, value_enum, default_value = "risky")]
+    confirm: Confirm,
+    /// `off`: never stop when the mouse moves (strict and batch are the same here).
+    #[arg(long, value_enum, default_value = "batch")]
+    takeover: Takeover,
+    #[arg(long)]
+    allow_terminal: bool,
+    #[arg(long, default_value_t = 1280)]
+    max_edge: u32,
+    /// Action tools return text only; the client asks for screenshots itself.
+    #[arg(long)]
+    no_screenshot_after: bool,
+    /// Save each do_task run (screenshots, steps.jsonl) in a folder under this one.
+    #[arg(long)]
+    log_dir: Option<PathBuf>,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let out = match cli.cmd {
         Cmd::Run(args) => run(args),
+        Cmd::Mcp(args) => mcp(args).map(|_| true),
         Cmd::Doctor { ollama_host } => doctor(&ollama_host).map(|_| true),
     };
     match out {
@@ -247,6 +288,116 @@ fn run(a: RunArgs) -> Result<bool> {
         );
     }
     Ok(res.status == RunStatus::Done)
+}
+
+/// The do_task model: the app's settings, then any flag given here.
+fn mcp_settings(a: &McpArgs) -> Settings {
+    let mut s = app_db_path()
+        .filter(|p| p.exists())
+        .and_then(|p| Store::open(&p).ok())
+        .and_then(|st| st.settings().ok())
+        .unwrap_or_default();
+    if let Some(p) = a.provider {
+        s.provider = match p {
+            ProviderKind::Ollama => StoreKind::Ollama,
+            ProviderKind::Openrouter => StoreKind::Openrouter,
+            ProviderKind::Openai => StoreKind::OpenaiCompat,
+        };
+    }
+    if let Some(m) = &a.model {
+        match s.provider {
+            StoreKind::Ollama => s.ollama_model = m.clone(),
+            StoreKind::Openrouter => s.openrouter_model = m.clone(),
+            StoreKind::OpenaiCompat => s.openai_model = m.clone(),
+        }
+    }
+    if let Some(h) = &a.ollama_host {
+        s.ollama_host = h.clone();
+    }
+    if let Some(u) = &a.base_url {
+        s.openai_base_url = u.clone();
+    }
+    if a.eu {
+        s.openrouter_eu = true;
+    }
+    s
+}
+
+fn model_label(s: &Settings) -> String {
+    let provider = match s.provider {
+        StoreKind::Ollama => "ollama",
+        StoreKind::Openrouter => "openrouter",
+        StoreKind::OpenaiCompat => "openai",
+    };
+    format!("{provider}:{}", s.model())
+}
+
+fn mcp(a: McpArgs) -> Result<()> {
+    // stdout carries the protocol: every message of ours goes to stderr.
+    let perms = permissions();
+    if !perms.accessibility || !perms.screen_recording {
+        eprintln!(
+            "mydive mcp: missing permissions (accessibility: {}, screen recording: {}) for the app that starts this server",
+            perms.accessibility, perms.screen_recording
+        );
+    }
+    let settings = mcp_settings(&a);
+    let delegate = (!a.no_delegate).then(|| {
+        let label = model_label(&settings);
+        let data_location = settings
+            .build_provider(&Keychain)
+            .map(|p| p.data_location())
+            .unwrap_or_else(|e| format!("nowhere yet: {e:#}"));
+        let s = settings.clone();
+        Delegate {
+            label,
+            data_location,
+            build: Box::new(move || s.build_provider(&Keychain)),
+        }
+    });
+    let confirm = match a.confirm {
+        Confirm::None => ConfirmMode::None,
+        Confirm::Risky => ConfirmMode::Risky,
+        Confirm::All => ConfirmMode::All,
+    };
+    let confirmer: Arc<dyn Confirmer> = match confirm {
+        ConfirmMode::None => Arc::new(DenyAll),
+        _ => Arc::new(DialogConfirmer),
+    };
+    let cfg = Config {
+        max_edge: a.max_edge,
+        screenshot_after: !a.no_screenshot_after,
+        executor: ExecutorOptions {
+            confirm,
+            takeover: match a.takeover {
+                Takeover::Off => TakeoverMode::Off,
+                _ => TakeoverMode::Batch,
+            },
+            allow_terminal: a.allow_terminal,
+            ..ExecutorOptions::default()
+        },
+        run: RunOptions {
+            max_steps: settings.max_steps,
+            verify: settings.verify,
+            log_dir: a.log_dir.clone(),
+        },
+        delegate,
+    };
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
+    let server = MydiveServer::new(platform, confirmer, cfg)?;
+    eprintln!(
+        "mydive mcp on stdio (do_task: {}, confirm: {:?})",
+        if a.no_delegate {
+            "off".to_string()
+        } else {
+            model_label(&settings)
+        },
+        confirm
+    );
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(server.serve_stdio())
 }
 
 fn short(s: &str, n: usize) -> String {

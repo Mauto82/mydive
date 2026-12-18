@@ -43,6 +43,11 @@ pub trait Platform: Send + Sync {
     fn app_path(&self, name: &str) -> Option<String>;
     /// Path of the app owning the frontmost normal window. Panels such as Spotlight are skipped.
     fn front_app(&self) -> Option<String>;
+    /// Path of the app that would get a click at this logical point (the Dock for its icons, the
+    /// frontmost app for its menu bar). `None` when the platform cannot tell.
+    fn app_at(&self, _x: f64, _y: f64) -> Option<String> {
+        None
+    }
     /// The apps mydive is running inside (terminal, IDE, the mydive app): keystrokes there are
     /// refused, a stray Return would run a command or send a message.
     fn host_apps(&self) -> Vec<String>;

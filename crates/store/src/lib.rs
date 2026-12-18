@@ -5,7 +5,7 @@
 //!   Linux), never SQLite or files: a database lands on disk and in backups in clear text.
 //! - Environment variables only as a fallback for development, tests and evals.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
@@ -128,6 +128,22 @@ impl Settings {
             })?),
         })
     }
+}
+
+/// The app's database, in Tauri's app data dir for `org.mydive.desktop`: the CLI and the MCP
+/// server read the settings the user chose in the app from here.
+pub fn app_db_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA")?)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".local/share")))?
+    };
+    Some(base.join("org.mydive.desktop").join("mydive.db"))
 }
 
 /// API keys. [`Keychain`] in the app; tests use an in-memory store.
