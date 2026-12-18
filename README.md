@@ -74,7 +74,7 @@ The same safety rules apply:
 Known limits:
 
 - The dialogs run on that machine, so register myDive only once, and keep your client's shell tool on approval (a shell can click Allow too).
-- The terminal list is a deny list, checked where myDive can see the target: windows, menu bars, Dock icons, files and apps in Finder (a `.command` cannot be clicked, and a selected one cannot be opened), and Spotlight, which takes no keys while it is open since its Run Shell Script action runs what is typed. Launchers myDive cannot see into (a third-party launcher, a Shortcuts widget) are not covered.
+- The terminal list is a deny list, checked where myDive can see the target: windows, menu bars, Dock icons, files and apps in Finder (a `.command` cannot be clicked, and a selected one cannot be opened), and Spotlight, which takes no keys while it is open since its Run Shell Script action runs what is typed. Launchers myDive cannot see into (a third-party launcher, a Shortcuts widget) are not covered, and neither are apps that run code under another name (an AppleScript applet, an Automator app).
 - `do_task` sends screenshots to the model set in the app.
 
 Point it at a VM first, so the client's model controls the VM and not your Mac. `spike/scripts/vm-mcp.sh` clones `mydive-golden` into `mydive-claude` once, starts it with its window visible and copies the current release binary in:

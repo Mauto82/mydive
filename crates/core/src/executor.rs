@@ -23,12 +23,14 @@ pub const MAX_TYPE_CHARS: usize = 5000;
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
-/// Apps that run what is typed into them: terminals, and script runners (Script Editor runs
-/// `do shell script` on cmd+r; Spotlight has a Run Shell Script action on macOS 27). No GUI task
-/// needs them; in the spike the model escalated to `mv` in Terminal when Finder got hard. A deny
-/// list, so it cannot be complete.
-const TERMINAL_APPS: [&str; 15] = [
+/// Apps that run what is typed into them or what is opened with them: terminals, and script
+/// runners (Script Editor runs `do shell script` on cmd+r; Spotlight has a Run Shell Script action
+/// on macOS 27; Python Launcher runs the .py files it opens). No GUI task needs them; in the spike
+/// the model escalated to `mv` in Terminal when Finder got hard. A deny list by bundle name, so it
+/// cannot be complete: an AppleScript applet or an Automator app runs code under any name.
+const TERMINAL_APPS: [&str; 16] = [
     "spotlight.app",
+    "python launcher.app",
     "script editor.app",
     "automator.app",
     "shortcuts.app",
@@ -309,7 +311,7 @@ impl Executor {
 
     /// Refuse a click or drag that would land in the app running mydive or in a terminal (a window,
     /// or its menu bar). When the platform cannot tell who gets the point, the frontmost app
-    /// decides.
+    /// decides; when it cannot tell that either, the click is refused.
     fn guard_point(&self, lx: f64, ly: f64) -> Result<(), String> {
         let owner = self.platform.app_at(lx, ly);
         let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
@@ -326,6 +328,14 @@ impl Executor {
             self.guard_selection()?;
         }
         let front = self.platform.front_app();
+        if owner.is_none() && front.is_none() {
+            // The hit test failed and no window is in front: nothing says whose point it is.
+            return Err(
+                "Blocked: mydive cannot tell which app is at that point. Take a screenshot \
+                 and try again, or use open_app to bring the target app to the front."
+                    .into(),
+            );
+        }
         let blocked = match &owner {
             Some(o) => protected(o),
             None => front.as_deref().is_some_and(protected),
@@ -400,8 +410,28 @@ impl Executor {
                 return self.guard_point(fx, fy).and(self.guard_point(tx, ty));
             }
             Action::OpenApp { app } => {
-                // A path ("/System/Applications/Utilities/Terminal.app") is checked as given.
-                let target = if app.contains('/') || app.to_lowercase().ends_with(".app") {
+                // A path opens the bundle it names or lies in: ".../Terminal.app/Contents/MacOS/
+                // Terminal" launches Terminal, so every .app in it is checked. A path with no
+                // .app in it is a file or a URL, which `open` would hand to its default app.
+                if app.contains('/') {
+                    let bundles: Vec<&str> = app
+                        .split('/')
+                        .filter(|c| c.to_lowercase().ends_with(".app"))
+                        .collect();
+                    if bundles.is_empty() {
+                        return Err(
+                            "Blocked: open_app takes an app name or the path of an .app, \
+                             not a file or a URL. Open files from the app's own Open panel."
+                                .into(),
+                        );
+                    }
+                    return if bundles.iter().any(|b| self.is_terminal(Some(b))) {
+                        Err(TERMINAL_BLOCKED.into())
+                    } else {
+                        Ok(())
+                    };
+                }
+                let target = if app.to_lowercase().ends_with(".app") {
                     app.clone()
                 } else {
                     self.platform
@@ -446,13 +476,25 @@ impl Executor {
             self.guard_selection()?;
         }
         let front = self.platform.front_app();
+        // Keys go to the active app. It owns the front window, except when a floating window has
+        // the keyboard (iTerm's hotkey window, an app's quick-entry panel): both must pass.
+        let active = self.platform.active_app();
         let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
         // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
-        if self.is_terminal(front.as_deref()) && (!cmd_shortcut || has(&keys, "v")) {
+        if (self.is_terminal(front.as_deref()) || self.is_terminal(active.as_deref()))
+            && (!cmd_shortcut || has(&keys, "v"))
+        {
             return Err(TERMINAL_BLOCKED.into());
         }
         if cmd_shortcut {
             return Ok(());
+        }
+        if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {
+            return Err(format!(
+                "Blocked: the keyboard belongs to {}, the app running mydive. Use open_app to bring \
+                 the target app to the front, then take a screenshot.",
+                bundle_name(&a)
+            ));
         }
         match front {
             Some(f) if !self.hosts.contains(&bundle_name(&f)) => Ok(()),

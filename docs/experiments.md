@@ -806,6 +806,35 @@ the extra checks before each 48-character piece.
 Still open: launchers myDive cannot see into, such as a third-party launcher or a Shortcuts
 widget. The terminal list stays a deny list.
 
+### 29. A red-team pass on the launcher guards
+
+A read-only ctx-red-team agent reviewed the guards from sections 27 and 28. A safety filter
+cut its run short, so it gave code-level findings without attack steps. Each finding was checked
+against the code, and the ones that could be reproduced were checked in a throwaway VM.
+
+| Finding | Checked | Change |
+|---|---|---|
+| A click passes when the platform knows neither who is at the point nor which window is in front | code | refused now |
+| `open_app` with a path looked only at its last part | VM: `open -a .../Terminal.app/Contents/MacOS/Terminal` **launched Terminal**, through myDive's tool too | every `.app` in the path is checked; a path with no `.app` (a file, a URL) is refused |
+| `open -a` on a `.command` path | VM: fails with error -10810, nothing runs | refused anyway |
+| Keys go to the active app, not always the front window's owner (a terminal's hotkey window, an app's quick-entry panel) | unit test only: Terminal always reopened a window in the VM, so the case could not be staged | the active app is checked too |
+| Python Launcher runs the `.py` files it opens | code | on the terminal list |
+| The terminal list cannot name every app that runs code (AppleScript applets, Automator apps) | code | stated as a limit in the README and the notes |
+
+Not changed, and why:
+
+- **opens_at and the selection check pass when Accessibility times out.** "No answer" also
+  means "no file here", so refusing it would block every click on an empty spot.
+- **A file selected in another app's Open panel** opens in that app (TextEdit opens a
+  `.command` as text), not in Terminal.
+- **Services such as "New Terminal at Folder"** open a Terminal window but run nothing, and
+  typing into Terminal stays blocked.
+- **A host that is not a parent process** of myDive (a client connected through launchd) and
+  the 0.2-0.4 s between the check and the keystrokes of one typed piece are left as known limits.
+
+Normal use in the VM was unaffected: open_app by name and by path, typing in TextEdit, a click on
+the wallpaper and on TextEdit's Dock icon all ran.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
