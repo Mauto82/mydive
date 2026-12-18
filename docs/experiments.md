@@ -717,12 +717,40 @@ agent under `tart exec`), not to mydive itself, and doctor says so.
 TextEdit's autocorrect struck again in the takeover text: the first "mydive" became "Mydive" in
 one run and "My dive" in the other, and "mydive checks" became "my dive checks" both times.
 
+### 26. Three fixes from the app and media runs, checked without a model
+
+**The resume dialog named the wrong cause.** After a pause, the MCP server asked "mydive wants to
+run: continue using the mouse and keyboard (it stopped because you moved the mouse)". It used
+that one text after a Deny too, so a user who had just clicked Deny was told they had moved the
+mouse. The pause now keeps its cause, and the dialog shows a plain question: "mydive stopped
+because you moved the mouse." or "mydive stopped because you said no to: key cmd+q.", then "Let
+it continue using the mouse and keyboard?". Both dialogs checked in the VM; a unit test covers
+the Deny case, which failed with the old text.
+
+**The exact-text check now also runs for "type: …".** The app run of section 19 ("…create a
+new document and type: mydive app works") had no quotes, so verification never compared the
+text character by character, and "Mydive" passed. Text given after a colon (type:, write:,
+enter:) now triggers the check. None of the 33 suite tasks uses that form (checked against the
+old and new pattern), so every prompt measured so far is unchanged and the held-out numbers
+still hold. No eval run: the Ollama cloud credits are not available.
+
+**Restored windows.** In a fresh clone of the golden image, TextEdit reopened "typetest.txt —
+Edited", a leftover from an earlier typing test, at every launch. That is the document the model
+typed into in section 19. The evals were never affected: `reset_apps` sets
+`ApplePersistenceIgnoreState` before each task, and with it set before the first launch TextEdit
+opened only "Untitled" (checked in a throwaway clone). The clones made by `vm-mcp.sh`
+(`mydive-claude`, `mydive-media`) now set it too; in `mydive-media`, TextEdit stopped reopening
+the file. On a real Mac, apps restoring their windows is normal, so the model still has to check
+the window title before typing. That is a prompt change, and it waits for a held-out run.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
   another app. That means no more 30-task suites with Ollama cloud; MCP runs are driven by hand.
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
+- A prompt rule to check the window title before typing (apps restore old documents on a real
+  Mac, section 26): to measure on the held-out suite once a model is available.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,
   never on the suites the hints came from.
 - Do Accessibility API actions work under the per-app grant on the host? If yes, mydive can ask

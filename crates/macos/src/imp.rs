@@ -744,11 +744,13 @@ impl Platform for MacPlatform {
 /// Native dialog through osascript: works whatever app has focus.
 pub struct DialogConfirmer;
 
-impl Confirmer for DialogConfirmer {
-    fn confirm(&self, what: &str) -> bool {
-        let what: String = what.replace(['"', '\\'], "'").chars().take(300).collect();
+impl DialogConfirmer {
+    /// Deny is the default button, and no answer in 60 s is a no.
+    fn dialog(text: &str) -> bool {
+        let text: String = text.replace(['"', '\\'], "'").chars().take(400).collect();
+        let text = text.replace('\n', "\\n");
         let script = format!(
-            "display dialog \"mydive wants to run:\\n\\n{what}\" with title \"mydive\" \
+            "display dialog \"{text}\" with title \"mydive\" \
              buttons {{\"Deny\", \"Allow\"}} default button \"Deny\" giving up after 60"
         );
         Command::new("osascript")
@@ -756,5 +758,16 @@ impl Confirmer for DialogConfirmer {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).contains("button returned:Allow"))
             .unwrap_or(false)
+    }
+}
+
+impl Confirmer for DialogConfirmer {
+    fn confirm(&self, what: &str) -> bool {
+        let what: String = what.chars().take(300).collect();
+        Self::dialog(&format!("mydive wants to run:\n\n{what}"))
+    }
+
+    fn ask(&self, question: &str) -> bool {
+        Self::dialog(question)
     }
 }

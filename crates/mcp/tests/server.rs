@@ -127,16 +127,24 @@ impl Platform for Fake {
     }
 }
 
-/// Answers every confirmation with `allow`, and counts the questions.
+/// Answers every confirmation with `allow`, counts the questions and keeps the last one.
 struct Answer {
     allow: bool,
     asked: AtomicUsize,
+    last: Mutex<String>,
 }
 
 impl Confirmer for Answer {
-    fn confirm(&self, _: &str) -> bool {
+    fn confirm(&self, what: &str) -> bool {
         self.asked.fetch_add(1, Ordering::Relaxed);
+        *self.last.lock().unwrap() = what.to_string();
         self.allow
+    }
+}
+
+impl Answer {
+    fn last(&self) -> String {
+        self.last.lock().unwrap().clone()
     }
 }
 
@@ -214,6 +222,7 @@ async fn setup(
     let answer = Arc::new(Answer {
         allow,
         asked: AtomicUsize::new(0),
+        last: Mutex::new(String::new()),
     });
     let cfg = Config {
         max_edge: 1280,
@@ -381,6 +390,13 @@ async fn risky_shortcut_needs_the_user() {
     let r = call(&s, "press_key", json!({"keys": "cmd+s"})).await;
     assert!(text(&r).starts_with("Paused"), "{}", text(&r));
     assert_eq!(s.answer.asked.load(Ordering::Relaxed), 2);
+    // The question names what happened: a no, not a mouse move.
+    let q = s.answer.last();
+    assert!(q.contains("you said no to: key cmd+q"), "{q}");
+    assert!(
+        !q.contains("mouse moved") && !q.contains("moved the mouse"),
+        "{q}"
+    );
     let r = call(&s, "click", json!({"x": 10, "y": 10})).await;
     assert!(text(&r).starts_with("Paused"), "{}", text(&r));
     assert_eq!(s.answer.asked.load(Ordering::Relaxed), 2);
@@ -535,6 +551,11 @@ async fn takeover_pauses_until_the_user_allows() {
     assert!(is_error(&r));
     assert!(text(&r).starts_with("Paused"), "{}", text(&r));
     assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+    let q = s.answer.last();
+    assert!(
+        q.starts_with("mydive stopped because you moved the mouse") && q.ends_with('?'),
+        "{q}"
+    );
     assert_eq!(s.fake.calls().len(), before, "nothing ran while paused");
     // The no is final: no more dialogs.
     let r = call(&s, "type_text", json!({"text": "hello"})).await;

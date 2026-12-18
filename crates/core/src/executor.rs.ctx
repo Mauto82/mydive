@@ -13,6 +13,7 @@ tensions:
   - "Shortcuts that may open a window (cmd+o/s/n/w/p/g/q/,) wait for the window signature to change, then 0.3 s: Open and Save panels show their title before they take keys"
   - "After the model's own cmd+c/cmd+x the result says what the clipboard holds: models often copy with nothing selected and then paste blind"
   - "Waits and holds are capped at 10 s, scrolls at 50 steps, key repeats at 50"
+  - "Confirmer has two questions: confirm(what) names one action and the dialog frames it as something mydive wants to run; ask(question) shows a whole question as written (the MCP server asking whether to go on after a pause). ask falls back to confirm, so a confirmer that ignores the wording still works"
 
 conceptualTests:
   - name: "Takeover during a batch"

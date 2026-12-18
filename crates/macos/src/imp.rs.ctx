@@ -9,6 +9,7 @@ tensions:
   - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
   - "host_apps walks the parent processes for .app bundles and adds mydive's own executable, so a development build outside a bundle is protected too"
   - "Permissions belong to the responsible process: the terminal for the CLI, mydive.app for the app, tart-guest-agent in the eval VMs"
+  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (mydive wants to run: ...), ask shows the question as written"
 
 conceptualTests:
   - name: "Typing is layout independent"

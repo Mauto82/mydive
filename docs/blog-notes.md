@@ -19,6 +19,7 @@ numbers in brackets, e.g. [§16]). Media lives outside the repo, in `~/Developer
 | Dec 18, afternoon | Suites again (no regression), JPEG A/B, the `.txt.txt` rename fix | [§21–23], commit c259b32 |
 | Dec 18, 16:46 | Claude drives mydive over MCP (no API key needed, no Ollama credits) | [§24], commit b1aeb0e |
 | Dec 18, 16:00–16:20 | Blog media recorded with Claude through MCP in a 1920×1080 VM | [§25] |
+| Dec 18, evening | Resume dialog names the real cause, exact-text check for "type: …", no restored windows in the MCP clones | [§26] |
 
 ## Headline numbers
 
@@ -76,7 +77,10 @@ bigger model or richer perception.
     written for itself in §15. Claude caught it at the next look.
 13. **No API key, so Claude drives through MCP** [§24]: a managed company account has no API
     credits, so mydive became an MCP server and Claude Code became the model.
-14. **The test that moved the mouse twice**: an end-to-end takeover test failed because the
+14. **The dialog that blamed the user's mouse** [§26]: after a Deny, the resume question said
+    "it stopped because you moved the mouse". One fixed text for two causes; the pause now
+    remembers why it happened.
+15. **The test that moved the mouse twice**: an end-to-end takeover test failed because the
     pointer was already where the test moved it from an earlier run. The fix was a relative move.
 
 ## Media index
@@ -91,7 +95,8 @@ All paths are relative to `~/Developer/mydive-media/`. Details in that folder's 
 | `screens/mcp/01-confirm-…` | The confirmation dialog for ⌘Q, driven over MCP | [§20], [§25] |
 | `screens/mcp/02…03` | The "13 seats" mistake and the fix | anecdote 12 |
 | `screens/mcp/04-finder-…` | "New Folder With Items" with the three PDFs | [§25] |
-| `screens/mcp/05…06` | Typing stopped mid-word by a mouse move; the resume dialog | [§25] |
+| `screens/mcp/05…06` | Typing stopped mid-word by a mouse move; the resume dialog (old wording) | [§25] |
+| `screens/mcp/07…08` | The resume dialog reworded: after a Deny, after a takeover | [§26] |
 | `videos/01-finder-move-pdfs.mp4` | 10 s | [§25] |
 | `videos/02-safari-signup-form.mp4` | 20 s, including the 13→3 fix | [§25] |
 | `videos/03-cmd-q-confirm-deny.mp4` | 30 s: open a note, ⌘Q, the dialog, Deny, TextEdit stays | [§25] |
