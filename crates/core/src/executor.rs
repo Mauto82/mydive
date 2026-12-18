@@ -1,0 +1,510 @@
+//! Runs planned actions on the desktop through a [`Platform`], with mydive's safety rules:
+//! no keystrokes into the app running mydive, no terminals, confirmation for risky combos, and
+//! a stop when the user takes the mouse.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+
+use crate::action::{Action, ActionResult, Direction, PlannedAction, truncate};
+use crate::keys::{self, has, parse_combo};
+use crate::platform::{Platform, WindowSig, bundle_name};
+use crate::screen::Screen;
+
+pub const MAX_WAIT_S: f64 = 10.0;
+pub const SCROLL_LINES_PER_STEP: i32 = 3;
+/// Mouse movement (logical points) that counts as the user taking over.
+pub const TAKEOVER_PX: f64 = 15.0;
+
+/// Terminal apps: typing there runs shell commands, which no GUI task needs. In the spike the
+/// model escalated to `mv` in Terminal when Finder got hard.
+const TERMINAL_APPS: [&str; 11] = [
+    "terminal.app",
+    "iterm.app",
+    "iterm2.app",
+    "warp.app",
+    "ghostty.app",
+    "kitty.app",
+    "alacritty.app",
+    "wezterm.app",
+    "hyper.app",
+    "tabby.app",
+    "rio.app",
+];
+const TERMINAL_BLOCKED: &str = "Blocked: mydive does not open or type into terminal apps. Do the task \
+with the apps it names, through their own windows and menus.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmMode {
+    /// Never ask (disposable VMs, evals).
+    None,
+    /// Ask before risky key combos (quit, force quit, move to Trash).
+    Risky,
+    /// Ask before every action that changes something.
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TakeoverMode {
+    /// Stop when the mouse moves during a batch; moves while the model thinks are forgiven.
+    Batch,
+    /// Stop on any move since the last action.
+    Strict,
+    Off,
+}
+
+/// Asks the user to allow an action. The CLI shows a native dialog, the app its own.
+pub trait Confirmer: Send + Sync {
+    fn confirm(&self, what: &str) -> bool;
+}
+
+/// Refuses everything: for callers that run with `ConfirmMode::None`.
+pub struct DenyAll;
+
+impl Confirmer for DenyAll {
+    fn confirm(&self, _: &str) -> bool {
+        false
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecutorOptions {
+    pub confirm: ConfirmMode,
+    pub takeover: TakeoverMode,
+    pub allow_terminal: bool,
+    /// Pause before a screenshot so animations finish.
+    pub settle: Duration,
+}
+
+impl Default for ExecutorOptions {
+    fn default() -> Self {
+        Self {
+            confirm: ConfirmMode::Risky,
+            takeover: TakeoverMode::Batch,
+            allow_terminal: false,
+            settle: Duration::from_millis(400),
+        }
+    }
+}
+
+/// Ends the whole run, as opposed to a failed action, which the model gets to see.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Abort {
+    Takeover(String),
+    Denied(String),
+    Stopped,
+}
+
+pub struct Executor {
+    platform: Arc<dyn Platform>,
+    pub screen: Screen,
+    pub opts: ExecutorOptions,
+    confirmer: Arc<dyn Confirmer>,
+    hosts: Vec<String>,
+    expected: (f64, f64),
+    stop: Arc<AtomicBool>,
+}
+
+impl Executor {
+    pub fn new(
+        platform: Arc<dyn Platform>,
+        screen: Screen,
+        opts: ExecutorOptions,
+        confirmer: Arc<dyn Confirmer>,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        let hosts = platform
+            .host_apps()
+            .iter()
+            .map(|h| bundle_name(h))
+            .collect();
+        let expected = platform.mouse_position()?;
+        Ok(Self {
+            platform,
+            screen,
+            opts,
+            confirmer,
+            hosts,
+            expected,
+            stop,
+        })
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    pub fn settle(&self) {
+        sleep(self.opts.settle);
+    }
+
+    pub fn window_signature(&self) -> Option<WindowSig> {
+        self.platform.window_signature()
+    }
+
+    /// Called when the model's answer arrives. In batch mode, moves made while the model was
+    /// thinking are forgiven: returns how far the mouse moved, then re-anchors.
+    pub fn start_batch(&mut self) -> f64 {
+        let Ok(now) = self.platform.mouse_position() else {
+            return 0.0;
+        };
+        let moved = dist(now, self.expected);
+        if self.opts.takeover != TakeoverMode::Strict {
+            self.expected = now;
+        }
+        moved
+    }
+
+    fn check_takeover(&self) -> Result<(), Abort> {
+        if self.opts.takeover == TakeoverMode::Off {
+            return Ok(());
+        }
+        let now = self
+            .platform
+            .mouse_position()
+            .map_err(|e| Abort::Takeover(e.to_string()))?;
+        if dist(now, self.expected) > TAKEOVER_PX {
+            return Err(Abort::Takeover(format!(
+                "mouse moved by the user ({:.0},{:.0}) -> ({:.0},{:.0})",
+                self.expected.0, self.expected.1, now.0, now.1
+            )));
+        }
+        Ok(())
+    }
+
+    /// Run one action. A failed action comes back as an `ActionResult` the model can read;
+    /// `Err` ends the run.
+    pub fn execute(&mut self, pa: &PlannedAction) -> Result<ActionResult, Abort> {
+        if self.stopped() {
+            return Err(Abort::Stopped);
+        }
+        self.check_takeover()?;
+        if let Err(blocked) = self.guard_host(&pa.action) {
+            return Ok(ActionResult::error(&pa.id, blocked));
+        }
+        if self.needs_confirmation(&pa.action) {
+            let what = pa.action.describe();
+            if !self.confirmer.confirm(&what) {
+                return Err(Abort::Denied(format!("the user did not allow: {what}")));
+            }
+            // The user may have clicked to answer: that is not taking over.
+            if let Ok(pos) = self.platform.mouse_position() {
+                self.expected = pos;
+            }
+        }
+        let res = self
+            .dispatch(pa)
+            .unwrap_or_else(|e| ActionResult::error(&pa.id, format!("{e:#}")));
+        // Expect the mouse where the action put it, not where it is now: a move the user makes
+        // while an action runs must still count as taking over.
+        let target = match &pa.action {
+            Action::Click { at: Some(p), .. } | Action::Scroll { at: Some(p), .. } => Some(*p),
+            Action::MouseMove { to } | Action::Drag { to, .. } => Some(*to),
+            _ => None,
+        };
+        if let Some(p) = target {
+            self.expected = self.screen.to_logical(p);
+        }
+        Ok(res)
+    }
+
+    fn needs_confirmation(&self, a: &Action) -> bool {
+        match self.opts.confirm {
+            ConfirmMode::None => false,
+            ConfirmMode::All => !matches!(
+                a,
+                Action::Screenshot | Action::Zoom { .. } | Action::Wait { .. }
+            ),
+            ConfirmMode::Risky => match a {
+                Action::Key { combo, .. } | Action::HoldKey { combo, .. } => parse_combo(combo)
+                    .map(|k| keys::is_risky(&k))
+                    .unwrap_or(true),
+                _ => false,
+            },
+        }
+    }
+
+    fn is_terminal(&self, path: Option<&str>) -> bool {
+        !self.opts.allow_terminal
+            && path.is_some_and(|p| TERMINAL_APPS.contains(&bundle_name(p).as_str()))
+    }
+
+    /// Refuse keystrokes that would land in the app running mydive (a stray Return there runs a
+    /// command or sends a chat message) or in a terminal. Cmd shortcuts without Return pass, so
+    /// the agent can still cmd+tab away; open_app is the reliable way out.
+    fn guard_host(&self, a: &Action) -> Result<(), String> {
+        let keys = match a {
+            Action::OpenApp { app } => {
+                let target = self
+                    .platform
+                    .app_path(app)
+                    .unwrap_or_else(|| format!("{app}.app"));
+                return if self.is_terminal(Some(&target)) {
+                    Err(TERMINAL_BLOCKED.into())
+                } else {
+                    Ok(())
+                };
+            }
+            Action::Type { .. } => Vec::new(),
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                parse_combo(combo).map_err(|e| e.to_string())?
+            }
+            _ => return Ok(()),
+        };
+        let front = self.platform.front_app();
+        let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
+        // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
+        if self.is_terminal(front.as_deref()) && (!cmd_shortcut || has(&keys, "v")) {
+            return Err(TERMINAL_BLOCKED.into());
+        }
+        if cmd_shortcut {
+            return Ok(());
+        }
+        match front {
+            Some(f) if !self.hosts.contains(&bundle_name(&f)) => Ok(()),
+            other => Err(format!(
+                "Blocked: the frontmost window belongs to {}, the app running mydive. Use open_app to \
+                 bring the target app to the front, then take a screenshot.",
+                other
+                    .map(|f| bundle_name(&f))
+                    .unwrap_or_else(|| "an unknown app".into())
+            )),
+        }
+    }
+
+    fn dispatch(&mut self, pa: &PlannedAction) -> Result<ActionResult> {
+        let id = pa.id.as_str();
+        let p = &self.platform;
+        match &pa.action {
+            Action::Screenshot => {
+                self.settle();
+                Ok(ActionResult::image(id, self.screen.capture()?))
+            }
+            Action::Zoom { region } => {
+                self.settle();
+                Ok(ActionResult::image(id, self.screen.zoom(*region)?))
+            }
+            Action::Click {
+                button,
+                count,
+                at,
+                hold,
+            } => {
+                if let Some(at) = at {
+                    let (x, y) = self.screen.to_logical(*at);
+                    p.mouse_move(x, y)?;
+                }
+                p.click(*button, (*count).clamp(1, 3), &hold_keys(hold)?)?;
+                Ok(ActionResult::ok(id))
+            }
+            Action::Drag { from, to } => {
+                p.drag(
+                    self.screen.to_logical(*from),
+                    self.screen.to_logical(*to),
+                    &[],
+                )?;
+                Ok(ActionResult::ok(id))
+            }
+            Action::MouseMove { to } => {
+                let (x, y) = self.screen.to_logical(*to);
+                p.mouse_move(x, y)?;
+                Ok(ActionResult::ok(id))
+            }
+            Action::Scroll {
+                at,
+                direction,
+                amount,
+            } => {
+                if let Some(at) = at {
+                    let (x, y) = self.screen.to_logical(*at);
+                    p.mouse_move(x, y)?;
+                }
+                let n = (*amount).clamp(1, 50) as i32 * SCROLL_LINES_PER_STEP;
+                match direction {
+                    Direction::Up => p.scroll(0, n)?,
+                    Direction::Down => p.scroll(0, -n)?,
+                    Direction::Left => p.scroll(-n, 0)?,
+                    Direction::Right => p.scroll(n, 0)?,
+                }
+                Ok(ActionResult::ok(id))
+            }
+            Action::Type { text } => {
+                p.type_text(text)?;
+                Ok(ActionResult::ok(id))
+            }
+            Action::Key { combo, repeat } => self.key(id, combo, *repeat),
+            Action::HoldKey { combo, secs } => {
+                p.key_hold(&parse_combo(combo)?, secs.clamp(0.0, MAX_WAIT_S))?;
+                Ok(ActionResult::ok(id))
+            }
+            Action::Wait { secs } => {
+                sleep(Duration::from_secs_f64(secs.clamp(0.0, MAX_WAIT_S)));
+                Ok(ActionResult::ok(id))
+            }
+            Action::OpenApp { app } => self.open_app(id, app),
+            Action::Invalid { reason } => bail!("{reason}"),
+        }
+    }
+
+    fn key(&self, id: &str, combo: &str, repeat: u32) -> Result<ActionResult> {
+        let keys = parse_combo(combo)?;
+        let copying = keys == ["command", "c"] || keys == ["command", "x"];
+        let window = keys::opens_window(&keys);
+        let base = if window {
+            self.platform.window_signature()
+        } else {
+            None
+        };
+        let before = if copying {
+            self.platform.clipboard_change_count()
+        } else {
+            None
+        };
+        for _ in 0..repeat.clamp(1, 50) {
+            self.platform.key_combo(&keys)?;
+        }
+        if copying {
+            return Ok(ActionResult::text(id, self.clipboard_report(before)));
+        }
+        if window {
+            return Ok(ActionResult::text(
+                id,
+                self.await_window(base, Duration::from_secs(2)),
+            ));
+        }
+        Ok(ActionResult::ok(id))
+    }
+
+    /// After the model's own cmd+c / cmd+x: say whether the copy happened and what it holds,
+    /// so it does not paste blind (models often copy with nothing selected).
+    fn clipboard_report(&self, before: Option<i64>) -> String {
+        let Some(before) = before else {
+            return "OK".into();
+        };
+        let changed = (0..10).any(|_| {
+            let c = self.platform.clipboard_change_count() != Some(before);
+            if !c {
+                sleep(Duration::from_millis(50)); // the app writes the pasteboard asynchronously
+            }
+            c
+        });
+        if !changed {
+            return "OK, but the clipboard did not change: probably nothing was selected".into();
+        }
+        match self.platform.clipboard_text() {
+            Ok(text) => format!(
+                "OK, the clipboard now holds {} characters: {:?}",
+                text.chars().count(),
+                truncate(&text, 80)
+            ),
+            Err(kinds) => format!(
+                "OK, the clipboard now holds non-text data ({})",
+                if kinds.is_empty() {
+                    "unknown".into()
+                } else {
+                    kinds.join(", ")
+                }
+            ),
+        }
+    }
+
+    /// After a shortcut that may open a window: wait for it, then a grace period. Open and Save
+    /// panels show their title before they take keys.
+    fn await_window(&self, base: Option<WindowSig>, timeout: Duration) -> String {
+        let Some(base) = base else {
+            sleep(Duration::from_millis(300));
+            return "OK".into();
+        };
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            let sig = self.platform.window_signature();
+            if sig.as_ref() != Some(&base) {
+                sleep(Duration::from_millis(300));
+                let (title, sheet) = match &sig {
+                    Some(s) if !s.title.is_empty() => (s.title.clone(), s.sheets > 0),
+                    Some(s) => ("no focused window".into(), s.sheets > 0),
+                    None => ("no focused window".into(), false),
+                };
+                let sheet = if sheet { ", with a sheet open" } else { "" };
+                return format!("OK (now in front: {title:?}{sheet})");
+            }
+            sleep(Duration::from_millis(50));
+        }
+        "OK (no window, panel or sheet opened or closed within 2 s)".into()
+    }
+
+    fn open_app(&self, id: &str, name: &str) -> Result<ActionResult> {
+        self.platform
+            .open_app(name)
+            .with_context(|| format!("cannot open app {name:?}"))?;
+        let target = self.platform.app_path(name).map(|t| bundle_name(&t));
+        // Safari and System Settings take ~4 s cold.
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut front = None;
+        while Instant::now() < deadline {
+            front = self.platform.front_app();
+            // Wait for the app asked for, not just any app: right after the launch the previous
+            // app is still in front.
+            let ready = match (&front, &target) {
+                (Some(f), Some(t)) => bundle_name(f) == *t,
+                (Some(f), None) => !self.hosts.contains(&bundle_name(f)),
+                _ => false,
+            };
+            if ready {
+                self.wait_ready(Duration::from_secs(2));
+                return Ok(ActionResult::text(
+                    id,
+                    format!(
+                        "{} is now frontmost",
+                        front.as_deref().map(bundle_name).unwrap_or_default()
+                    ),
+                ));
+            }
+            sleep(Duration::from_millis(100));
+        }
+        let now = front
+            .as_deref()
+            .map(bundle_name)
+            .unwrap_or_else(|| "unknown".into());
+        bail!("opened {name:?} but it did not come to the front within 8 s (frontmost: {now})")
+    }
+
+    /// A just-launched app can drop the first shortcut: wait until it has a focused window (some
+    /// apps start with none), then a short grace period.
+    fn wait_ready(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if self
+                .platform
+                .window_signature()
+                .is_some_and(|s| !s.title.is_empty())
+            {
+                break;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        sleep(Duration::from_millis(400));
+    }
+}
+
+fn hold_keys(hold: &Option<String>) -> Result<Vec<String>> {
+    match hold {
+        Some(h) if !h.is_empty() => {
+            let keys = parse_combo(h)?;
+            if let Some(k) = keys.iter().find(|k| !keys::MODIFIERS.contains(&k.as_str())) {
+                return Err(anyhow!(
+                    "only modifiers can be held during a click, not {k:?}"
+                ));
+            }
+            Ok(keys)
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}

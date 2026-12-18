@@ -1,0 +1,162 @@
+//! Ollama's `/api/chat`: local models, or Ollama cloud models (`glm-5.4:cloud`) through the
+//! local Ollama app. Structured outputs (`format` = JSON schema) keep replies parseable.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
+use serde_json::{Value, json};
+
+use crate::action::ActionResult;
+use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
+use crate::provider::{Decision, Provider, Usage};
+use crate::screen::Shot;
+
+pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
+
+#[derive(Debug, Clone)]
+pub struct OllamaConfig {
+    pub host: String,
+    pub model: String,
+    pub num_ctx: u32,
+    pub think: bool,
+}
+
+impl OllamaConfig {
+    pub fn new(model: impl Into<String>) -> Self {
+        Self {
+            host: DEFAULT_HOST.into(),
+            model: model.into(),
+            num_ctx: 16384,
+            think: false,
+        }
+    }
+
+    pub fn is_cloud(&self) -> bool {
+        self.model.ends_with(":cloud") || self.model.ends_with("-cloud")
+    }
+}
+
+pub struct OllamaTransport {
+    cfg: OllamaConfig,
+    http: reqwest::blocking::Client,
+}
+
+impl OllamaTransport {
+    pub fn new(cfg: OllamaConfig) -> Result<Self> {
+        let http = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .build()?;
+        Ok(Self { cfg, http })
+    }
+}
+
+impl Transport for OllamaTransport {
+    fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply> {
+        let messages: Vec<Value> = messages
+            .iter()
+            .map(|m| {
+                let role = match m.role {
+                    Role::System => "system",
+                    Role::User => "user",
+                    Role::Assistant => "assistant",
+                };
+                let mut v = json!({"role": role, "content": m.text});
+                if let Some(png) = &m.image {
+                    v["images"] = json!([B64.encode(png.as_slice())]);
+                }
+                v
+            })
+            .collect();
+        let body = json!({
+            "model": self.cfg.model,
+            "messages": messages,
+            "format": schema,
+            "stream": false,
+            "think": self.cfg.think,
+            "options": {"temperature": temperature, "num_ctx": self.cfg.num_ctx},
+        });
+        let url = format!("{}/api/chat", self.cfg.host.trim_end_matches('/'));
+        let resp = self
+            .http
+            .post(&url)
+            .json(&body)
+            .send()
+            .with_context(|| format!("cannot reach Ollama at {url}"))?;
+        let status = resp.status();
+        let text = resp.text()?;
+        if !status.is_success() {
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(str::to_string))
+                .unwrap_or(text);
+            bail!("Ollama {status}: {msg}");
+        }
+        let v: Value = serde_json::from_str(&text).context("Ollama reply is not JSON")?;
+        let ms = |k: &str| v[k].as_u64().unwrap_or(0) / 1_000_000;
+        let timing = BTreeMap::from([
+            ("load_ms".to_string(), ms("load_duration")),
+            ("prompt_ms".to_string(), ms("prompt_eval_duration")),
+            ("gen_ms".to_string(), ms("eval_duration")),
+        ]);
+        Ok(Reply {
+            content: v["message"]["content"].as_str().unwrap_or("").to_string(),
+            usage: Usage {
+                input_tokens: v["prompt_eval_count"].as_u64().unwrap_or(0),
+                output_tokens: v["eval_count"].as_u64().unwrap_or(0),
+                cache_read_tokens: 0,
+            },
+            timing,
+            cost_usd: 0.0,
+            refusal: None,
+            truncated: v["done_reason"].as_str() == Some("length"),
+        })
+    }
+}
+
+pub struct OllamaProvider {
+    cfg: OllamaConfig,
+    agent: JsonAgent<OllamaTransport>,
+}
+
+impl OllamaProvider {
+    pub fn new(cfg: OllamaConfig) -> Result<Self> {
+        Ok(Self {
+            agent: JsonAgent::new(OllamaTransport::new(cfg.clone())?),
+            cfg,
+        })
+    }
+}
+
+impl Provider for OllamaProvider {
+    fn label(&self) -> String {
+        format!("ollama:{}", self.cfg.model)
+    }
+
+    fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.agent.start(task, shot)
+    }
+
+    fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
+        self.agent.step(results, shot)
+    }
+
+    fn verify(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.agent.verify(task, shot)
+    }
+
+    fn data_location(&self) -> String {
+        let local = ["127.0.0.1", "localhost", "[::1]"]
+            .iter()
+            .any(|h| self.cfg.host.contains(h));
+        match (self.cfg.is_cloud(), local) {
+            (true, _) => {
+                "Ollama cloud (ollama.com servers): screenshots leave this computer".into()
+            }
+            (false, true) => "this computer (local model): screenshots never leave it".into(),
+            (false, false) => format!("the Ollama server at {}", self.cfg.host),
+        }
+    }
+}

@@ -1,0 +1,97 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4;
+  --card: #ffffff;
+  --text: #1c1c1e;
+  --muted: #6e6e73;
+  --line: #e2e2e0;
+  --accent: #0a6e7c;
+  --accent-text: #ffffff;
+  --ok: #1f7a4d;
+  --bad: #b3261e;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1c1e;
+    --card: #242528;
+    --text: #ececec;
+    --muted: #9a9aa0;
+    --line: #36373b;
+    --accent: #3fb3c4;
+    --accent-text: #0b1d20;
+    --ok: #5cc98d;
+    --bad: #ff7b72;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+[hidden] { display: none !important; }
+
+.app { max-width: 720px; margin: 0 auto; padding: 20px 22px 40px; display: grid; gap: 14px; }
+.top h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+.where { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+
+.banner, .task, .result, .panel {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
+}
+.banner { border-color: color-mix(in srgb, var(--bad) 40%, var(--line)); }
+.banner p { margin: 0 0 8px; }
+
+textarea, input, select {
+  width: 100%; font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
+}
+textarea { resize: vertical; min-height: 64px; }
+textarea:focus, input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); border-color: var(--accent); }
+
+button {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 7px; padding: 6px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+button.ghost { background: transparent; }
+
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row.end { justify-content: flex-end; margin-top: 8px; }
+.row.end > :first-child { margin-right: auto; }
+.hint, .muted { color: var(--muted); font-size: 12.5px; }
+.error { color: var(--bad); margin: 8px 0 0; }
+
+.result .status { font-weight: 600; margin: 0 0 4px; }
+.result.ok .status { color: var(--ok); }
+.result.bad .status { color: var(--bad); }
+.result p { margin: 0 0 4px; }
+pre { white-space: pre-wrap; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; margin: 6px 0 0; color: var(--muted); }
+
+.panel summary { cursor: pointer; font-weight: 600; }
+.grid { display: grid; gap: 10px; margin-top: 12px; }
+.grid label { display: grid; gap: 4px; font-size: 13px; }
+.grid label.check { display: flex; gap: 8px; align-items: center; }
+.grid label.check input { width: auto; }
+fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; }
+
+.history { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; }
+.history li { display: grid; padding: 6px 8px; border-radius: 6px; cursor: pointer; border-left: 3px solid transparent; }
+.history li:hover { background: var(--bg); }
+.history li.ok { border-left-color: var(--ok); }
+.history li.bad { border-left-color: var(--bad); }
+
+/* HUD: the small window on top while the agent works. */
+body.hud { background: transparent; }
+.hud-box {
+  margin: 0; height: 100vh; padding: 10px 12px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; align-content: start;
+}
+.hud-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.hud-head .stop { margin-left: auto; padding: 3px 10px; color: var(--bad); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+.hud-line { margin: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.confirm p { margin: 0; font-size: 13px; }
+.confirm code { font-size: 12px; }

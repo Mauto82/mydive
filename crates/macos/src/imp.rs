@@ -1,0 +1,651 @@
+use std::ffi::c_void;
+use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail};
+use core_foundation::array::CFArray;
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::dictionary::CFDictionary;
+use core_foundation::number::CFNumber;
+use core_foundation::string::{CFString, CFStringRef};
+use core_graphics::display::CGDisplay;
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGKeyCode, CGMouseButton, EventField,
+    ScrollEventUnit,
+};
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use core_graphics::geometry::CGPoint;
+use core_graphics::window::{
+    copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
+    kCGWindowListOptionOnScreenOnly,
+};
+use image::RgbaImage;
+use mydive_core::action::Button;
+use mydive_core::executor::Confirmer;
+use mydive_core::platform::{Platform, WindowSig};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication};
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    fn AXUIElementCopyAttributeValue(
+        element: CFTypeRef,
+        attribute: CFStringRef,
+        value: *mut CFTypeRef,
+    ) -> i32;
+    fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXIsProcessTrusted() -> bool;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// The permissions mydive needs, for the process that runs it (or the app that launched it).
+#[derive(Debug, Clone, Copy)]
+pub struct Permissions {
+    pub accessibility: bool,
+    pub screen_recording: bool,
+}
+
+pub fn permissions() -> Permissions {
+    unsafe {
+        Permissions {
+            accessibility: AXIsProcessTrusted(),
+            screen_recording: CGPreflightScreenCaptureAccess(),
+        }
+    }
+}
+
+/// Shows the system prompt for Screen Recording (once per app); returns whether it is granted.
+pub fn request_screen_capture() -> bool {
+    unsafe { CGRequestScreenCaptureAccess() }
+}
+
+pub struct MacPlatform;
+
+impl MacPlatform {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for MacPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn source() -> Result<CGEventSource> {
+    CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+        .map_err(|_| anyhow!("cannot create a CGEventSource"))
+}
+
+fn post(ev: CGEvent) {
+    ev.post(CGEventTapLocation::HID);
+}
+
+const MODIFIERS: [(&str, CGKeyCode, CGEventFlags); 5] = [
+    ("command", 55, CGEventFlags::CGEventFlagCommand),
+    ("shift", 56, CGEventFlags::CGEventFlagShift),
+    ("option", 58, CGEventFlags::CGEventFlagAlternate),
+    ("ctrl", 59, CGEventFlags::CGEventFlagControl),
+    ("fn", 63, CGEventFlags::CGEventFlagSecondaryFn),
+];
+
+fn modifier(name: &str) -> Option<(CGKeyCode, CGEventFlags)> {
+    MODIFIERS.iter().find(|m| m.0 == name).map(|m| (m.1, m.2))
+}
+
+/// Virtual key codes (US positions, as the spike's pyautogui used).
+fn key_code(name: &str) -> Option<CGKeyCode> {
+    Some(match name {
+        "a" => 0,
+        "s" => 1,
+        "d" => 2,
+        "f" => 3,
+        "h" => 4,
+        "g" => 5,
+        "z" => 6,
+        "x" => 7,
+        "c" => 8,
+        "v" => 9,
+        "b" => 11,
+        "q" => 12,
+        "w" => 13,
+        "e" => 14,
+        "r" => 15,
+        "y" => 16,
+        "t" => 17,
+        "1" => 18,
+        "2" => 19,
+        "3" => 20,
+        "4" => 21,
+        "6" => 22,
+        "5" => 23,
+        "=" | "+" => 24,
+        "9" => 25,
+        "7" => 26,
+        "-" => 27,
+        "8" => 28,
+        "0" => 29,
+        "]" => 30,
+        "o" => 31,
+        "u" => 32,
+        "[" => 33,
+        "i" => 34,
+        "p" => 35,
+        "enter" => 36,
+        "l" => 37,
+        "j" => 38,
+        "'" => 39,
+        "k" => 40,
+        ";" => 41,
+        "\\" => 42,
+        "," => 43,
+        "/" => 44,
+        "n" => 45,
+        "m" => 46,
+        "." => 47,
+        "tab" => 48,
+        "space" | " " => 49,
+        "`" => 50,
+        "backspace" => 51,
+        "esc" => 53,
+        "capslock" => 57,
+        "f1" => 122,
+        "f2" => 120,
+        "f3" => 99,
+        "f4" => 118,
+        "f5" => 96,
+        "f6" => 97,
+        "f7" => 98,
+        "f8" => 100,
+        "f9" => 101,
+        "f10" => 109,
+        "f11" => 103,
+        "f12" => 111,
+        "f13" => 105,
+        "f14" => 107,
+        "f15" => 113,
+        "f16" => 106,
+        "f17" => 64,
+        "f18" => 79,
+        "f19" => 80,
+        "f20" => 90,
+        "home" => 115,
+        "pageup" => 116,
+        "delete" => 117,
+        "end" => 119,
+        "pagedown" => 121,
+        "left" => 123,
+        "right" => 124,
+        "down" => 125,
+        "up" => 126,
+        _ => return None,
+    })
+}
+
+/// Navigation keys carry the fn flag, arrows also the numeric-pad flag, like a real keyboard:
+/// without them shift+Down did not select.
+fn key_flags(name: &str) -> CGEventFlags {
+    let mut f = CGEventFlags::CGEventFlagNull;
+    if [
+        "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "delete",
+    ]
+    .contains(&name)
+    {
+        f |= CGEventFlags::CGEventFlagSecondaryFn;
+    }
+    if ["up", "down", "left", "right"].contains(&name) {
+        f |= CGEventFlags::CGEventFlagNumericPad;
+    }
+    f
+}
+
+fn hold_flags(hold: &[String]) -> CGEventFlags {
+    hold.iter()
+        .filter_map(|h| modifier(h))
+        .fold(CGEventFlags::CGEventFlagNull, |f, m| f | m.1)
+}
+
+impl MacPlatform {
+    fn key_event(&self, code: CGKeyCode, down: bool, flags: CGEventFlags) -> Result<()> {
+        let ev = CGEvent::new_keyboard_event(source()?, code, down)
+            .map_err(|_| anyhow!("keyboard event"))?;
+        ev.set_flags(flags);
+        post(ev);
+        sleep(Duration::from_millis(10));
+        Ok(())
+    }
+
+    fn mods_down(&self, hold: &[String]) -> Result<CGEventFlags> {
+        let mut flags = CGEventFlags::CGEventFlagNull;
+        for h in hold {
+            let (code, f) = modifier(h).ok_or_else(|| anyhow!("not a modifier: {h}"))?;
+            flags |= f;
+            self.key_event(code, true, flags)?;
+        }
+        Ok(flags)
+    }
+
+    fn mods_up(&self, hold: &[String]) -> Result<()> {
+        let mut flags = hold_flags(hold);
+        for h in hold.iter().rev() {
+            let (code, f) = modifier(h).ok_or_else(|| anyhow!("not a modifier: {h}"))?;
+            flags.remove(f);
+            self.key_event(code, false, flags)?;
+        }
+        Ok(())
+    }
+
+    fn mouse_event(
+        &self,
+        kind: CGEventType,
+        at: CGPoint,
+        button: CGMouseButton,
+        clicks: i64,
+        flags: CGEventFlags,
+    ) -> Result<()> {
+        let ev = CGEvent::new_mouse_event(source()?, kind, at, button)
+            .map_err(|_| anyhow!("mouse event"))?;
+        if clicks > 0 {
+            ev.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, clicks);
+        }
+        ev.set_flags(flags);
+        post(ev);
+        Ok(())
+    }
+
+    fn cursor(&self) -> Result<CGPoint> {
+        Ok(CGEvent::new(source()?)
+            .map_err(|_| anyhow!("cannot read the mouse position"))?
+            .location())
+    }
+
+    /// Owner pid and app path of the frontmost normal (layer 0) window.
+    fn front_window_owner(&self) -> Option<(i32, Option<String>)> {
+        let list = copy_window_info(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID,
+        )?;
+        let list: CFArray<*const c_void> =
+            unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+        for item in list.iter() {
+            let dict: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
+            let num = |k: &'static str| {
+                dict.find(CFString::from_static_string(k))
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+            };
+            if num("kCGWindowLayer") != Some(0) {
+                continue;
+            }
+            let pid = num("kCGWindowOwnerPID")? as i32;
+            return Some((pid, app_path_of_pid(pid)));
+        }
+        None
+    }
+}
+
+fn app_path_of_pid(pid: i32) -> Option<String> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    let url = app.bundleURL().or_else(|| app.executableURL())?;
+    url.path().map(|p| p.to_string())
+}
+
+/// Copy one Accessibility attribute; `None` when absent or on error.
+fn ax_attr(element: CFTypeRef, name: &'static str) -> Option<CFType> {
+    let mut value: CFTypeRef = std::ptr::null();
+    let attr = CFString::from_static_string(name);
+    let err =
+        unsafe { AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value) };
+    (err == 0 && !value.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(value) })
+}
+
+impl Platform for MacPlatform {
+    fn screen_size(&self) -> Result<(f64, f64)> {
+        let b = CGDisplay::main().bounds();
+        Ok((b.size.width, b.size.height))
+    }
+
+    fn capture(&self) -> Result<RgbaImage> {
+        let monitors =
+            xcap::Monitor::all().context("cannot list displays (Screen Recording permission?)")?;
+        let main = monitors
+            .iter()
+            .find(|m| m.is_primary().unwrap_or(false))
+            .or_else(|| monitors.first())
+            .ok_or_else(|| anyhow!("no display found"))?;
+        main.capture_image()
+            .context("screen capture failed (Screen Recording permission?)")
+    }
+
+    fn mouse_position(&self) -> Result<(f64, f64)> {
+        let p = self.cursor()?;
+        Ok((p.x, p.y))
+    }
+
+    fn mouse_move(&self, x: f64, y: f64) -> Result<()> {
+        self.mouse_event(
+            CGEventType::MouseMoved,
+            CGPoint::new(x, y),
+            CGMouseButton::Left,
+            0,
+            CGEventFlags::CGEventFlagNull,
+        )?;
+        sleep(Duration::from_millis(20));
+        Ok(())
+    }
+
+    fn click(&self, button: Button, count: u8, hold: &[String]) -> Result<()> {
+        let at = self.cursor()?;
+        let (down, up, b) = match button {
+            Button::Left => (
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGMouseButton::Left,
+            ),
+            Button::Right => (
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+                CGMouseButton::Right,
+            ),
+            Button::Middle => (
+                CGEventType::OtherMouseDown,
+                CGEventType::OtherMouseUp,
+                CGMouseButton::Center,
+            ),
+        };
+        let flags = self.mods_down(hold)?;
+        let result = (|| {
+            for n in 1..=count.max(1) as i64 {
+                self.mouse_event(down, at, b, n, flags)?;
+                sleep(Duration::from_millis(15));
+                self.mouse_event(up, at, b, n, flags)?;
+                sleep(Duration::from_millis(50));
+            }
+            Ok(())
+        })();
+        self.mods_up(hold)?;
+        result
+    }
+
+    fn drag(&self, from: (f64, f64), to: (f64, f64), hold: &[String]) -> Result<()> {
+        let flags = self.mods_down(hold)?;
+        let result = (|| {
+            let start = CGPoint::new(from.0, from.1);
+            self.mouse_event(
+                CGEventType::MouseMoved,
+                start,
+                CGMouseButton::Left,
+                0,
+                flags,
+            )?;
+            sleep(Duration::from_millis(50));
+            self.mouse_event(
+                CGEventType::LeftMouseDown,
+                start,
+                CGMouseButton::Left,
+                1,
+                flags,
+            )?;
+            const STEPS: i32 = 20; // ~0.3 s, slow enough for Finder to start a drag
+            for i in 1..=STEPS {
+                let t = i as f64 / STEPS as f64;
+                let p = CGPoint::new(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                self.mouse_event(
+                    CGEventType::LeftMouseDragged,
+                    p,
+                    CGMouseButton::Left,
+                    0,
+                    flags,
+                )?;
+                sleep(Duration::from_millis(15));
+            }
+            self.mouse_event(
+                CGEventType::LeftMouseUp,
+                CGPoint::new(to.0, to.1),
+                CGMouseButton::Left,
+                1,
+                flags,
+            )
+        })();
+        self.mods_up(hold)?;
+        result
+    }
+
+    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+        // In chunks of up to 10 lines: one huge event gets accelerated unpredictably.
+        let (mut x, mut y) = (dx, dy);
+        while x != 0 || y != 0 {
+            let (cx, cy) = (x.clamp(-10, 10), y.clamp(-10, 10));
+            let ev = CGEvent::new_scroll_event(source()?, ScrollEventUnit::LINE, 2, cy, cx, 0)
+                .map_err(|_| anyhow!("scroll event"))?;
+            post(ev);
+            x -= cx;
+            y -= cy;
+            sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    /// Every modifier flag set on every event. Posting modifiers as separate key events and
+    /// relying on the system to merge them lost the shift in shift+Down and typed cmd+v as v.
+    fn key_combo(&self, keys: &[String]) -> Result<()> {
+        let mut mods: Vec<&String> = keys.iter().filter(|k| modifier(k).is_some()).collect();
+        let mut mains: Vec<&String> = keys.iter().filter(|k| modifier(k).is_none()).collect();
+        if mains.is_empty() {
+            // A lone modifier ("shift") is pressed as the main key.
+            mains = mods.pop().into_iter().collect();
+        }
+        let mut flags = CGEventFlags::CGEventFlagNull;
+        for m in &mods {
+            let (code, f) = modifier(m).expect("filtered");
+            flags |= f;
+            self.key_event(code, true, flags)?;
+        }
+        let result = (|| {
+            for k in &mains {
+                let code = modifier(k)
+                    .map(|m| m.0)
+                    .or_else(|| key_code(k))
+                    .ok_or_else(|| anyhow!("unknown key: {k:?}"))?;
+                let f = flags | key_flags(k);
+                self.key_event(code, true, f)?;
+                self.key_event(code, false, f)?;
+            }
+            Ok(())
+        })();
+        for m in mods.iter().rev() {
+            let (code, f) = modifier(m).expect("filtered");
+            flags.remove(f);
+            self.key_event(code, false, flags)?;
+        }
+        result
+    }
+
+    fn key_hold(&self, keys: &[String], secs: f64) -> Result<()> {
+        let codes: Vec<(CGKeyCode, CGEventFlags)> = keys
+            .iter()
+            .map(|k| {
+                modifier(k)
+                    .or_else(|| key_code(k).map(|c| (c, key_flags(k))))
+                    .ok_or_else(|| anyhow!("unknown key: {k:?}"))
+            })
+            .collect::<Result<_>>()?;
+        let flags = hold_flags(keys);
+        for (code, f) in &codes {
+            self.key_event(*code, true, flags | *f)?;
+        }
+        sleep(Duration::from_secs_f64(secs));
+        for (code, f) in codes.iter().rev() {
+            self.key_event(*code, false, flags | *f)?;
+        }
+        Ok(())
+    }
+
+    /// Key events carrying the Unicode text: independent of the keyboard layout (US key codes
+    /// typed "'" for "-" on an Italian layout) and without the clipboard (paste-and-restore raced
+    /// with the app reading it).
+    fn type_text(&self, text: &str) -> Result<()> {
+        for ch in text.chars() {
+            let special = match ch {
+                '\n' | '\r' => Some(36), // Return and Tab as real keys, so apps act on them
+                '\t' => Some(48),
+                _ => None,
+            };
+            for down in [true, false] {
+                let ev = CGEvent::new_keyboard_event(source()?, special.unwrap_or(0), down)
+                    .map_err(|_| anyhow!("keyboard event"))?;
+                ev.set_flags(CGEventFlags::CGEventFlagNull); // no stray modifiers
+                if special.is_none() {
+                    ev.set_string(&ch.to_string());
+                }
+                post(ev);
+            }
+            sleep(Duration::from_millis(4));
+        }
+        Ok(())
+    }
+
+    fn open_app(&self, name: &str) -> Result<()> {
+        let out = Command::new("open").arg("-a").arg(name).output()?;
+        if !out.status.success() {
+            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(())
+    }
+
+    fn app_path(&self, name: &str) -> Option<String> {
+        let want = format!("{}.app", name.trim_end_matches(".app")).to_lowercase();
+        let home = std::env::var("HOME").unwrap_or_default();
+        let dirs = [
+            "/Applications".to_string(),
+            "/Applications/Utilities".into(),
+            "/System/Applications".into(),
+            "/System/Applications/Utilities".into(),
+            "/System/Library/CoreServices".into(),
+            format!("{home}/Applications"),
+        ];
+        dirs.iter().find_map(|d| {
+            std::fs::read_dir(d).ok()?.flatten().find_map(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                (n == want).then(|| e.path().to_string_lossy().into_owned())
+            })
+        })
+    }
+
+    fn front_app(&self) -> Option<String> {
+        self.front_window_owner().and_then(|(_, path)| path)
+    }
+
+    fn host_apps(&self) -> Vec<String> {
+        let mut apps = Vec::new();
+        let mut pid = std::process::id() as i32;
+        while pid > 1 {
+            let Ok(out) = Command::new("ps")
+                .args(["-o", "ppid=,comm=", "-p", &pid.to_string()])
+                .output()
+            else {
+                break;
+            };
+            let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let Some((ppid, comm)) = line.split_once(char::is_whitespace) else {
+                break;
+            };
+            if let Some(i) = comm.find(".app/") {
+                apps.push(comm[..i + 4].to_string());
+            }
+            let Ok(ppid) = ppid.trim().parse() else { break };
+            pid = ppid;
+        }
+        // mydive itself, also when it runs outside a bundle (development builds).
+        if let Ok(exe) = std::env::current_exe() {
+            let exe = exe.to_string_lossy().into_owned();
+            if !exe.contains(".app/") {
+                apps.push(exe);
+            }
+        }
+        apps.dedup();
+        apps
+    }
+
+    fn window_signature(&self) -> Option<WindowSig> {
+        let (pid, _) = self.front_window_owner()?;
+        let app = unsafe { AXUIElementCreateApplication(pid) };
+        if app.is_null() {
+            return None;
+        }
+        let app = unsafe { CFType::wrap_under_create_rule(app) };
+        unsafe { AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), 0.2) };
+        let Some(win) = ax_attr(app.as_CFTypeRef(), "AXFocusedWindow") else {
+            return Some(WindowSig {
+                pid,
+                title: String::new(),
+                sheets: 0,
+            });
+        };
+        let title = ax_attr(win.as_CFTypeRef(), "AXTitle")
+            .and_then(|t| t.downcast::<CFString>())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let sheets = ax_attr(win.as_CFTypeRef(), "AXChildren")
+            .and_then(|c| c.downcast::<CFArray>())
+            .map(|children| {
+                children
+                    .iter()
+                    .filter(|c| {
+                        ax_attr(**c, "AXRole")
+                            .and_then(|r| r.downcast::<CFString>())
+                            .is_some_and(|r| r == "AXSheet")
+                    })
+                    .count() as u32
+            })
+            .unwrap_or(0);
+        Some(WindowSig { pid, title, sheets })
+    }
+
+    fn clipboard_change_count(&self) -> Option<i64> {
+        Some(NSPasteboard::generalPasteboard().changeCount() as i64)
+    }
+
+    fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
+        let pb = NSPasteboard::generalPasteboard();
+        if let Some(s) = pb.stringForType(unsafe { NSPasteboardTypeString }) {
+            return Ok(s.to_string());
+        }
+        let kinds = pb
+            .types()
+            .map(|t| {
+                t.iter()
+                    .take(3)
+                    .map(|k| k.to_string().rsplit('.').next().unwrap_or("").to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Err(kinds)
+    }
+}
+
+/// Native dialog through osascript: works whatever app has focus.
+pub struct DialogConfirmer;
+
+impl Confirmer for DialogConfirmer {
+    fn confirm(&self, what: &str) -> bool {
+        let what: String = what.replace(['"', '\\'], "'").chars().take(300).collect();
+        let script = format!(
+            "display dialog \"mydive wants to run:\\n\\n{what}\" with title \"mydive\" \
+             buttons {{\"Deny\", \"Allow\"}} default button \"Deny\" giving up after 60"
+        );
+        Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).contains("button returned:Allow"))
+            .unwrap_or(false)
+    }
+}

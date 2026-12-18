@@ -1,0 +1,20 @@
+purpose: "Runs the model's planned actions through the Platform and enforces mydive's safety rules; a failed action becomes text for the model, an Abort ends the run"
+
+tensions:
+  - "guard_host blocks type/key/hold_key when the frontmost window belongs to a host app (the terminal, IDE or mydive window that started the run) or to a terminal. Cmd shortcuts without Return pass so the model can cmd+tab away; cmd+v into a terminal does not"
+  - "The expected mouse position after an action is where the action put the mouse, not where it is now: re-reading the position after the action hid a user move made during it (a bug the spike had)"
+  - "Batch takeover mode forgives moves made while the model was thinking (start_batch re-anchors); only moves during a batch stop the run. After a confirmation the position is re-anchored too: the user's click on Allow is not a takeover"
+  - "open_app waits until the app asked for is frontmost (by bundle name: Safari launches from a Cryptex path but reports /Applications/Safari.app), then until it has a focused window, then 0.4 s: a just-launched app drops the first shortcut"
+  - "Shortcuts that may open a window (cmd+o/s/n/w/p/g/q/,) wait for the window signature to change, then 0.3 s: Open and Save panels show their title before they take keys"
+  - "After the model's own cmd+c/cmd+x the result says what the clipboard holds: models often copy with nothing selected and then paste blind"
+  - "Waits and holds are capped at 10 s, scrolls at 50 steps, key repeats at 50"
+
+conceptualTests:
+  - name: "Takeover during a batch"
+    steps:
+      - action: "a batch of three mouse moves; the user moves the mouse by 100 pt after the second"
+        expect: "the third is not run; status takeover"
+  - name: "Malformed actions"
+    steps:
+      - action: "the model sends key 'cmd+banana' then type 'x' in one batch"
+        expect: "first result ERROR unknown key, second not executed, the model gets a fresh screenshot"

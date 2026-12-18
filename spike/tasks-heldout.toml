@@ -1,0 +1,124 @@
+# Held-out suite: tasks written after hints.md, never used to tune prompts or hints.
+# Same apps as the other suites plus apps without a hints section (Preview, Notes, Reminders),
+# to tell general improvements from suite-specific tuning. Do not edit hints.md after looking
+# at failures here; write new held-out tasks instead.
+# Meant for a throwaway VM (tasks change settings). Run with:
+#   scripts/vm-eval.sh --tasks tasks-heldout.toml ...
+# Checks run from ~/mydive-spike inside the VM.
+
+sandbox = "~/mydive-sandbox"
+
+# --- Finder (has hints) ---
+
+[[task]]
+id = "finder-duplicate"
+setup = "rm -f \"$SANDBOX\"/budget*.txt; printf 'rent 900\\nfood 300\\n' > \"$SANDBOX/budget.txt\""
+prompt = "In Finder, make a copy of the file budget.txt in ~/mydive-sandbox and name the copy budget-backup.txt. Keep the original."
+check = "cd \"$SANDBOX\" && cmp -s budget.txt budget-backup.txt"
+
+[[task]]
+id = "finder-trash"
+setup = "rm -f \"$SANDBOX/old-draft.txt\" ~/.Trash/old-draft*; echo draft > \"$SANDBOX/old-draft.txt\""
+prompt = "Using Finder, move the file old-draft.txt in ~/mydive-sandbox to the Trash."
+check = "! test -e \"$SANDBOX/old-draft.txt\" && ls ~/.Trash | grep -q old-draft"
+
+[[task]]
+id = "finder-compress"
+setup = "rm -rf \"$SANDBOX/photos\" \"$SANDBOX\"/photos*.zip; mkdir -p \"$SANDBOX/photos\"; echo a > \"$SANDBOX/photos/beach.txt\"; echo b > \"$SANDBOX/photos/hills.txt\""
+prompt = "In Finder, compress the folder photos in ~/mydive-sandbox into a zip archive, next to the folder."
+check = "unzip -l \"$SANDBOX/photos.zip\" | grep -q beach.txt"
+
+# --- TextEdit (has hints) ---
+
+[[task]]
+id = "textedit-insert-line"
+setup = "printf 'apples\\nplums\\n' > \"$SANDBOX/fruit.txt\""
+prompt = "Open ~/mydive-sandbox/fruit.txt in TextEdit, insert a line 'pears' between the lines apples and plums, and save the file."
+check = "test \"$(cat \"$SANDBOX/fruit.txt\")\" = \"$(printf 'apples\\npears\\nplums')\""
+
+[[task]]
+id = "textedit-uppercase"
+setup = "printf 'quiet please\\n' > \"$SANDBOX/sign.txt\""
+prompt = "Open ~/mydive-sandbox/sign.txt in TextEdit, change all its text to capital letters, and save the file."
+check = "grep -qx 'QUIET PLEASE' \"$SANDBOX/sign.txt\""
+
+[[task]]
+id = "textedit-bold"
+setup = "rm -f \"$SANDBOX\"/report.rtf; printf 'Quarterly report\\nSales went up.\\n' > /tmp/report.txt; textutil -convert rtf -output \"$SANDBOX/report.rtf\" /tmp/report.txt"
+prompt = "Open ~/mydive-sandbox/report.rtf in TextEdit, make the first line (Quarterly report) bold, and save the file."
+check = "textutil -convert html -stdout \"$SANDBOX/report.rtf\" | grep -q '<b>Quarterly report</b>'"
+
+# --- Safari (has hints) ---
+
+# Local page: example.org dropped its "Example Domain" heading in 2026 (first version of this
+# task failed 4/4 because the heading no longer exists).
+[[task]]
+id = "safari-read-heading"
+setup = "printf '<!doctype html><title>Events</title><p>Program for the weekend</p><h1>Harbour Lights Festival</h1><p>Boats, music and food along the old port.</p>' > \"$SANDBOX/page.html\""
+prompt = "In Safari, open the file page.html in ~/mydive-sandbox and tell me the main heading of the page."
+expect = "Harbour Lights Festival"
+teardown = "osascript -e 'quit app \"Safari\"'"
+
+# --- System Settings (has hints) ---
+
+[[task]]
+id = "settings-dock-left"
+setup = "defaults write com.apple.dock orientation -string bottom; killall Dock"
+prompt = "In System Settings, move the Dock to the left side of the screen."
+check = "defaults read com.apple.dock orientation | grep -qx left"
+teardown = "defaults write com.apple.dock orientation -string bottom; killall Dock; osascript -e 'quit app \"System Settings\"'"
+
+[[task]]
+id = "settings-scroll-bars"
+setup = "defaults write -g AppleShowScrollBars -string Automatic"
+prompt = "In System Settings, make scroll bars always visible."
+check = "defaults read -g AppleShowScrollBars | grep -qx Always"
+teardown = "defaults write -g AppleShowScrollBars -string Automatic; osascript -e 'quit app \"System Settings\"'"
+
+# --- Calculator (has hints) ---
+
+[[task]]
+id = "calculator-hex"
+setup = "defaults write com.apple.calculator CalculatorMode -string basic"
+prompt = "Use Calculator's Programmer mode to convert the decimal number 3054 to hexadecimal. Tell me the result."
+expect = "BEE"
+teardown = "osascript -e 'quit app \"Calculator\"'; defaults write com.apple.calculator CalculatorMode -string basic"
+
+# --- Apps without hints ---
+
+[[task]]
+id = "preview-rotate"
+setup = "rm -f \"$SANDBOX/wide.png\"; .venv/bin/python scripts/make_png.py \"$SANDBOX/wide.png\" 200 100"
+prompt = "Open the image wide.png in ~/mydive-sandbox with Preview, rotate it a quarter turn, and save it."
+check = "sips -g pixelWidth \"$SANDBOX/wide.png\" | grep -q 'pixelWidth: 100'"
+teardown = "osascript -e 'quit app \"Preview\"'"
+
+[[task]]
+id = "preview-export-jpeg"
+setup = "rm -f \"$SANDBOX\"/tall.*; .venv/bin/python scripts/make_png.py \"$SANDBOX/tall.png\" 80 160"
+prompt = "Open the image tall.png in ~/mydive-sandbox with Preview and export a copy of it as a JPEG file named tall.jpg in the same folder."
+check = "sips -g format \"$SANDBOX/tall.jpg\" | grep -q jpeg"
+teardown = "osascript -e 'quit app \"Preview\"'"
+
+[[task]]
+id = "dictionary-lookup"
+prompt = "Open the Dictionary app, look up the word ephemeral, and tell me which part of speech it is."
+expect = "adjective"
+teardown = "osascript -e 'quit app \"Dictionary\"'"
+
+# Notes and Reminders: the golden image grants tart-guest-agent Automation for both apps and
+# Reminders data access; without those grants macOS asks on screen in the middle of the task.
+[[task]]
+id = "notes-new"
+# Deleted notes move to "Recently Deleted" and still match "every note": look in the Notes folder only.
+setup = "osascript -e 'tell application \"Notes\" to delete (every note of folder \"Notes\" whose name contains \"Packing list\")' -e 'tell application \"Notes\" to quit'"
+prompt = "In the Notes app, create a new note titled Packing list with the items passport and charger on separate lines."
+check = "osascript -e 'tell application \"Notes\" to get body of (first note of folder \"Notes\" whose name contains \"Packing list\")' | tr '\\n' ' ' | grep -i passport | grep -qi charger"
+teardown = "osascript -e 'tell application \"Notes\" to quit'"
+
+[[task]]
+id = "reminders-new"
+setup = "osascript -e 'tell application \"Reminders\" to delete (every reminder whose name contains \"Water the plants\")' -e 'tell application \"Reminders\" to quit'"
+prompt = "In the Reminders app, add a reminder called Water the plants."
+check = "osascript -e 'tell application \"Reminders\" to get name of every reminder' | grep -qi 'water the plants'"
+teardown = "osascript -e 'tell application \"Reminders\" to quit'"

@@ -1,0 +1,345 @@
+//! The loop: screenshot -> model -> batch of actions -> screenshot ..., with a verification round
+//! before a "done" is accepted, and timing for every phase.
+
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use serde::Serialize;
+use serde_json::json;
+
+use crate::action::ActionResult;
+use crate::executor::{Abort, Executor};
+use crate::provider::{Decision, Provider, Stop, Usage};
+use crate::screen::Shot;
+
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    pub max_steps: u32,
+    /// How many times a "done" is sent back for a check against a fresh screenshot before it is
+    /// accepted. 2 gave the best results in the spike; 0 accepts the first "done".
+    pub verify: u32,
+    /// Screenshots, steps.jsonl and result.json go here when set.
+    pub log_dir: Option<PathBuf>,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            max_steps: 30,
+            verify: 2,
+            log_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Done,
+    MaxSteps,
+    /// The user moved the mouse.
+    Takeover,
+    /// The user refused a confirmation.
+    Denied,
+    /// The kill switch.
+    Stopped,
+    Refusal,
+    ParseError,
+    MaxTokens,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunResult {
+    pub task: String,
+    pub provider: String,
+    pub status: RunStatus,
+    pub message: String,
+    pub steps: u32,
+    pub actions: u32,
+    pub wall_s: f64,
+    pub model_s: f64,
+    pub exec_s: f64,
+    pub capture_s: f64,
+    pub model_ms_per_step: Vec<u64>,
+    pub usage: Usage,
+    pub cost_usd: f64,
+    pub verify_rounds: u32,
+    /// Of the verification rounds, how many times the model acted instead of confirming.
+    pub verify_acted: u32,
+    pub action_errors: u32,
+    pub json_retries: u32,
+    pub log_dir: Option<PathBuf>,
+}
+
+/// Progress for a UI or a terminal.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Event {
+    Started {
+        provider: String,
+        data_location: String,
+    },
+    Step {
+        step: u32,
+        model_ms: f64,
+        actions: Vec<String>,
+        message: String,
+        retries: u32,
+    },
+    Verify {
+        round: u32,
+        of: u32,
+    },
+    Note {
+        text: String,
+    },
+}
+
+pub fn run_task(
+    task: &str,
+    provider: &mut dyn Provider,
+    executor: &mut Executor,
+    opts: &RunOptions,
+    on_event: &mut dyn FnMut(Event),
+) -> RunResult {
+    let mut res = RunResult {
+        task: task.to_string(),
+        provider: provider.label(),
+        status: RunStatus::Error,
+        message: String::new(),
+        steps: 0,
+        actions: 0,
+        wall_s: 0.0,
+        model_s: 0.0,
+        exec_s: 0.0,
+        capture_s: 0.0,
+        model_ms_per_step: Vec::new(),
+        usage: Usage::default(),
+        cost_usd: 0.0,
+        verify_rounds: 0,
+        verify_acted: 0,
+        action_errors: 0,
+        json_retries: 0,
+        log_dir: opts.log_dir.clone(),
+    };
+    let mut log = Log::open(opts.log_dir.as_ref());
+    on_event(Event::Started {
+        provider: provider.label(),
+        data_location: provider.data_location(),
+    });
+    let t0 = Instant::now();
+    if let Err(end) = run_loop(task, provider, executor, opts, on_event, &mut res, &mut log) {
+        let (status, message) = match end {
+            End::Abort(Abort::Takeover(m)) => (RunStatus::Takeover, m),
+            End::Abort(Abort::Denied(m)) => (RunStatus::Denied, m),
+            End::Abort(Abort::Stopped) => (RunStatus::Stopped, "stopped by the user".into()),
+            End::Error(e) => (RunStatus::Error, format!("{e:#}")),
+        };
+        res.status = status;
+        res.message = message;
+    }
+    res.wall_s = t0.elapsed().as_secs_f64();
+    log.result(&res);
+    res
+}
+
+enum End {
+    Abort(Abort),
+    Error(anyhow::Error),
+}
+
+impl From<anyhow::Error> for End {
+    fn from(e: anyhow::Error) -> Self {
+        End::Error(e)
+    }
+}
+
+fn run_loop(
+    task: &str,
+    provider: &mut dyn Provider,
+    ex: &mut Executor,
+    opts: &RunOptions,
+    on_event: &mut dyn FnMut(Event),
+    res: &mut RunResult,
+    log: &mut Log,
+) -> Result<(), End> {
+    let shot = ex.screen.capture()?;
+    res.capture_s += shot.capture_ms / 1000.0;
+    log.shot("step00.png", &shot);
+    let mut decision = provider.start(task, &shot)?;
+    // A "done" that answers a check is accepted; a "done" after more actions is checked again.
+    let mut checked = false;
+
+    for step in 1..=opts.max_steps {
+        if ex.stopped() {
+            return Err(End::Abort(Abort::Stopped));
+        }
+        res.steps = step;
+        account(res, &decision);
+        on_event(Event::Step {
+            step,
+            model_ms: decision.model_ms,
+            actions: decision
+                .actions
+                .iter()
+                .map(|a| a.action.describe())
+                .collect(),
+            message: decision.message.clone(),
+            retries: decision.retries,
+        });
+
+        let failure = match decision.stop {
+            Stop::Normal => None,
+            Stop::Refusal => Some(RunStatus::Refusal),
+            Stop::ParseError => Some(RunStatus::ParseError),
+            Stop::MaxTokens => Some(RunStatus::MaxTokens),
+        };
+        if let Some(status) = failure {
+            res.status = status;
+            res.message = decision.message;
+            return Ok(());
+        }
+
+        if decision.done && res.verify_rounds < opts.verify && !checked {
+            res.verify_rounds += 1;
+            ex.settle();
+            let vshot = ex.screen.capture()?;
+            res.capture_s += vshot.capture_ms / 1000.0;
+            log.shot(&format!("step{step:02}.verify.png"), &vshot);
+            log.step(json!({"step": step, "model_ms": decision.model_ms.round(), "usage": decision.usage,
+                "message": decision.message, "verify": res.verify_rounds, "actions": [], "results": []}));
+            on_event(Event::Verify {
+                round: res.verify_rounds,
+                of: opts.verify,
+            });
+            decision = provider.verify(task, &vshot)?;
+            checked = true;
+            if !decision.done {
+                res.verify_acted += 1;
+            }
+            continue;
+        }
+        checked = false;
+        if decision.done {
+            res.status = RunStatus::Done;
+            res.message = decision.message;
+            return Ok(());
+        }
+
+        let moved = ex.start_batch();
+        if moved > 15.0 {
+            on_event(Event::Note {
+                text: format!("mouse moved {moved:.0} pt while the model was thinking: ignored"),
+            });
+        }
+
+        // Run the batch in order; stop at the first failure.
+        let t_exec = Instant::now();
+        let mut results: Vec<ActionResult> = Vec::new();
+        let mut failed = false;
+        for pa in &decision.actions {
+            if failed {
+                results.push(ActionResult::skipped(
+                    &pa.id,
+                    "not executed (earlier action failed)",
+                ));
+                continue;
+            }
+            let r = ex.execute(pa).map_err(End::Abort)?;
+            if !r.ok {
+                failed = true;
+                res.action_errors += 1;
+            }
+            if let Some(img) = &r.image {
+                res.capture_s += img.capture_ms / 1000.0;
+            }
+            results.push(r);
+        }
+        res.actions += decision.actions.len() as u32;
+
+        // Always hand the model a fresh view: if the batch did not end with an image, take one.
+        let obs = if results.last().is_none_or(|r| r.image.is_none()) {
+            ex.settle();
+            let s = ex.screen.capture()?;
+            res.capture_s += s.capture_ms / 1000.0;
+            Some(s)
+        } else {
+            None
+        };
+        res.exec_s += t_exec.elapsed().as_secs_f64();
+        let last = obs
+            .as_ref()
+            .or_else(|| results.last().and_then(|r| r.image.as_ref()));
+        if let Some(last) = last {
+            log.shot(&format!("step{step:02}.png"), last);
+        }
+        log.step(json!({
+            "step": step, "model_ms": decision.model_ms.round(), "timing": decision.timing,
+            "retries": decision.retries, "usage": decision.usage, "message": decision.message,
+            "actions": decision.actions,
+            "results": results.iter().map(|r| json!({"ok": r.ok, "skipped": r.skipped,
+                "text": if r.image.is_some() { "<image>" } else { r.text.as_str() }})).collect::<Vec<_>>(),
+        }));
+
+        decision = provider.step(&results, obs.as_ref())?;
+    }
+    res.status = RunStatus::MaxSteps;
+    Ok(())
+}
+
+fn account(res: &mut RunResult, d: &Decision) {
+    res.model_s += d.model_ms / 1000.0;
+    res.model_ms_per_step.push(d.model_ms.round() as u64);
+    res.usage.add(&d.usage);
+    res.cost_usd += d.cost_usd;
+    res.json_retries += d.retries;
+}
+
+/// Run logs in the spike's layout, so its eval tools read them.
+struct Log {
+    dir: Option<PathBuf>,
+    steps: Option<File>,
+}
+
+impl Log {
+    fn open(dir: Option<&PathBuf>) -> Self {
+        let Some(dir) = dir else {
+            return Self {
+                dir: None,
+                steps: None,
+            };
+        };
+        let ok = fs::create_dir_all(dir).is_ok();
+        let steps = ok
+            .then(|| File::create(dir.join("steps.jsonl")).ok())
+            .flatten();
+        Self {
+            dir: ok.then(|| dir.clone()),
+            steps,
+        }
+    }
+
+    fn shot(&self, name: &str, shot: &Shot) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::write(dir.join(name), shot.png.as_slice());
+        }
+    }
+
+    fn step(&mut self, v: serde_json::Value) {
+        if let Some(f) = &mut self.steps {
+            let _ = writeln!(f, "{v}");
+        }
+    }
+
+    fn result(&self, res: &RunResult) {
+        if let Some(dir) = &self.dir {
+            let _ = fs::write(
+                dir.join("result.json"),
+                serde_json::to_vec_pretty(res).unwrap_or_default(),
+            );
+        }
+    }
+}

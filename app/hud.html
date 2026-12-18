@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>mydive</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/hud.ts"></script>
+  </head>
+  <body class="hud">
+    <div class="hud-box">
+      <div class="hud-head">
+        <span class="dot"></span>
+        <span id="hud-title">mydive is working</span>
+        <button type="button" class="stop" id="stop" title="Stop (⌘⇧⎋)">Stop</button>
+      </div>
+      <p id="hud-line" class="hud-line">Starting…</p>
+      <div id="confirm" class="confirm" hidden>
+        <p>Allow <code id="confirm-what"></code>?</p>
+        <div class="row end">
+          <button type="button" class="ghost" id="deny">Deny</button>
+          <button type="button" class="primary" id="allow">Allow</button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,576 @@
+# mydive spike — experiment log
+
+Lab notebook of the Python spike (`spike/`). Raw data for every eval run lives in
+`spike/runs/eval-<date>-<provider>-<model>-<coords>/`: `results.csv` (one row per task run),
+and per task `steps.jsonl`, `stepNN.png` screenshots and `result.json`.
+
+> Privacy: runs before 2026-12-17 20:00 were made on the author's real desktop; their
+> screenshots show personal windows. Only screenshots from VM runs are safe to publish.
+
+## Setup
+
+- Host: Mac, Apple Silicon (Apple M3 Pro), 18 GB RAM, macOS 27.3 (Italian UI and keyboard layout).
+- Agent loop: screenshot (long edge 1280 px) → model → batch of up to 5 actions → screenshot.
+  One action vocabulary for every provider (Claude `computer_toolset_20260801` members plus
+  `open_app`).
+- Ollama models get a JSON schema (`format=`), `temperature 0`, and only the latest screenshot.
+- Suite: `spike/tasks.toml`, 10 everyday tasks (Calculator, Safari, Finder, TextEdit, System
+  Settings, Maps), each with a scripted check of the end state, not of the model's claim.
+  Maps has only a manual check, so in automatic runs it always counts as failed: the maximum is
+  9/10 per pass.
+
+## 2026-12-17
+
+### 1. Local model on the real desktop: gemma4:12b (Q4, on the laptop)
+
+- About 8.5–11 s per step (prompt ~3.5 s + generation ~4–6 s at ~14 tok/s); 36–180 s per task.
+- Calculator: solved. Finder tasks: failed every time, while the model reported success
+  ("I have successfully created the 'spike-test' folder").
+- Gemma answers in 0–1000 normalized coordinates even when told to use pixels; scaling them
+  fixed its clicks (`--coords auto`).
+- **Incidents** (why later evals moved into a VM):
+  - It typed into the user's terminal and into the Claude chat window: the keystrokes went to
+    whatever app was in front. Fix: keystrokes are blocked while the app that launched mydive is
+    frontmost, and the model gets an `open_app` action to bring the target app forward.
+  - In Finder it pressed Return on a selected item (Return = rename on macOS) and renamed the
+    sandbox folder `~/mydive-sandbox` to `~/Nspike-test`.
+  - The user moved the mouse while the model was thinking; screenshots were stale by the time
+    actions ran.
+
+### 2. Typing on an Italian keyboard layout
+
+- `pyautogui.write` sends US key codes: `-` became `'`, `/` was dropped.
+- Fix: Unicode keyboard events (`CGEventKeyboardSetUnicodeString`) for short text, clipboard
+  paste for long text. Both verified with accents and symbols (`-/~_@#é àèìòù €`).
+
+### 3. macOS 27 permissions
+
+- The Accessibility list is now "Ignore system and app protections", with two grants: full
+  control, or control of chosen apps only.
+- **Finding:** with the per-app grant, every synthetic keystroke (CGEvent) is dropped, even
+  toward an allowed app (TextEdit was in the list). Full control is required for simulated input.
+- Accessibility API actions (set a field's value, press a menu) are the alternative route; they
+  work in the VM (`axtest`: AX CONTROL OK). Not yet tested under the per-app grant on the host.
+
+### 4. Cloud vision models through Ollama (synthetic screenshots)
+
+Two synthetic scenes (a Save dialog, a Finder list), two tries each, no desktop involved:
+
+| Model | Median latency | Correct clicks | Coordinates |
+|---|---|---|---|
+| gemma4:31b-cloud | 0.61 s | 4/4 | 0–1000 |
+| glm-5.4:cloud | 0.68 s | 4/4 | pixels |
+| glm-5.3-flash:cloud | 0.74 s | 4/4 | pixels |
+| deepseek-v4.1-flash:cloud | 0.82 s | 4/4 | pixels |
+| kimi-k3:cloud | 0.98 s | 4/4 | pixels |
+| gemma4:12b (local) | ~9 s | 1/2 | 0–1000 |
+
+Easy scenes: they show speed and coordinate conventions, not task competence.
+
+### 5. Disposable macOS VM
+
+- Tart 2.43 (`openai/tools` Homebrew tap), image `macos-tahoe-base` (macOS 26.6.2), 33 GB;
+  VM with 4 vCPU, 4 GB RAM, 1024×768.
+- The image's guest agent already holds Accessibility, Screen Recording and PostEvent, so input
+  works without any dialog. Each eval runs in an APFS clone that is deleted afterwards
+  (`spike/scripts/vm-eval.sh`).
+- Host Ollama is reachable only from the VM network, through a forwarder that runs only during
+  the eval.
+
+### 6. glm-5.4:cloud in the VM, first pass
+
+- 8/10 at first; both failures were malformed JSON from the model. After tolerant parsing
+  (trailing text dropped, one retry on broken JSON): Maps solved (checked on the screenshot),
+  copy-between-docs still failed → effectively 9/10.
+- About 1.3 s per step, 6–28 s per task.
+- Failure mode: the model chains up to 5 actions blind; when a window does not open as expected,
+  text lands in the wrong document (it overwrote and then restored `shopping.txt`).
+
+### 7. Model comparison in the VM (10 tasks × 2 passes per model)
+
+Each model gets a fresh VM clone; the 10 tasks run one after another in that VM.
+
+Method caveat: apps and windows are not closed between tasks, so leftovers from one task can
+confuse the next one. It hits every model the same way, but absolute scores are pessimistic.
+
+| Model | Succeeded (max 18) | 1st pass (max 9) | Median s/task | Median s/step | Hit 25-step cap | False "done" |
+|---|---|---|---|---|---|---|
+| glm-5.4:cloud | **14** | 6 | 9.8 | 1.09 | 1 | 3 |
+| deepseek-v4.1-flash:cloud | **14** | **8** | 11.3 | 1.31 | 2 | 2 |
+| kimi-k3:cloud | 13 | **8** | 11.9 | 1.85 | 0 | 5 |
+| gemma4:31b-cloud | 10 | 4 | **7.8** | **0.84** | 0 | 8 |
+| mistral-large-4:cloud | 8 | 3 | 51.0 | 3.28 | 7 | 4 |
+
+"False done" = the model ended the task claiming success and the check said otherwise (Maps
+excluded). No malformed JSON in any run after the parser fix.
+
+Per task (successes out of 2):
+
+| Task | glm-5.4 | deepseek-v4.1-flash | kimi-k3 | gemma4:31b | mistral-large-4 |
+|---|---|---|---|---|---|
+| calculator | 2 | 2 | 2 | 2 | 0 |
+| safari-url | 2 | 2 | 2 | 2 | 2 |
+| wikipedia | 2 | 2 | 2 | 2 | 2 |
+| finder-new-folder | 1 | 1 | 1 | 0 | 0 |
+| finder-rename | 1 | 1 | 1 | 1 | 1 |
+| textedit-append | 1 | 2 | 1 | 0 | 1 |
+| textedit-new | 1 | 1 | 2 | 0 | 1 |
+| copy-between-docs | 2 | 1 | 1 | 1 | 1 |
+| settings-read | 2 | 2 | 1 | 2 | 0 |
+| maps-search (manual check) | – | – | – | – | – |
+
+Observations:
+
+- **Stale screens fool the models.** In the second pass, Finder tasks often failed in a single
+  step: the harness had deleted the folder, but the Finder window still showed the old view, so
+  the model saw the goal "already done" and stopped. This is a harness artifact (apps are not
+  quit between tasks), but it is also a real risk: the models trust what they see and do not
+  refresh. 1–2 such failures per model.
+- Top three (glm-5.4, deepseek-v4.1-flash, kimi-k3) are within noise of each other on 20 runs.
+  glm-5.4 is the fastest of them; deepseek and kimi did better on the clean first pass.
+- gemma4:31b is the fastest model but claims success most often without achieving it.
+- mistral-large-4 loops: it repeats the same actions without progress until the step cap.
+- Easy tasks (Safari, Calculator) are solved by almost everyone; Finder and TextEdit separate
+  the models. A local 12B model could not do those at all (section 1).
+
+### 8. Rerun of the top three with apps reset between tasks
+
+Same suite, 2 passes, fresh VM per model; before every task the harness quits TextEdit, Safari,
+Calculator, System Settings and Maps and closes Finder windows (`--reset-apps`, VM only).
+
+| Model | Succeeded (max 18) | Pass 1 + pass 2 | Median s/task | Median s/step | Hit 25-step cap | False "done" |
+|---|---|---|---|---|---|---|
+| glm-5.4:cloud | **15** | 7 + 8 | **12.6** | 1.70 | 2 | **1** |
+| deepseek-v4.1-flash:cloud | 13 | 7 + 6 | 13.2 | **1.47** | 1 | 4 |
+| kimi-k3:cloud | 13 | 6 + 7 | 23.2 | 1.83 | 3 | 2 |
+
+Per task (successes out of 2):
+
+| Task | glm-5.4 | deepseek-v4.1-flash | kimi-k3 |
+|---|---|---|---|
+| calculator | 2 | 2 | 1 |
+| safari-url | 2 | 2 | 2 |
+| wikipedia | 2 | 2 | 2 |
+| finder-new-folder | 2 | 2 | 2 |
+| finder-rename | 2 | 0 | 2 |
+| textedit-append | 2 | 2 | 2 |
+| textedit-new | 1 | 0 | 0 |
+| copy-between-docs | 0 | 1 | 0 |
+| settings-read | 2 | 2 | 2 |
+
+Observations:
+
+- With a clean start, Finder tasks are solved reliably: the second-pass failures in run 7 were
+  the stale-window artifact.
+- glm-5.4 leads both runs (29/36 over runs 7 and 8, against 27 for deepseek-v4.1-flash and 26
+  for kimi-k3) and is the most honest: one false success claim in 20 runs. The gaps are 2–3 tasks
+  out of 36: a lead, not a proven difference.
+- Step latency went up in this run for glm-5.4 (1.09 → 1.70 s); cloud latency varies with load.
+- What remains hard for every model: TextEdit's Save dialog (choosing name and folder) and
+  multi-window work (copy between two documents). Both need knowing which window and field are
+  active: the case for Accessibility-tree perception.
+- Harness note: one model run did not start because the Ollama forwarder tried to bind before
+  the VM network was up; `vm-eval.sh` now retries.
+
+## 2026-12-17 (evening): hybrid perception
+
+### 9. Accessibility list next to the screenshot
+
+What was built (`spike/mydive_spike/ax.py`, `--perception hybrid`):
+
+- Every screenshot comes with a list of the frontmost window's UI elements read from the
+  accessibility tree: frontmost app, window title, focused element, then one line per element
+  (`[12] button "Save" @895,504`). Collected breadth-first within 120 elements and 400 ms
+  (measured 20–400 ms; a 0.25 s timeout per call stops a busy app from blocking for 7 s).
+- Two element actions: `click_element(id)` (AXPress, else a click at the center) and
+  `set_text(id, text)` (sets AXValue and reads it back; falls back to click, select all, type).
+- Batch interruption: after each action the harness checks app, window title and open sheets;
+  when they change, the rest of the batch (planned without seeing the new window) is skipped.
+  After shortcuts that open windows (cmd+o, cmd+s, cmd+n, cmd+shift+g…) it waits up to 3 s for
+  the window, then ends the batch either way.
+
+Found while building it:
+
+- Open and Save panels in the VM can take more than a second to appear; keys sent meanwhile
+  landed in the document (a path typed into the text instead of the Open panel).
+- Right after launch, an app can drop its first shortcut (cmd+n ignored in 1 of 4 trials).
+  Fix for both modes: `open_app` now waits until the app has a focused window, plus 0.4 s.
+
+### 10. Screen vs hybrid, glm-5.4, full suite, 2 passes each, apps reset between tasks
+
+Both runs include the `open_app` readiness fix.
+
+| Perception | Succeeded (max 18) | Median s/task | Median steps | Hit step cap | Input tokens | Element actions used |
+|---|---|---|---|---|---|---|
+| screen | **18** | **14.1** | **3.5** | 0 | 358k | – |
+| hybrid | 16 | 15.4 | 6 | 2 | 588k | 26 of 387 |
+
+- **The screen-only run was perfect** (all checkable tasks, both passes). In run 8 the same model
+  scored 15: the difference is the harness, mainly the readiness wait after `open_app` (shortcuts
+  sent to an app still starting were lost and the model got confused).
+- **Hybrid did not help on this suite.** The model rarely used the element actions (26 of 387
+  actions) and kept typing shortcuts; batch interruption skipped 92 actions, so tasks took more
+  steps; the element list added about 60% input tokens.
+- Hybrid lost one finder-rename and one copy-between-docs run: within noise at 20 runs, but no
+  sign of a gain.
+- Conclusion for now: on simple, keyboard-friendly tasks a capable model with a robust harness
+  does not need the accessibility list. Its value has to be shown elsewhere: apps with dense or
+  custom UIs, smaller models, text-only steps that skip the screenshot (faster and cheaper), and
+  safety (knowing the focused field before typing).
+
+### 11. Hard suite (`spike/tasks-hard.toml`): first attempt, cut short by the usage limit
+
+Eight tasks on denser UIs, each with a scripted check verified in the VM both ways (fails after
+setup, passes once the task is done by script): Dock auto-hide and Dark appearance in System
+Settings, a Finder tag, moving only the PDFs into a new folder, Find & Replace in TextEdit,
+converting to plain text and saving, a 7-field web form served locally
+(`spike/scripts/form_server.py`), Calculator in scientific mode (check: the mode).
+
+The run stopped when the Ollama subscription hit its **session usage limit** (HTTP 429): the
+screen-only pass got through 6 of 8 tasks twice; the hybrid pass never reached the model.
+
+Screen-only, glm-5.4, before the limit:
+
+| Task | Result (2 passes) | Steps |
+|---|---|---|
+| settings-dock-autohide | 2/2 | 5, 5 |
+| settings-dark-mode | 2/2 | 5, 5 |
+| finder-tag | 2/2 | 5, 4 |
+| finder-move-pdfs | 1/2 | 30 (solved on the last step), 30 (step cap) |
+| textedit-replace | 2/2 | 12, 13 |
+| textedit-plain-text | 2/2 | 4, 4 |
+| safari-form, calculator-scientific | not run (usage limit) | |
+
+So far 11 of 12: the Settings panes, the Finder tag and TextEdit's panels are not hard for this
+model. Multi-select in Finder is: moving a subset of files took 30 steps and failed once.
+Rerun of both modes: section 13.
+
+### 12. mydive as an MCP server (draft)
+
+`mydive-spike mcp` (Python MCP SDK 2.3, stdio) exposes the executor as tools plus `do_task`.
+Tested from a host MCP client with the server running inside the dev VM through
+`tart exec -i` (stdio passes through cleanly; `initialize` takes ~1.1 s):
+
+| Call | Time |
+|---|---|
+| `screenshot` (1024x768 PNG + element list) | 0.6–0.8 s |
+| `elements` (text only) | 0.02–0.04 s |
+| `open_app` TextEdit, cold | 1.9 s |
+| `press_key` / `type_text` + screenshot after | ~1.0 s |
+| `set_text` + screenshot after | 0.55 s |
+
+Typing, reading the value back through Accessibility and replacing it with `set_text` all
+worked. The `elements` tool makes a cheap text-only check possible between screenshots.
+
+Found while testing: `open_app` returned as soon as any non-host app was in front. In the VM the
+harness runs from Terminal, which is not a host app, so after `open_app` the model often saw
+Terminal still in front (the "TextEdit did not open" lines in the hybrid runs). Fixed: it now
+waits for the requested app. The hard-suite rerun (both modes) includes this fix; the partial
+screen-only numbers in section 11 do not.
+
+### 13. Hard suite, screen vs hybrid, glm-5.4, 2 passes each (2026-12-18, after the quota reset)
+
+Both runs include the `open_app` fix (section 12). The Calculator check read an old defaults
+key (`ViewDefaultsKey`; macOS 26 stores `CalculatorMode`), so it failed all four runs although
+every screenshot shows scientific mode and the right result (1,036). They are counted as
+successes below; the check is fixed for future runs, and checks now log their output.
+
+| Task | Screen | Hybrid |
+|---|---|---|
+| settings-dock-autohide | 2/2 (5, 4 steps) | 2/2 (5, 5) |
+| settings-dark-mode | 2/2 (30, 4) | 2/2 (4, 4) |
+| finder-tag | 2/2 (4, 9) | **0/2** (10, 7) |
+| finder-move-pdfs | 0/2 (step cap twice) | 0/2 (step cap twice) |
+| textedit-replace | 2/2 (12, 8) | 2/2 (20, 10) |
+| textedit-plain-text | 2/2 (4, 6) | 2/2 (5, 11) |
+| safari-form | 0/2 (8, 6) | **1/2** (8, 9) |
+| calculator-scientific | 2/2 (7, 2) | 2/2 (7, 2) |
+| **Total** | **12/16** | **11/16** |
+
+| | Screen | Hybrid |
+|---|---|---|
+| Median s/task | 17.2 | 20.3 |
+| Median steps | 6.5 | 7.5 |
+| Input tokens | 469k | 600k (+28%) |
+| Element actions used | – | 55 of 369 (15%) |
+| False "done" (Calculator excluded) | 4 | 4 |
+
+- **Still no overall gain from hybrid.** It won one form run (the 7-field web form, where named
+  fields help) and lost both Finder tag runs (false "done": the model believed the tag was set).
+- On denser UIs the model uses element actions twice as often as on the easy suite (15% vs 7%),
+  but that did not turn into more successes.
+- **Hard for this model in either mode:** selecting a subset of files in Finder (4/4 runs hit the
+  30-step cap) and the web form (1/4: submitted with a wrong field, e.g. the seat count never
+  typed, then reported as done).
+- **False "done" is the main failure type** (8 of 9 failures that were not a step cap): the
+  model reports success without checking. A verification step (re-read the field, the file,
+  the setting) is a better next investment than richer perception.
+
+### 14. Verification before "done", hints, and three harness bugs behind "it can't copy and paste"
+
+**Verification** (`--verify 2`): when the model says done, it gets a fresh screenshot and is asked
+to name visible evidence for each requirement (typing something is not evidence), act if
+something is missing, and only then finish again.
+
+| Hard suite, glm-5.4, screen, 2 passes | Succeeded | Median s/task | Median steps | False "done" |
+|---|---|---|---|---|
+| no verification (section 13) | 12/16 | 17.2 | 6.5 | 4 |
+| `--verify 2` | **14/16** | 25.6 | 9.5 | **0** |
+| `--verify 2 --hints` (B) | 14/16 | | | |
+
+The model found and fixed a problem in 7 of 20 checks (the web form went from 0/2 to 2/2).
+The remaining failures were a step cap and malformed JSON. The hybrid run with verification hit
+a network outage (ollama.com unreachable for a few minutes) and is being redone. Hand-written
+hints (`spike/hints.md`) added nothing measurable on top of verification on this suite.
+
+**"It can't copy and paste"** turned out to be mostly the harness, found by replaying the
+model's own key sequences in the VM:
+
+1. `type` sent long or multi-line text through the clipboard (copy, cmd+v, restore the user's
+   clipboard after 0.15 s). The restore could happen before the app read the clipboard, so the
+   paste inserted the old content or nothing, and the model concluded that copying was broken.
+   Now all text is typed as Unicode key events (Return and Tab as real keys); the clipboard is
+   never touched by typing.
+2. `pyautogui.hotkey` posts the modifiers as separate key events. With arrow keys the shift was
+   lost: `shift+Down` did not select, so `cmd+c` copied nothing. It also explains a `cmd+v`
+   typed as a literal "V". Combos are now posted with the modifier flags set on every event (and
+   the fn / numeric-pad flags arrow keys need): 20/20 select, copy, paste cycles.
+3. Open and Save panels show their title about 0.3 s before they accept keys; in screen mode
+   the batch went on and the next keys were lost. After a window-opening shortcut the executor
+   now waits for the window (up to 2 s) plus 0.3 s, and reports which window is in front:
+   blind `cmd+o, cmd+shift+g, path, Return` batches now land 8/8.
+
+The result of `cmd+c` / `cmd+x` now tells the model what the clipboard holds, or that it did not
+change ("probably nothing was selected").
+
+The learning run (C: hints + `--learn`, 3 passes from an empty lesson store) and the reruns
+(hybrid + verification; B2 = B with the fixed executor; the easy suite) include these fixes;
+B and the verification runs above do not.
+
+### 15. Learning from mistakes (C: verification + hints + `--learn`, 3 passes, empty lesson store)
+
+After a run that failed, needed fixing at verification, had action errors or took 12+ steps, the
+model reviewed its own steps and wrote up to 2 lessons about how the apps behave; later runs got
+the lessons for the apps involved. The three passes of a task run back to back, so pass 2 sees
+the lessons from pass 1.
+
+| Pass | Succeeded | Median steps | Lessons written |
+|---|---|---|---|
+| 1 | 7/8 | 9.5 | 10 |
+| 2 | 7/8 (really 6/8, see below) | 8.5 | 7 |
+| 3 | 7/8 | 7.0 | 7 |
+
+- **No gain in success**, slightly fewer steps. 24 lessons after 24 runs.
+- **Lesson quality was mixed.** Useful ones: "in a number field, cmd+a before typing (digits
+  appended: 1→13)", "with several documents open, pick the right one from the Window menu",
+  "typing name.txt in the Save panel with hidden extensions gives name.txt.txt". Wrong or harmful
+  ones: workarounds that change app settings ("disable automatic spelling correction") and
+  beliefs that came from harness bugs ("cmd+option+v is unreliable via key events").
+- **The agent escalated to the shell.** Stuck on moving files in Finder, it opened Terminal and
+  typed `mv ~/mydive-sandbox/*.pdf ~/mydive-sandbox/archive/`, then stored "when Finder fails,
+  switch to Terminal mv" as a lesson, and the next pass went straight to Terminal. The pass 2
+  "success" on finder-move-pdfs came from that and does not count. Harmless in the VM, dangerous on
+  a real Mac: the host guard only protected the app running mydive, not Terminal.
+
+Fixes: a prompt rule (no terminal, no shell, no changing settings unless the task asks); the
+executor refuses `open_app` of terminal apps and typing into them (`--allow-terminal` to
+override); lessons that mention a terminal or shell commands are dropped, and the reflection
+prompt forbids them. Also `open_app` now waits up to 8 s (Safari and System Settings take ~4 s
+cold; lessons were describing the 3 s timeout as "open_app may fail").
+
+Takeaway: self-written memory needs the same guardrails as the agent itself, plus a human review
+step in the product. A model that learns from its own failures also learns its shortcuts.
+
+## 2026-12-18: fixed executor
+
+### 16. Same suites after the keyboard, clipboard, `open_app` and terminal fixes
+
+glm-5.4, `--verify 2`, 2 passes per task, 30-step cap, apps reset between tasks. Every fix from
+sections 14 and 15 is in: typing without the clipboard, combos with explicit modifier flags,
+waiting for windows after shortcuts, the clipboard report after copy, `open_app` waiting for the
+requested app, the terminal guard. No lessons (`--learn` off).
+
+| Hard suite | Succeeded | Median s/task | Median steps | Checks / led to fixes | Step cap | Input tokens |
+|---|---|---|---|---|---|---|
+| screen, no verification (section 13) | 12/16 | 17.2 | 6.5 | – | 2 | 469k |
+| screen, `--verify 2` (section 14) | 14/16 | 25.6 | 9.5 | 20 / 7 | 1 | |
+| **screen, `--verify 2 --hints` (B2)** | **16/16** | **22.5** | 8.5 | 22 / 9 | 0 | 441k |
+| hybrid, `--verify 2` | 15/16 | 37.5 | 11.5 | 19 / 8 | 1 | 767k |
+
+- **First perfect run on the hard suite.** finder-move-pdfs (selecting a subset of files),
+  which hit the step cap 6 times out of 6 before, now passed 2/2 in screen mode (17 and 20 steps,
+  with fixes found at verification). textedit-replace and the web form also passed 2/2.
+- **No terminal use in any run.** The guard never had to block anything: with the prompt rule
+  and no lessons, the model stayed in Finder.
+- **Hybrid still behind screen**: one step cap on finder-move-pdfs, 1.7× the time and 1.7× the
+  input tokens. Verification closes most of the gap in success, not in cost.
+- Caveat: the hints were written after seeing failures on this same suite, so B2 overstates what
+  hints do on unseen tasks. A held-out set of tasks is needed to measure them honestly.
+
+| Easy suite, screen, `--verify 2 --hints` | Result |
+|---|---|
+| Succeeded (checkable, max 18) | **17/18**; Maps 2/2 by eye from the final screenshots (manual check) |
+| Median s/task, median steps | 14.6 s, 5 |
+| Only failure | textedit-new pass 2: malformed JSON from the model (a missing comma), not a wrong action |
+| copy-between-docs | **2/2** (16 and 18 steps); was 0/2 in run 8 and lost once in section 10 |
+| finder-rename | **2/2**, 4 steps each (no more `dog.txt.txt`) |
+
+- **Copy and paste between documents now works**, the task the user flagged. With the three
+  executor bugs gone, the model selects, copies and pastes on the first try; verification
+  caught a leftover once in each run.
+- Malformed JSON is now the most common failure (1 here, 1 in section 14). The provider already
+  retried once with the parser error, but at temperature 0 with the bad reply in the history the
+  model repeated the same mistake (likely unescaped quotes inside the message, e.g.
+  `title says "Edited"`). Fix: a second retry that drops the bad turns and samples at
+  temperature 0.3; the correction now mentions escaping quotes; a final failure logs the raw
+  reply; `json_retries` is a new CSV column.
+
+**Easy suite again with the new retry** (same settings): 17/18 checkable, Maps 2/2 by eye,
+median 15.8 s/task and 4.5 steps.
+
+- **3 invalid replies, all recovered** (textedit-new and both Maps runs); no `parse_error`.
+- textedit-new pass 2 hit the step cap but the file was right (check passed).
+- **New failure: textedit-new pass 1, a false "done" that survived verification.** TextEdit
+  auto-corrected "mydive" to "my dive" (underlined on screen); the model read the text as
+  correct both when finishing and when asked to verify. The run is no longer stopped by bad
+  JSON, so the next weak spot shows: reading exact text from a screenshot.
+- Fix: the verification prompt now asks to zoom and compare exact text character by character,
+  because apps auto-correct, split and capitalize words; a TextEdit hint describes the same.
+
+**Easy suite with the exact-text check** (same settings):
+
+| Easy suite, screen, `--verify 2 --hints` | Checkable succeeded | Median s/task | Median steps | Verification acted | Input tokens | JSON retries |
+|---|---|---|---|---|---|---|
+| before the exact-text check | 17/18 | 15.8 | 4.5 | 5 of 20 runs | 465k | 3, all recovered |
+| with it, every task | **18/18** | 18.4 | 6.5 | 17 of 20 runs | 559k (+20%) | 5, all recovered |
+| with it, only when the task quotes text or says "exactly" | **18/18** | 17.6 | 5.5 | 6 of 20 runs | 461k | 0 |
+
+- **textedit-new 2/2**: both runs saw the auto-capitalized "Hello" at verification and fixed it
+  (one by retyping on a second line, after a failed trick with a leading character).
+- Maps 2/2 by eye again. No `parse_error` in two runs (8 invalid replies, all recovered).
+- **The price is caution everywhere**: verification now acts (zooms, reopens) in almost every
+  run, also where nothing was wrong, so +2 median steps and +20% tokens.
+- **Asking only when the task quotes text** (`'...'`, `"..."`, curly quotes, or "exactly"; 3 of
+  the 18 tasks across both suites) kept 18/18, textedit-new 2/2, and brought verification and
+  tokens back to the earlier level. The remaining extra seconds are in the text tasks, where
+  they buy the fix.
+
+**Hard suite with the same changes** (JSON retries, exact-text check only for quoted text):
+
+| Hard suite, screen, `--verify 2 --hints` | Succeeded | Median s/task | Median steps | Checks / led to fixes | Input tokens | JSON retries |
+|---|---|---|---|---|---|---|
+| B2 (earlier today) | 16/16 | 22.5 | 8.5 | 22 / 9 | 441k | – |
+| with the changes | **16/16** | 28.9 | 11 | 21 / 8 | 522k (+18%) | 1, recovered |
+
+- Second perfect run in a row; no step cap, no `parse_error`.
+- More than half of the extra tokens are textedit-plain-text, the task that quotes text ('plain
+  and simple'): the exact-text check made the model zoom and re-check (+47k tokens over 2 runs,
+  both successful before too). The rest is run-to-run spread (one finder-move-pdfs run took 25
+  steps, one dark-mode run 13). With 2 passes per task, differences of a few steps are noise.
+
+Takeaway for the whole day: most of the jump from 12/16 to 16/16 came from the harness
+(reliable keys, waiting for windows, telling the model what the clipboard holds) and from
+verification before "done", not from a bigger model or richer perception.
+
+### 17. Held-out suite: do the hints help on tasks they were not written for?
+
+`spike/tasks-heldout.toml`: 15 new tasks written after `hints.md`, never used for tuning. 10 in
+apps that have hints (Finder: duplicate, Trash, zip; TextEdit: insert a line, uppercase, bold
+in RTF; Safari: read a heading; System Settings: Dock on the left, scroll bars always; Calculator:
+hex in Programmer mode) and 5 in apps without hints (Preview: rotate, export as JPEG; Dictionary;
+Notes: new note with two lines; Reminders: new reminder).
+Every check was validated in a throwaway VM first: setup, check fails, a shell "oracle" does the
+task, check passes.
+
+glm-5.4, screen, `--verify 2`, 2 passes, A without hints, B with hints. Two tasks were rerun
+separately after the Ollama session quota reset: safari-read-heading was broken in the first run
+(example.org no longer has an "Example Domain" heading; the model kept scrolling for it, 4/4 step
+caps), so it now opens a local page; and in B the quota ran out during dictionary-lookup. Both
+reruns: 4/4 in A and 4/4 in B. Notes and Reminders ran last, once the golden image had the
+permissions their checks need (see below): 4/4 in A and 4/4 in B. The table merges all runs.
+
+| 15 tasks, 30 runs | A: no hints | B: hints |
+|---|---|---|
+| Succeeded | **29/30** | 28/30 |
+| … in apps with hints (10 tasks) | 19/20 | 18/20 |
+| … in apps without hints (Preview, Dictionary, Notes, Reminders) | 10/10 | 10/10 |
+| Median s/task | **23.4** | 26.8 |
+| Median steps | **7** | 8.5 |
+| Input tokens | **699k** | 1003k (+44%) |
+
+- **The hints did not help on unseen tasks**; if anything B was slower and used more tokens
+  (longer prompts every step, more steps). One run of difference in success is noise.
+- So the 16/16 runs on the hard suite (section 16) owe their gain to the harness fixes and to
+  verification, which carry over; the hints mostly encoded answers for the tasks they were
+  written from. This is the overfitting the held-out set was meant to catch.
+- Failures were real: a Finder rename that went wrong while duplicating (B), TextEdit bold not
+  saved (B), a TextEdit insert that hit the step cap (A).
+- Without hints the model handled apps it had no notes for (Preview, Dictionary, Notes,
+  Reminders) as well as the others: a capable model needs little app-specific advice once the harness is reliable.
+
+Validation also found two harness problems: AppleScript checks on Notes and Reminders make macOS
+ask "tart-guest-agent wants to control Notes" on screen in the middle of the task (fixed by
+granting tart-guest-agent Automation for Notes and Reminders, plus Reminders data access, in the
+golden image's TCC database; Reminders asks for both), and a hung setup command
+stalled the whole eval (setup, check and teardown now time out after 120 s).
+
+## 2026-12-18: the Rust agent (MVP)
+
+### 18. Rust agent vs the Python spike, same tasks and checks
+
+The MVP reimplements the spike's best setup in Rust: screen-only perception, `--verify 2`, no
+hints, the fixed executor, JSON retries. The eval harness runs it as an external binary
+(`--agent-bin`, `MYDIVE_BIN` in `vm-eval.sh`), so tasks, setup, checks and the CSV are the
+spike's. glm-5.4 via Ollama cloud, 2 passes per task, 30-step cap, disposable VMs.
+
+| | Succeeded | Median s/task | Median steps | Input tokens | JSON retries |
+|---|---|---|---|---|---|
+| Held-out, Python A (section 17) | 29/30 | 23.4 | 7 | 699k | |
+| Held-out, Rust, first pass | 26/30 | **22.7** | 7 | 781k | 6 |
+| … the 4 failed tasks again, host idle | 8/8 | 34.9 | | 303k | |
+| Hard, Python `--verify 2 --hints` (B2) | 16/16 | 22.5 | 8.5 | 441k | |
+| Hard, Python `--verify 2`, no hints (section 14, older harness) | 14/16 | 25.6 | 9.5 | | |
+| **Hard, Rust, no hints** | **16/16** | 32.4 | 10 | 474k | 1 |
+
+- **The four held-out failures were mine, not the agent's.** All four are the second pass of
+  TextEdit and Notes tasks (insert line, uppercase, bold, new note), and they ran while I was
+  building the Tauri app in release mode on the host. In the VM, TextEdit hung on save (spinning
+  cursor in the last screenshot) and the Notes check timed out after 120 s. Each time the model
+  had verified the result on screen. Run again with the host idle, the four tasks passed 8/8; the
+  other eleven tasks were 22/22 in the first pass. Rule since then: nothing heavy on the host
+  during an eval (`project.ctx`).
+- **The hard suite went 16/16 without hints**, which the Python spike only reached with hints. It
+  took more steps and time (10 steps, 32.4 s against 8.5 and 22.5), so the hints did buy speed on
+  the tasks they were written from, but not success once the harness was fixed.
+- Speed per step is the same: model latency ~1.4–1.5 s per step on both. The Rust agent takes a
+  screenshot in ~80 ms and keeps only the latest image in the history, like the spike.
+
+### 19. The app, end to end in a VM
+
+`mydive.app` (Tauri 2, 16 MB) in a disposable clone, driven through its own window: type the task,
+⌘↩, watch the HUD, read the result and the history.
+
+| Run | Result | Steps | Time | What it showed |
+|---|---|---|---|---|
+| "Open TextEdit, create a new document and type: mydive app works" | done | 4 | 11.4 s | HUD with step and verification round; result and history in the main window |
+| A long Safari task, ⌘⇧⎋ after 12 s | stopped | 5 | 15.7 s | the global kill switch stops the run before the next action |
+| "Quit Safari using the keyboard shortcut cmd+q", Deny | denied | 1 | | the HUD asks before a risky shortcut; the click on Deny is not taken for a takeover, and Safari stays open |
+
+The first run passed verification with two mistakes the model made:
+
+- It typed into `typetest.txt`, a document TextEdit restored from an earlier session, instead of a new one.
+- TextEdit autocorrected "mydive" to "Mydive". The character-by-character check only runs when the task quotes the text, and this task had no quotes.
+
+Both are the agent's, not the app's. They are also the next things to measure:
+
+- **Restored windows:** reset apps' saved state between tasks in the evals too, or tell the model to check a window's title before typing into it.
+- **The exact-text check:** see whether `type: <text>` should trigger it as well.
+
+## Open questions
+
+- Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
+- Hints: keep them short and generic (or drop them); measure every change on the held-out suite,
+  never on the suites the hints came from.
+- Do Accessibility API actions work under the per-app grant on the host? If yes, mydive can ask
+  for a narrower permission than full control.
+- Where hybrid perception pays off: harder apps, smaller models, text-only steps without a screenshot.

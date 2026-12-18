@@ -1,0 +1,13 @@
+#!/bin/sh
+# ContextDoc: warn when a documented source (one with a .ctx) changes without its .ctx. Never blocks.
+command -v ctx-watch >/dev/null 2>&1 || exit 0
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+documented=""
+for f in $staged; do
+  [ -f "$f.ctx" ] && documented="$documented $f"
+done
+[ -n "$documented" ] && { ctx-watch status . --changed-files "$documented" || true; }
+ctxs=$(echo "$staged" | grep '\.ctx$')
+[ -n "$ctxs" ] && command -v ctx-lint >/dev/null 2>&1 && { ctx-lint $ctxs || true; }
+exit 0

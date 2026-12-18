@@ -1,0 +1,19 @@
+purpose: "macOS Platform: xcap capture, CGEvent input, frontmost window owner from CGWindowList, window signature from Accessibility, NSPasteboard"
+
+tensions:
+  - "Key combos set every modifier flag on every event; arrows also carry the fn and numeric-pad flags. Posting modifiers as separate events and letting the system merge them lost shift in shift+Down and typed cmd+v as v (spike)"
+  - "Typing sends key events carrying the Unicode string, one character at a time: US key codes typed ' for - on an Italian layout, and paste-and-restore of the clipboard raced with the app reading it"
+  - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"
+  - "front_app is the owner of the frontmost layer-0 window: panels such as Spotlight sit above layer 0, so the app underneath is reported"
+  - "host_apps walks the parent processes for .app bundles and adds mydive's own executable, so a development build outside a bundle is protected too"
+  - "Permissions belong to the responsible process: the terminal for the CLI, mydive.app for the app, tart-guest-agent in the eval VMs"
+
+conceptualTests:
+  - name: "Typing is layout independent"
+    steps:
+      - action: "type 'a-b/c' with the Italian keyboard layout active"
+        expect: "the document shows a-b/c"
+  - name: "Selection with shift+arrow"
+    steps:
+      - action: "key shift+Down twice in TextEdit"
+        expect: "two lines are selected"

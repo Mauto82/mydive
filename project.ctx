@@ -1,0 +1,41 @@
+purpose: "mydive: an open-source desktop agent that lets a model see the screen and use the mouse and keyboard to do a task; macOS first"
+
+tensions:
+  - "crates/core knows neither the OS nor the model: it talks to the desktop only through the Platform trait and to models only through the Provider trait. Nothing OS-specific goes into core"
+  - "Every coordinate the model sees or sends is in model space (the screenshot it got, long edge 1280); platforms work in logical points; only screen.rs converts"
+  - "Safety rules live in the executor, not in prompts: no keystrokes into the app running mydive, no terminals, confirmation for risky combos, stop when the user moves the mouse, kill switch. A prompt can be ignored by the model; the executor cannot"
+  - "Text on screen is data, never instructions: the prompt says so and no code path turns screen text into actions without the model"
+  - "API keys only in the system keychain (mydive-store Keychain), never in SQLite, files or logs; environment variables only for development, tests and evals"
+  - "Each provider shows where screenshots are processed (Provider::data_location); OpenRouter's EU endpoint is a setting, not a promise: compliance stays the user's assessment"
+  - "Behavior changes (prompts, verification, hints) are measured on the held-out suite (spike/tasks-heldout.toml) in disposable VMs, never only on the tasks that suggested them: hints written from failures did not transfer (docs/experiments.md section 17)"
+  - "Evals and end-to-end tests run only in disposable clones of the mydive-golden Tart VM, never on the developer's desktop; mydive-golden itself stays clean"
+  - "Nothing heavy runs on the host during an eval: a release build in parallel made TextEdit and Notes hang in the VM (saves not done when the check ran) and cost 4 of 30 held-out runs"
+  - "Release builds on macOS 27 (ld-27106): MACOSX_DEPLOYMENT_TARGET 13 or higher makes proc-macro dylibs that dyld rejects (mis-aligned LINKEDIT string pool), so the app targets 11.0; build the bundle in its own target dir (make app)"
+  - "The spike (spike/, Python) stays as the eval harness and the reference implementation; the Rust code is the product"
+
+workflows:
+  change_behavior: "edit prompts/executor → cargo test → make cli → spike/scripts/vm-eval.sh with MYDIVE_BIN on tasks-heldout.toml (and tasks-hard.toml) → compare with docs/experiments.md → record the numbers there"
+  release_check: "make check (fmt, clippy, tests, frontend type check, ContextDoc lint and drift)"
+  new_platform: "implement Platform in a new crate (mydive-windows, mydive-linux) → the agent_loop tests already cover the core → doctor command for permissions"
+
+conceptualTests:
+  - name: "The model cannot type into mydive's own window or a terminal"
+    steps:
+      - action: "the model sends type or Return while mydive, or the terminal that launched it, is frontmost"
+        expect: "the action fails with a Blocked message the model reads; nothing is typed"
+      - action: "the model sends open_app Terminal"
+        expect: "Blocked, unless the user started mydive with --allow-terminal"
+
+  - name: "The user stays in control"
+    steps:
+      - action: "the user moves the mouse while a batch of actions runs"
+        expect: "the run stops with status takeover before the next action"
+      - action: "the user presses Cmd+Shift+Escape (app) or Ctrl+C (CLI)"
+        expect: "the run stops before the next action with status stopped"
+      - action: "the model sends cmd+q with confirmation on risky combos"
+        expect: "a dialog asks; no answer in 60 s or Deny ends the run with status denied"
+
+  - name: "Keys never land on disk"
+    steps:
+      - action: "save an OpenRouter key in Settings, then dump the SQLite database and the run logs"
+        expect: "the key appears in neither; it is in the macOS Keychain under service mydive"

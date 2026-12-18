@@ -1,0 +1,17 @@
+[package]
+name = "mydive-store"
+description = "Settings and run history in SQLite, API keys in the system keychain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mydive-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[dev-dependencies]
+tempfile = "3"

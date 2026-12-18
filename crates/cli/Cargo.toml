@@ -1,0 +1,18 @@
+[package]
+name = "mydive-cli"
+description = "mydive command line: run a task, check permissions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mydive"
+path = "src/main.rs"
+
+[dependencies]
+mydive-core.workspace = true
+mydive-macos.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+ctrlc = "3"

@@ -1,0 +1,600 @@
+//! The JSON protocol for models without a native computer-use tool: each turn the model gets
+//! one screenshot and answers with one JSON object (observation, up to 5 actions, done,
+//! message), constrained by [`schema`] where the API supports it.
+//!
+//! [`JsonAgent`] keeps the conversation and handles what the spike learned the hard way: only the
+//! latest image stays in the history (small context windows), and a reply that is not valid JSON
+//! gets two retries, the second one without the broken turns and at a slightly higher
+//! temperature (at temperature 0 the model repeated the same broken reply).
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::Result;
+use serde_json::{Value, json};
+
+use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
+use crate::prompts::{COMMON_RULES, verify_text};
+use crate::provider::{Decision, Stop, Usage};
+use crate::screen::Shot;
+
+pub const MAX_ACTIONS: usize = 5;
+pub const JSON_RETRIES: u32 = 2;
+const JSON_FIX: &str = "Your last reply was not valid JSON ({error}). Reply again with exactly one \
+JSON object that matches the schema. Inside strings, escape double quotes as \\\" or use single quotes.";
+
+const ACTION_NAMES: [&str; 12] = [
+    "open_app",
+    "left_click",
+    "right_click",
+    "double_click",
+    "triple_click",
+    "left_click_drag",
+    "mouse_move",
+    "scroll",
+    "type",
+    "key",
+    "wait",
+    "zoom",
+];
+
+pub fn schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "observation": {"type": "string"},
+            "actions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "enum": ACTION_NAMES},
+                        "coordinate": {"type": "array", "items": {"type": "integer"}},
+                        "start_coordinate": {"type": "array", "items": {"type": "integer"}},
+                        "region": {"type": "array", "items": {"type": "integer"}},
+                        "text": {"type": "string"},
+                        "app": {"type": "string"},
+                        "scroll_direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+                        "scroll_amount": {"type": "integer"},
+                        "duration": {"type": "number"}
+                    },
+                    "required": ["name"]
+                }
+            },
+            "done": {"type": "boolean"},
+            "message": {"type": "string"}
+        },
+        "required": ["observation", "actions", "done", "message"]
+    })
+}
+
+pub fn system_prompt(width: u32, height: u32) -> String {
+    format!(
+        r#"{COMMON_RULES}
+You see one screenshot per turn and answer ONLY with JSON:
+{{"observation": "<one sentence: what the screen shows and whether the last step worked>",
+  "actions": [<0 to 5 actions>], "done": <true when the task is complete>,
+  "message": "<when done: the answer or a one-sentence summary; else empty>"}}
+
+Actions (only these fields):
+- {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
+- {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
+- {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
+- {{"name": "mouse_move", "coordinate": [x, y]}}
+- {{"name": "scroll", "coordinate": [x, y], "scroll_direction": "up|down|left|right", "scroll_amount": 3}}
+- {{"name": "type", "text": "literal text"}}
+- {{"name": "key", "text": "Return" | "cmd+space" | "cmd+s" | "Escape" | "Tab" ...}}
+- {{"name": "wait", "duration": 1}}
+- {{"name": "zoom", "region": [x0, y0, x1, y1]}} (returns a close-up of that area next turn)
+Coordinates are pixels of the screenshot: x from 0 to {}, y from 0 to {}.
+After your actions run you get a new screenshot. Click the center of the element you target.
+"#,
+        width - 1,
+        height - 1
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone)]
+pub struct Msg {
+    pub role: Role,
+    pub text: String,
+    pub image: Option<Arc<Vec<u8>>>,
+}
+
+/// One HTTP request/response with a vendor.
+pub struct Reply {
+    pub content: String,
+    pub usage: Usage,
+    pub timing: BTreeMap<String, u64>,
+    pub cost_usd: f64,
+    /// Set when the vendor declined (a refusal field, a content filter).
+    pub refusal: Option<String>,
+    pub truncated: bool,
+}
+
+pub trait Transport: Send {
+    fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply>;
+}
+
+pub struct JsonAgent<T: Transport> {
+    pub transport: T,
+    messages: Vec<Msg>,
+    next_id: u32,
+}
+
+impl<T: Transport> JsonAgent<T> {
+    pub fn new(transport: T) -> Self {
+        Self {
+            transport,
+            messages: Vec::new(),
+            next_id: 0,
+        }
+    }
+
+    pub fn messages(&self) -> &[Msg] {
+        &self.messages
+    }
+
+    pub fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.messages = vec![Msg {
+            role: Role::System,
+            text: system_prompt(shot.width, shot.height),
+            image: None,
+        }];
+        self.add_user(format!("Task: {task}\nCurrent screen:"), Some(shot));
+        self.call(0)
+    }
+
+    pub fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
+        let (text, image) = results_text(results, shot);
+        self.add_user(text, image);
+        self.call(0)
+    }
+
+    pub fn verify(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.add_user(
+            format!("{}\nCurrent screen:", verify_text(task)),
+            Some(shot),
+        );
+        self.call(0)
+    }
+
+    /// Small context windows: keep only the latest image.
+    fn add_user(&mut self, text: String, shot: Option<&Shot>) {
+        for m in &mut self.messages {
+            m.image = None;
+        }
+        self.messages.push(Msg {
+            role: Role::User,
+            text,
+            image: shot.map(|s| s.png.clone()),
+        });
+    }
+
+    fn call(&mut self, attempt: u32) -> Result<Decision> {
+        let t0 = Instant::now();
+        let temperature = if attempt >= 2 { 0.3 } else { 0.0 };
+        let reply = self
+            .transport
+            .send(&self.messages, &schema(), temperature)?;
+        let model_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        self.messages.push(Msg {
+            role: Role::Assistant,
+            text: reply.content.clone(),
+            image: None,
+        });
+
+        if let Some(why) = reply.refusal {
+            let mut d = Decision::failed(Stop::Refusal, why, model_ms, reply.usage);
+            d.cost_usd = reply.cost_usd;
+            return Ok(d);
+        }
+        match parse_reply(&reply.content, &mut self.next_id) {
+            Ok(parsed) => Ok(Decision {
+                actions: parsed.actions,
+                done: parsed.done,
+                message: parsed.message,
+                model_ms,
+                usage: reply.usage,
+                stop: Stop::Normal,
+                retries: 0,
+                timing: reply.timing,
+                cost_usd: reply.cost_usd,
+            }),
+            Err(error) if attempt < JSON_RETRIES => {
+                if attempt == 0 {
+                    // First retry: show the model its mistake (the bad reply stays in the history).
+                    self.messages.push(Msg {
+                        role: Role::User,
+                        text: JSON_FIX.replace("{error}", &error),
+                        image: None,
+                    });
+                } else {
+                    // Second retry: drop both bad replies and the correction, sample again.
+                    self.messages.truncate(self.messages.len() - 3);
+                }
+                let mut again = self.call(attempt + 1)?;
+                again.model_ms += model_ms;
+                again.usage.add(&reply.usage);
+                again.cost_usd += reply.cost_usd;
+                again.retries += 1;
+                Ok(again)
+            }
+            Err(error) => {
+                let stop = if reply.truncated {
+                    Stop::MaxTokens
+                } else {
+                    Stop::ParseError
+                };
+                let shown: String = reply.content.chars().take(400).collect();
+                let mut d = Decision::failed(
+                    stop,
+                    format!("invalid JSON from model: {error}; reply was: {shown:?}"),
+                    model_ms,
+                    reply.usage,
+                );
+                d.timing = reply.timing;
+                d.cost_usd = reply.cost_usd;
+                Ok(d)
+            }
+        }
+    }
+}
+
+/// What the last batch did, and the image to show: the fresh screen, or the last image a
+/// result carries when the batch ended with a screenshot or zoom.
+pub fn results_text<'a>(
+    results: &'a [ActionResult],
+    shot: Option<&'a Shot>,
+) -> (String, Option<&'a Shot>) {
+    let mut image = shot;
+    let mut lines = Vec::new();
+    for r in results {
+        if r.skipped {
+            let reason = if r.text == "OK" {
+                "not executed (earlier action failed)"
+            } else {
+                r.text.as_str()
+            };
+            lines.push(format!("- {}: {reason}", r.id));
+        } else if !r.ok {
+            lines.push(format!("- {}: ERROR {}", r.id, r.text));
+        } else if let Some(img) = &r.image {
+            lines.push(format!("- {}: image attached", r.id));
+            if shot.is_none() {
+                image = Some(img);
+            }
+        } else {
+            lines.push(format!("- {}: {}", r.id, r.text));
+        }
+    }
+    (
+        format!("Results:\n{}\nCurrent screen:", lines.join("\n")),
+        image,
+    )
+}
+
+#[derive(Debug)]
+pub struct Parsed {
+    pub actions: Vec<PlannedAction>,
+    pub done: bool,
+    pub message: String,
+}
+
+/// Parse one reply. Trailing text after the object is tolerated (cloud models sometimes add it).
+pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Parsed, String> {
+    let mut stream = serde_json::Deserializer::from_str(content.trim()).into_iter::<Value>();
+    let data = match stream.next() {
+        Some(Ok(Value::Object(o))) => o,
+        Some(Ok(_)) => return Err("not an object".into()),
+        Some(Err(e)) => return Err(e.to_string()),
+        None => return Err("empty reply".into()),
+    };
+    let mut actions = Vec::new();
+    if let Some(list) = data.get("actions").and_then(Value::as_array) {
+        for raw in list.iter().take(MAX_ACTIONS) {
+            *next_id += 1;
+            actions.push(PlannedAction {
+                id: format!("a{next_id}"),
+                action: to_action(raw),
+            });
+        }
+    }
+    let said_done = data.get("done").and_then(Value::as_bool).unwrap_or(false);
+    let text = |k: &str| {
+        data.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let message = Some(text("message"))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| text("observation"));
+    // "done" together with actions: run the actions and ask again.
+    Ok(Parsed {
+        done: said_done && actions.is_empty(),
+        actions,
+        message,
+    })
+}
+
+fn to_action(raw: &Value) -> Action {
+    let s = |k: &str| {
+        raw.get(k)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let point = |k: &str| -> Option<Point> {
+        let a = raw.get(k)?.as_array()?;
+        Some(Point::new(
+            a.first()?.as_f64()?.round() as i32,
+            a.get(1)?.as_f64()?.round() as i32,
+        ))
+    };
+    let name = s("name").unwrap_or_default();
+    let invalid = |reason: String| Action::Invalid { reason };
+    let need_point = |k: &str| point(k).ok_or_else(|| format!("{name} needs {k}: [x, y]"));
+    let r = match name.as_str() {
+        "open_app" => s("app")
+            .or_else(|| s("text"))
+            .map(|app| Action::OpenApp { app })
+            .ok_or("open_app needs app".to_string()),
+        "left_click" | "right_click" | "double_click" | "triple_click" | "middle_click" => {
+            let button = match name.as_str() {
+                "right_click" => Button::Right,
+                "middle_click" => Button::Middle,
+                _ => Button::Left,
+            };
+            let count = match name.as_str() {
+                "double_click" => 2,
+                "triple_click" => 3,
+                _ => 1,
+            };
+            Ok(Action::Click {
+                button,
+                count,
+                at: point("coordinate"),
+                hold: s("text"),
+            })
+        }
+        "left_click_drag" => need_point("start_coordinate").and_then(|from| {
+            Ok(Action::Drag {
+                from,
+                to: need_point("coordinate")?,
+            })
+        }),
+        "mouse_move" => need_point("coordinate").map(|to| Action::MouseMove { to }),
+        "scroll" => {
+            let direction = match s("scroll_direction").as_deref() {
+                Some("up") => Ok(Direction::Up),
+                Some("down") => Ok(Direction::Down),
+                Some("left") => Ok(Direction::Left),
+                Some("right") => Ok(Direction::Right),
+                other => Err(format!(
+                    "scroll needs scroll_direction up|down|left|right, got {other:?}"
+                )),
+            };
+            let amount = raw
+                .get("scroll_amount")
+                .and_then(Value::as_u64)
+                .unwrap_or(3) as u32;
+            direction.map(|direction| Action::Scroll {
+                at: point("coordinate"),
+                direction,
+                amount,
+            })
+        }
+        "type" => s("text")
+            .map(|text| Action::Type { text })
+            .ok_or("type needs text".to_string()),
+        "key" => s("text")
+            .map(|combo| Action::Key { combo, repeat: 1 })
+            .ok_or("key needs text".to_string()),
+        "wait" => Ok(Action::Wait {
+            secs: raw.get("duration").and_then(Value::as_f64).unwrap_or(1.0),
+        }),
+        "zoom" => raw
+            .get("region")
+            .and_then(Value::as_array)
+            .filter(|a| a.len() == 4)
+            .and_then(|a| {
+                let v: Option<Vec<i32>> = a
+                    .iter()
+                    .map(|n| n.as_f64().map(|f| f.round() as i32))
+                    .collect();
+                v.map(|v| Action::Zoom {
+                    region: [v[0], v[1], v[2], v[3]],
+                })
+            })
+            .ok_or("zoom needs region: [x0, y0, x1, y1]".to_string()),
+        "screenshot" => Ok(Action::Screenshot),
+        other => Err(format!("unknown action {other:?}")),
+    };
+    r.unwrap_or_else(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> Parsed {
+        let mut id = 0;
+        parse_reply(s, &mut id).unwrap()
+    }
+
+    #[test]
+    fn actions_and_ids() {
+        let p = parse(
+            r#"{"observation":"desktop","actions":[{"name":"open_app","app":"Calculator"},
+            {"name":"left_click","coordinate":[10,20]},{"name":"key","text":"cmd+s"}],"done":false,"message":""}"#,
+        );
+        assert_eq!(p.actions.len(), 3);
+        assert_eq!(p.actions[0].id, "a1");
+        assert_eq!(
+            p.actions[0].action,
+            Action::OpenApp {
+                app: "Calculator".into()
+            }
+        );
+        assert_eq!(
+            p.actions[1].action,
+            Action::Click {
+                button: Button::Left,
+                count: 1,
+                at: Some(Point::new(10, 20)),
+                hold: None
+            }
+        );
+        assert!(!p.done);
+        assert_eq!(p.message, "desktop"); // no message: the observation is shown
+    }
+
+    #[test]
+    fn done_with_actions_is_not_done() {
+        let p =
+            parse(r#"{"observation":"","actions":[{"name":"wait"}],"done":true,"message":"ok"}"#);
+        assert!(!p.done);
+        let p = parse(r#"{"observation":"","actions":[],"done":true,"message":"42"}"#);
+        assert!(p.done);
+        assert_eq!(p.message, "42");
+    }
+
+    #[test]
+    fn trailing_text_is_tolerated_and_bad_json_is_not() {
+        assert!(
+            parse(r#"{"observation":"x","actions":[],"done":true,"message":"m"} trailing"#).done
+        );
+        let mut id = 0;
+        assert!(parse_reply(r#"{"observation": "he said "hi"", "actions": []}"#, &mut id).is_err());
+        assert!(parse_reply("[1, 2]", &mut id).is_err());
+    }
+
+    #[test]
+    fn malformed_actions_become_invalid_not_errors() {
+        let p = parse(
+            r#"{"observation":"","actions":[{"name":"mouse_move"},{"name":"fly"}],"done":false,"message":""}"#,
+        );
+        assert!(
+            matches!(&p.actions[0].action, Action::Invalid { reason } if reason.contains("coordinate"))
+        );
+        assert!(matches!(&p.actions[1].action, Action::Invalid { .. }));
+    }
+
+    #[test]
+    fn at_most_five_actions() {
+        let many = (0..8)
+            .map(|_| r#"{"name":"wait"}"#)
+            .collect::<Vec<_>>()
+            .join(",");
+        let p = parse(&format!(
+            r#"{{"observation":"","actions":[{many}],"done":false,"message":""}}"#
+        ));
+        assert_eq!(p.actions.len(), MAX_ACTIONS);
+    }
+
+    /// Replies from a script; records the temperature of each request.
+    struct Scripted {
+        replies: Vec<&'static str>,
+        temps: Vec<f32>,
+    }
+
+    impl Transport for Scripted {
+        fn send(&mut self, _: &[Msg], _: &Value, temperature: f32) -> Result<Reply> {
+            self.temps.push(temperature);
+            Ok(Reply {
+                content: self.replies.remove(0).to_string(),
+                usage: Usage {
+                    input_tokens: 10,
+                    output_tokens: 1,
+                    cache_read_tokens: 0,
+                },
+                timing: BTreeMap::new(),
+                cost_usd: 0.0,
+                refusal: None,
+                truncated: false,
+            })
+        }
+    }
+
+    fn shot() -> Shot {
+        Shot {
+            png: Arc::new(vec![1, 2, 3]),
+            width: 100,
+            height: 50,
+            capture_ms: 0.0,
+        }
+    }
+
+    const GOOD: &str = r#"{"observation":"ok","actions":[],"done":true,"message":"fine"}"#;
+
+    #[test]
+    fn json_retry_then_success() {
+        let mut agent = JsonAgent::new(Scripted {
+            replies: vec!["{bad", "{bad again", GOOD],
+            temps: vec![],
+        });
+        let d = agent.start("task", &shot()).unwrap();
+        assert!(d.done);
+        assert_eq!(d.retries, 2);
+        assert_eq!(d.usage.input_tokens, 30);
+        assert_eq!(agent.transport.temps, [0.0, 0.0, 0.3]);
+        // The second retry dropped the broken turns: system, task, good reply.
+        assert_eq!(agent.messages().len(), 3);
+    }
+
+    #[test]
+    fn json_retry_gives_up() {
+        let mut agent = JsonAgent::new(Scripted {
+            replies: vec!["x", "y", "z"],
+            temps: vec![],
+        });
+        let d = agent.start("task", &shot()).unwrap();
+        assert_eq!(d.stop, Stop::ParseError);
+        assert!(d.done);
+    }
+
+    #[test]
+    fn only_the_latest_image_is_kept() {
+        let mut agent = JsonAgent::new(Scripted {
+            replies: vec![
+                r#"{"observation":"","actions":[{"name":"wait"}],"done":false,"message":""}"#,
+                GOOD,
+            ],
+            temps: vec![],
+        });
+        agent.start("task", &shot()).unwrap();
+        agent
+            .step(&[ActionResult::ok("a1")], Some(&shot()))
+            .unwrap();
+        let with_images = agent
+            .messages()
+            .iter()
+            .filter(|m| m.image.is_some())
+            .count();
+        assert_eq!(with_images, 1);
+        assert!(agent.messages().last().unwrap().role == Role::Assistant);
+    }
+
+    #[test]
+    fn zoom_image_is_sent_when_no_fresh_screen() {
+        let zoomed = Shot {
+            png: Arc::new(vec![9]),
+            width: 10,
+            height: 10,
+            capture_ms: 0.0,
+        };
+        let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];
+        let (text, image) = results_text(&results, None);
+        assert!(text.contains("a2: image attached"));
+        assert_eq!(*image.unwrap().png, vec![9]);
+    }
+}

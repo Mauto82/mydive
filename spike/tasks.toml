@@ -1,0 +1,65 @@
+# Spike task suite. Every task is harmless and stays inside $SANDBOX or read-only apps.
+# Success: `check` (shell, exit 0), else `expect` / `expect_cmd` (substring of the final
+# message), else a manual y/N in the terminal.
+#
+# The Safari checks use AppleScript: macOS asks once to let your terminal control Safari.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "calculator"
+prompt = "Open the Calculator app and compute 1234 × 56. Tell me the result."
+expect = "69104"
+teardown = "osascript -e 'quit app \"Calculator\"'"
+
+[[task]]
+id = "safari-url"
+prompt = "Open Safari and go to example.com in a new tab."
+check = "osascript -e 'tell application \"Safari\" to get URL of current tab of front window' | grep -q example.com"
+
+[[task]]
+id = "wikipedia"
+prompt = "In Safari, open the English Wikipedia article about Mont Blanc."
+check = "osascript -e 'tell application \"Safari\" to get URL of current tab of front window' | grep -qi 'en.wikipedia.org/wiki/Mont_Blanc'"
+
+[[task]]
+id = "finder-new-folder"
+setup = "rm -rf \"$SANDBOX/spike-test\""
+prompt = "In Finder, open the folder mydive-sandbox in my home folder and create a new folder in it named spike-test."
+check = "test -d \"$SANDBOX/spike-test\""
+
+[[task]]
+id = "finder-rename"
+setup = "rm -f \"$SANDBOX\"/old-name.txt \"$SANDBOX\"/new-name.txt; echo hello > \"$SANDBOX/old-name.txt\""
+prompt = "In Finder, rename the file old-name.txt in ~/mydive-sandbox to new-name.txt."
+check = "test -f \"$SANDBOX/new-name.txt\" && ! test -e \"$SANDBOX/old-name.txt\""
+
+[[task]]
+id = "textedit-append"
+setup = "printf 'milk\\neggs\\n' > \"$SANDBOX/shopping.txt\""
+prompt = "Open ~/mydive-sandbox/shopping.txt in TextEdit, add a new line with the word bread at the end, and save it."
+check = "grep -qx 'bread' \"$SANDBOX/shopping.txt\""
+
+[[task]]
+id = "textedit-new"
+setup = "rm -f \"$SANDBOX\"/hello.*"
+prompt = "Create a new TextEdit document containing exactly 'hello from mydive' and save it as hello in the folder mydive-sandbox in my home folder."
+check = "grep -rlq 'hello from mydive' \"$SANDBOX\"/hello.*"
+
+[[task]]
+id = "copy-between-docs"
+setup = "printf 'milk\\neggs\\n' > \"$SANDBOX/shopping.txt\"; rm -f \"$SANDBOX\"/copy.*"
+prompt = "Open ~/mydive-sandbox/shopping.txt in TextEdit, copy its first line, paste it into a new TextEdit document, and save that document as copy in ~/mydive-sandbox."
+check = "grep -rlq 'milk' \"$SANDBOX\"/copy.*"
+
+[[task]]
+id = "settings-read"
+prompt = "Open System Settings and tell me the macOS version shown in General > About."
+expect_cmd = "sw_vers -productVersion"
+teardown = "osascript -e 'quit app \"System Settings\"'"
+
+[[task]]
+id = "maps-search"
+prompt = "Open the Maps app and search for Colosseum, Rome."
+hint = "Maps shows the Colosseum selected"
+teardown = "osascript -e 'quit app \"Maps\"'"

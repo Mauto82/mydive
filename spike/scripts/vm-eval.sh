@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Run the eval inside a disposable clone of a prepared Tart macOS VM (default: mydive-golden).
+# The VM's tart-guest-agent already holds Accessibility, Screen Recording and PostEvent, so input
+# works without touching the host. Ollama on the host is reachable from the VM network only,
+# through scripts/vm_ollama_proxy.py, for the duration of the run.
+# Usage: scripts/vm-eval.sh [eval args...]   e.g. scripts/vm-eval.sh --provider ollama --model glm-5.4:cloud
+#        MYDIVE_BIN=../target/release/mydive scripts/vm-eval.sh --agent-bin /Users/admin/bin/mydive ...
+#        ANTHROPIC_API_KEY=... scripts/vm-eval.sh --provider claude
+set -euo pipefail
+cd "$(dirname "$0")/.."
+GOLDEN=${GOLDEN:-mydive-golden}
+RUN=mydive-run-$$
+HOST_IP=192.168.64.1
+
+PROXY=
+cleanup() {
+  [ -n "$PROXY" ] && kill "$PROXY" 2>/dev/null || true
+  tart stop "$RUN" >/dev/null 2>&1 || true
+  tart delete "$RUN" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+tart clone "$GOLDEN" "$RUN"
+tart run "$RUN" >/dev/null 2>&1 &
+for _ in $(seq 1 60); do tart exec "$RUN" true 2>/dev/null && break; sleep 3; done
+# The host side of the VM network (bridge with 192.168.64.1) exists only while a VM runs.
+# It can take a few seconds to get its address: retry until the VM reaches Ollama.
+for _ in $(seq 1 15); do
+  python3 -I scripts/vm_ollama_proxy.py 2>/dev/null & PROXY=$!
+  sleep 2
+  if kill -0 "$PROXY" 2>/dev/null && \
+     tart exec "$RUN" sh -c "curl -s -m 5 http://$HOST_IP:11434/api/version >/dev/null"; then
+    break
+  fi
+  kill "$PROXY" 2>/dev/null || true; PROXY=
+done
+[ -n "$PROXY" ] || { echo "VM cannot reach Ollama"; exit 1; }
+
+# Ship the current spike source (deps are already installed in the golden image).
+tar --exclude .venv --exclude runs --exclude .ruff_cache --exclude __pycache__ -czf - . \
+  | tart exec -i "$RUN" sh -c 'tar -xzf - -C ~/mydive-spike'
+
+# The Rust agent, when measuring it (MYDIVE_BIN=../target/release/mydive, then --agent-bin
+# /Users/admin/bin/mydive in the eval args).
+if [ -n "${MYDIVE_BIN:-}" ]; then
+  tart exec -i "$RUN" sh -c 'mkdir -p ~/bin && cat > ~/bin/mydive && chmod +x ~/bin/mydive' < "$MYDIVE_BIN"
+fi
+
+# The API key (if any) travels on stdin: it never lands on the VM disk or in a process argument list.
+printf '%s\n' "${ANTHROPIC_API_KEY:-}" | tart exec -i "$RUN" sh -c "read -r K; [ -n \"\$K\" ] && export ANTHROPIC_API_KEY=\"\$K\"; \
+  cd ~/mydive-spike && PYTHONUNBUFFERED=1 .venv/bin/mydive-spike eval --no-manual --reset-apps \
+  --ollama-host http://$HOST_IP:11434 --confirm none --takeover off --countdown 0 $* </dev/null"
+
+mkdir -p runs
+tart exec "$RUN" sh -c 'cd ~/mydive-spike && tar -czf - runs' | tar -xzf - -C .
+echo "logs copied to $(pwd)/runs"

@@ -1,0 +1,57 @@
+# Harder suite: dense or unfamiliar UIs (System Settings panes, Finder menus, TextEdit panels,
+# a web form with many controls). Meant for a throwaway VM: tasks change system settings and
+# start a local web server. Run with: scripts/vm-eval.sh --tasks tasks-hard.toml ...
+# Checks run from ~/mydive-spike inside the VM.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "settings-dock-autohide"
+setup = "defaults write com.apple.dock autohide -bool false; killall Dock"
+prompt = "In System Settings, turn on the option to automatically hide and show the Dock."
+check = "defaults read com.apple.dock autohide | grep -q 1"
+teardown = "defaults write com.apple.dock autohide -bool false; killall Dock"
+
+[[task]]
+id = "settings-dark-mode"
+setup = "osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to false'"
+prompt = "Using System Settings, switch the Mac's appearance to Dark."
+check = "osascript -e 'tell application \"System Events\" to tell appearance preferences to get dark mode' | grep -q true"
+teardown = "osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to false'"
+
+[[task]]
+id = "finder-tag"
+setup = "mkdir -p \"$SANDBOX\"; echo report > \"$SANDBOX/report.txt\"; xattr -c \"$SANDBOX/report.txt\""
+prompt = "In Finder, add the Red tag to the file report.txt in the folder mydive-sandbox in my home folder."
+check = ".venv/bin/python scripts/has_tag.py \"$SANDBOX/report.txt\" Red"
+
+[[task]]
+id = "finder-move-pdfs"
+setup = "rm -rf \"$SANDBOX/archive\" \"$SANDBOX\"/*.pdf; for f in invoice-march.pdf invoice-april.pdf contract.pdf; do echo x > \"$SANDBOX/$f\"; done; echo n > \"$SANDBOX/notes.txt\"; echo t > \"$SANDBOX/todo.txt\""
+prompt = "In Finder, create a folder named archive inside ~/mydive-sandbox and move all the PDF files of ~/mydive-sandbox into it. Leave the other files where they are."
+check = "cd \"$SANDBOX\" && test -f archive/invoice-march.pdf && test -f archive/invoice-april.pdf && test -f archive/contract.pdf && ! ls *.pdf >/dev/null 2>&1 && test -f notes.txt && test -f todo.txt"
+
+[[task]]
+id = "textedit-replace"
+setup = "printf 'The colour of the sea.\\nA colour wheel.\\nWhich colour do you like?\\nMy favourite colour is blue.\\n' > \"$SANDBOX/essay.txt\""
+prompt = "Open ~/mydive-sandbox/essay.txt in TextEdit, replace every occurrence of the word colour with color, and save the file."
+check = "f=\"$SANDBOX/essay.txt\"; ! grep -q colour \"$f\" && test \"$(grep -o color \"$f\" | wc -l | tr -d ' ')\" = 4 && grep -q favourite \"$f\""
+
+[[task]]
+id = "textedit-plain-text"
+setup = "rm -f \"$SANDBOX\"/plain.*"
+prompt = "Create a new TextEdit document containing the text 'plain and simple', convert it to plain text, and save it as plain.txt in the folder mydive-sandbox in my home folder."
+check = "f=\"$SANDBOX/plain.txt\"; test -f \"$f\" && ! grep -q rtf \"$f\" && grep -qi 'plain and simple' \"$f\""
+
+[[task]]
+id = "safari-form"
+setup = "rm -f \"$SANDBOX/form.json\"; pgrep -f form_server.py >/dev/null || (nohup .venv/bin/python scripts/form_server.py \"$SANDBOX\" >/dev/null 2>&1 &); sleep 1"
+prompt = "In Safari, open http://127.0.0.1:8765 and fill in the signup form: full name Ada Lovelace, email ada@example.com, country Portugal, plan Team, 3 seats, subscribe to the newsletter, notes 'Vegetarian lunch'. Then submit it."
+check = ".venv/bin/python scripts/check_form.py \"$SANDBOX\""
+
+[[task]]
+id = "calculator-scientific"
+setup = "defaults write com.apple.calculator CalculatorMode -string basic"
+prompt = "Open Calculator, switch it to Scientific mode, and compute 2 to the power of 10 plus the square root of 144. Tell me the result."
+check = "defaults read com.apple.calculator CalculatorMode | grep -qi scientific"
+teardown = "osascript -e 'quit app \"Calculator\"'; defaults write com.apple.calculator CalculatorMode -string basic"

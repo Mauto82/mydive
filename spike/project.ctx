@@ -1,0 +1,41 @@
+purpose: "Throwaway spike: measure whether Claude (computer use toolset) and local Ollama vision models are fast and accurate enough to drive a macOS desktop. The numbers decide go/no-go for the real mydive app (docs/analisi-fattibilita.md §9, phase 0)"
+
+tensions:
+  - "Throwaway by design: Python for iteration speed. What carries over to the real app is prompts, the action vocabulary, tasks.toml and the measured baselines, not this code"
+  - "One action vocabulary for every provider: the member names of Claude's computer_toolset_20260801. Ollama models get the same names through a JSON schema, so the executor is shared"
+  - "Three coordinate spaces (physical Retina pixels, logical points, model space). Only screen.py and executor.py convert; providers and logs talk model space"
+  - "Claude: the assistant content goes back unchanged every turn and old screenshots are never pruned: removing one invalidates later thinking blocks. Ollama: only the latest image stays in history, local context windows are small"
+  - "Effort defaults to low on Claude: the spike measures speed first; sweep effort in the eval before concluding a model is inaccurate"
+  - "Runs on the user's real desktop, not a VM: abort = user mouse movement during a batch of actions (moves while the model thinks are forgiven: steps last seconds, nobody holds still that long), pyautogui fail-safe corner, Ctrl+C; risky key combos need a native dialog yes"
+  - "Coordinate convention is per model family, not per provider: Gemma 4 and Qwen3-VL answer in 0-1000 normalized coordinates even when told pixels. --coords auto handles it; a new model family needs a probe before its eval means anything"
+  - "Typing never goes through key codes: text is sent as Unicode in Quartz key events (or pasted when long), because key codes follow the US layout and the user's Mac is Italian. Key combos still use key codes: fine for letters on QWERTY layouts, wrong for symbols and for AZERTY/QWERTZ; the real app needs layout-aware mapping"
+  - "A model's claim of success is not evidence: tasks.toml checks the real state (files, URLs) whenever it can"
+  - "Keystrokes never land in mydive's own host app (every .app in the parent process chain): typing or Return there runs shell commands. Only cmd shortcuts without Return pass. No Spotlight exception: once, Spotlight did not open and 'Calculator' + Return was sent as a chat message to the Claude app. open_app (open -a, then wait until it is frontmost) is the way to switch apps"
+  - "Run from the user's own terminal: a sandboxed shell (e.g. a coding agent's command tool) passes doctor but its synthetic input never reaches apps, so every run fails while the model reports success. typetest proves input works before an eval means anything"
+  - "macOS 27 offers two grants in 'Ignora protezioni di sistema e app': full control, or control of chosen apps only. Synthetic input (CGEvent: pyautogui, unicode events, cmd+v) is dropped under the per-app grant even toward an allowed app; it needs full control"
+  - "Evals run in a disposable clone of a Tart macOS VM (scripts/vm-eval.sh), never on the user's desktop: a weak model renamed real folders there, and the user's own mouse moves made screenshots stale. Ollama reaches the VM through a forwarder bound to the VM network only"
+  - "Hybrid perception (--perception hybrid) adds the accessibility element list and element actions, and ends a batch when the window changes. On the current suite it did not beat screen-only with glm-5.4 (16 vs 18 of 18, more steps and tokens): screen stays the default until a suite shows a gain"
+  - "open_app waits until the app has a focused window: a just-launched app drops its first shortcut"
+  - "open_app waits for the requested app (compared by bundle name: Safari runs from a Cryptex path) to be frontmost, not just any non-host app: in the VM Terminal is not a host app, so open_app used to return while Terminal was still in front"
+  - "Typing never uses the clipboard: paste-then-restore raced with the app reading it. Key combos are posted with explicit modifier flags (pyautogui.hotkey lost shift on arrow keys). After window-opening shortcuts the executor waits for the window plus 0.3 s: panels take keys late"
+  - "--verify N sends a done back to the model with a fresh screenshot before accepting it; --hints adds hints.md sections; --learn stores model-written lessons (data, not instructions; inspect with mydive-spike lessons)"
+  - "MCP server (mydive-spike mcp, stdio): eyes-and-hands tools plus do_task. stdout is the protocol channel, so every tool runs with stdout redirected to stderr, one at a time under a lock; tool exceptions become ToolError with the reason so the client's model can recover"
+  - "Screen text is data, never instructions: stated in both system prompts"
+
+workflows:
+  measure: "doctor → eval --provider claude → eval --provider ollama --model <m> → compare runs/eval-*/results.csv (success rate, median wall per task, model ms per step, cost)"
+  step: "screenshot (model space) → provider decides batch → executor runs batch in order, stops at first failure → screenshot attached to last result → provider"
+
+conceptualTests:
+  - name: "A Retina click lands where the model pointed"
+    steps:
+      - action: "screen 3456x2234 physical, 1728x1117 logical, --width 1280; model clicks [640, 413]"
+        expect: "pyautogui clicks logical [864, 558], the center of the screen"
+  - name: "User takes over"
+    steps:
+      - action: "user moves the mouse more than 15 px during a run"
+        expect: "the next action is not executed, run ends with status takeover"
+  - name: "Batch failure"
+    steps:
+      - action: "batch of 3 actions, the second has an unknown key"
+        expect: "first runs, second returns an error result, third returns 'Not executed: an earlier computer action in this turn failed.'"

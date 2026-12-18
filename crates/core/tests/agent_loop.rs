@@ -1,0 +1,468 @@
+//! The agent loop against a fake desktop and a scripted model.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Result;
+use image::RgbaImage;
+use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
+use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
+use mydive_core::platform::{Platform, WindowSig};
+use mydive_core::provider::{Decision, Provider, Stop, Usage};
+use mydive_core::{Event, RunOptions, RunStatus, Screen, Shot, run_task};
+
+#[derive(Default)]
+struct Fake {
+    calls: Mutex<Vec<String>>,
+    mouse: Mutex<(f64, f64)>,
+    front: Mutex<Option<String>>,
+    /// Moves the mouse this far after the n-th call (simulates the user grabbing it).
+    user_moves_after: Option<usize>,
+}
+
+impl Fake {
+    fn log(&self, s: String) {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(s);
+        if Some(calls.len()) == self.user_moves_after {
+            self.mouse.lock().unwrap().0 += 100.0;
+        }
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Platform for Fake {
+    fn screen_size(&self) -> Result<(f64, f64)> {
+        Ok((1600.0, 1000.0))
+    }
+    fn capture(&self) -> Result<RgbaImage> {
+        Ok(RgbaImage::new(3200, 2000))
+    }
+    fn mouse_position(&self) -> Result<(f64, f64)> {
+        Ok(*self.mouse.lock().unwrap())
+    }
+    fn mouse_move(&self, x: f64, y: f64) -> Result<()> {
+        *self.mouse.lock().unwrap() = (x, y);
+        self.log(format!("move {x},{y}"));
+        Ok(())
+    }
+    fn click(&self, b: Button, n: u8, hold: &[String]) -> Result<()> {
+        self.log(format!("click {b:?} {n} {hold:?}"));
+        Ok(())
+    }
+    fn drag(&self, from: (f64, f64), to: (f64, f64), _: &[String]) -> Result<()> {
+        self.log(format!("drag {from:?} {to:?}"));
+        Ok(())
+    }
+    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+        self.log(format!("scroll {dx} {dy}"));
+        Ok(())
+    }
+    fn key_combo(&self, keys: &[String]) -> Result<()> {
+        self.log(format!("key {}", keys.join("+")));
+        Ok(())
+    }
+    fn key_hold(&self, keys: &[String], _: f64) -> Result<()> {
+        self.log(format!("hold {}", keys.join("+")));
+        Ok(())
+    }
+    fn type_text(&self, text: &str) -> Result<()> {
+        self.log(format!("type {text}"));
+        Ok(())
+    }
+    fn open_app(&self, name: &str) -> Result<()> {
+        *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
+        self.log(format!("open {name}"));
+        Ok(())
+    }
+    fn app_path(&self, name: &str) -> Option<String> {
+        Some(format!("/Applications/{name}.app"))
+    }
+    fn front_app(&self) -> Option<String> {
+        self.front.lock().unwrap().clone()
+    }
+    fn host_apps(&self) -> Vec<String> {
+        vec!["/Applications/Claude.app".into()]
+    }
+    fn window_signature(&self) -> Option<WindowSig> {
+        let front = self.front.lock().unwrap().clone()?;
+        Some(WindowSig {
+            pid: 1,
+            title: front,
+            sheets: 0,
+        })
+    }
+    fn clipboard_change_count(&self) -> Option<i64> {
+        None
+    }
+    fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
+        Err(vec![])
+    }
+}
+
+/// Plays back decisions; records what the loop sent it.
+struct Script {
+    decisions: Vec<Decision>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+fn decide(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
+    Decision {
+        actions: actions
+            .into_iter()
+            .enumerate()
+            .map(|(i, action)| PlannedAction {
+                id: format!("a{i}"),
+                action,
+            })
+            .collect(),
+        done,
+        message: msg.into(),
+        model_ms: 10.0,
+        usage: Usage {
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_read_tokens: 0,
+        },
+        stop: Stop::Normal,
+        retries: 0,
+        timing: BTreeMap::new(),
+        cost_usd: 0.001,
+    }
+}
+
+impl Provider for Script {
+    fn label(&self) -> String {
+        "script".into()
+    }
+    fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("start {task} {}x{}", shot.width, shot.height));
+        Ok(self.decisions.remove(0))
+    }
+    fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
+        let r: Vec<String> = results
+            .iter()
+            .map(|r| format!("{}:{}:{}", r.id, r.ok, r.text))
+            .collect();
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("step {} shot={}", r.join(" | "), shot.is_some()));
+        Ok(self.decisions.remove(0))
+    }
+    fn verify(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+        self.seen.lock().unwrap().push("verify".into());
+        Ok(self.decisions.remove(0))
+    }
+    fn data_location(&self) -> String {
+        "nowhere".into()
+    }
+}
+
+struct Yes(bool);
+impl Confirmer for Yes {
+    fn confirm(&self, _: &str) -> bool {
+        self.0
+    }
+}
+
+fn setup(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor, Arc<AtomicBool>) {
+    let fake = Arc::new(fake);
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform.clone(), 1280).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let opts = ExecutorOptions {
+        confirm,
+        takeover: TakeoverMode::Batch,
+        allow_terminal: false,
+        settle: Duration::ZERO,
+    };
+    let ex = Executor::new(platform, screen, opts, Arc::new(Yes(allow)), stop.clone()).unwrap();
+    (fake, ex, stop)
+}
+
+fn run(
+    decisions: Vec<Decision>,
+    ex: &mut Executor,
+    verify: u32,
+) -> (mydive_core::RunResult, Vec<String>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut p = Script {
+        decisions,
+        seen: seen.clone(),
+    };
+    let opts = RunOptions {
+        max_steps: 10,
+        verify,
+        log_dir: None,
+    };
+    let res = run_task("the task", &mut p, ex, &opts, &mut |_: Event| {});
+    let seen = seen.lock().unwrap().clone();
+    (res, seen)
+}
+
+#[test]
+fn clicks_land_in_logical_points_and_done_is_verified_twice() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let click = Action::Click {
+        button: Button::Left,
+        count: 2,
+        at: Some(Point::new(640, 400)),
+        hold: None,
+    };
+    let (res, seen) = run(
+        vec![
+            decide(
+                vec![
+                    Action::OpenApp {
+                        app: "TextEdit".into(),
+                    },
+                    click,
+                ],
+                false,
+                "",
+            ),
+            decide(vec![], true, "done once"),
+            decide(
+                vec![Action::Type { text: "fix".into() }],
+                false,
+                "acting in verification",
+            ),
+            decide(vec![], true, "done after fixing"),
+            decide(vec![], true, "confirmed"),
+        ],
+        &mut ex,
+        2,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert_eq!(res.message, "confirmed");
+    assert_eq!(res.verify_rounds, 2);
+    assert_eq!(res.verify_acted, 1);
+    assert_eq!(res.usage.input_tokens, 500);
+    assert!((res.cost_usd - 0.005).abs() < 1e-9);
+    // 1600x1000 logical -> 1280x800 model: (640,400) is the center.
+    assert!(
+        fake.calls().contains(&"move 800,500".to_string()),
+        "{:?}",
+        fake.calls()
+    );
+    assert!(fake.calls().contains(&"click Left 2 []".to_string()));
+    assert_eq!(seen[0], "start the task 1280x800");
+    assert_eq!(seen.iter().filter(|s| *s == "verify").count(), 2);
+}
+
+#[test]
+fn verification_can_be_off() {
+    let (_, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let (res, seen) = run(vec![decide(vec![], true, "42")], &mut ex, 0);
+    assert_eq!(res.status, RunStatus::Done);
+    assert!(!seen.contains(&"verify".to_string()));
+}
+
+#[test]
+fn a_failed_action_skips_the_rest_of_the_batch() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let (res, seen) = run(
+        vec![
+            decide(
+                vec![
+                    Action::OpenApp {
+                        app: "Notes".into(),
+                    },
+                    Action::Key {
+                        combo: "cmd+banana".into(),
+                        repeat: 1,
+                    },
+                    Action::Type {
+                        text: "never typed".into(),
+                    },
+                ],
+                false,
+                "",
+            ),
+            decide(vec![], true, "gave up"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.action_errors, 1);
+    assert!(!fake.calls().iter().any(|c| c.contains("never typed")));
+    assert!(seen[1].contains("a1:false:unknown key"), "{}", seen[1]);
+    assert!(seen[1].contains("a2:false:not executed"), "{}", seen[1]);
+    assert!(seen[1].ends_with("shot=true"));
+}
+
+#[test]
+fn keystrokes_into_the_host_app_and_terminals_are_blocked() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![
+            decide(
+                vec![Action::Type {
+                    text: "rm -rf".into(),
+                }],
+                false,
+                "",
+            ),
+            decide(
+                vec![Action::OpenApp {
+                    app: "Terminal".into(),
+                }],
+                false,
+                "",
+            ),
+            decide(
+                vec![Action::Key {
+                    combo: "cmd+tab".into(),
+                    repeat: 1,
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(
+        seen[1].contains("Blocked: the frontmost window belongs to claude.app"),
+        "{}",
+        seen[1]
+    );
+    assert!(
+        seen[2].contains("does not open or type into terminal apps"),
+        "{}",
+        seen[2]
+    );
+    assert!(
+        seen[3].contains("a0:true"),
+        "cmd shortcuts pass: {}",
+        seen[3]
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("type") || c == "open Terminal")
+    );
+}
+
+#[test]
+fn risky_combo_needs_a_yes() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::Risky, false);
+    *fake.front.lock().unwrap() = Some("/Applications/TextEdit.app".into());
+    let (res, _) = run(
+        vec![decide(
+            vec![Action::Key {
+                combo: "cmd+q".into(),
+                repeat: 1,
+            }],
+            false,
+            "",
+        )],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Denied);
+    assert!(!fake.calls().iter().any(|c| c == "key command+q"));
+
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::Risky, true);
+    let (_, _) = run(
+        vec![
+            decide(
+                vec![Action::Key {
+                    combo: "cmd+q".into(),
+                    repeat: 1,
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "ok"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(fake.calls().iter().any(|c| c == "key command+q"));
+}
+
+#[test]
+fn the_user_moving_the_mouse_stops_the_batch() {
+    let (fake, mut ex, _) = setup(
+        Fake {
+            user_moves_after: Some(2),
+            ..Fake::default()
+        },
+        ConfirmMode::None,
+        false,
+    );
+    let at = |x| Action::MouseMove {
+        to: Point::new(x, 10),
+    };
+    let (res, _) = run(
+        vec![decide(vec![at(10), at(20), at(30)], false, "")],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Takeover, "{res:?}");
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("move 38")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
+fn kill_switch_stops_before_the_next_action() {
+    let (fake, mut ex, stop) = setup(Fake::default(), ConfirmMode::None, false);
+    stop.store(true, Ordering::Relaxed);
+    let (res, _) = run(
+        vec![decide(vec![Action::Type { text: "x".into() }], false, "")],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Stopped);
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn zoom_ends_the_batch_with_its_image_and_no_extra_screenshot() {
+    let (_, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let (res, seen) = run(
+        vec![
+            decide(
+                vec![Action::Zoom {
+                    region: [0, 0, 640, 400],
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done);
+    assert!(
+        seen[1].contains("a0:true:image attached") && seen[1].ends_with("shot=false"),
+        "{}",
+        seen[1]
+    );
+}
+
+#[test]
+fn max_steps() {
+    let (_, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let wait = || decide(vec![Action::Wait { secs: 0.0 }], false, "");
+    let (res, _) = run((0..11).map(|_| wait()).collect(), &mut ex, 0);
+    assert_eq!(res.status, RunStatus::MaxSteps);
+    assert_eq!(res.steps, 10);
+}

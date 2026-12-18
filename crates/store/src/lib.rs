@@ -1,0 +1,395 @@
+//! Where mydive keeps its state.
+//!
+//! - Settings and run history: SQLite in the app data folder.
+//! - API keys: the system keychain (macOS Keychain, Windows Credential Manager, Secret Service on
+//!   Linux), never SQLite or files: a database lands on disk and in backups in clear text.
+//! - Environment variables only as a fallback for development, tests and evals.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
+use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::{Provider, RunResult};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+const KEYCHAIN_SERVICE: &str = "mydive";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    Ollama,
+    Openrouter,
+    /// Any OpenAI-compatible server: LM Studio, vLLM, Groq...
+    OpenaiCompat,
+}
+
+impl ProviderKind {
+    /// Keychain account of the provider's API key; Ollama needs none.
+    pub fn key_account(self) -> Option<&'static str> {
+        match self {
+            ProviderKind::Ollama => None,
+            ProviderKind::Openrouter => Some("openrouter"),
+            ProviderKind::OpenaiCompat => Some("openai-compat"),
+        }
+    }
+
+    fn env_var(self) -> Option<&'static str> {
+        match self {
+            ProviderKind::Ollama => None,
+            ProviderKind::Openrouter => Some("OPENROUTER_API_KEY"),
+            ProviderKind::OpenaiCompat => Some("OPENAI_API_KEY"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirm {
+    /// Ask before risky key combos (quit, move to Trash).
+    Risky,
+    /// Ask before every action.
+    All,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub provider: ProviderKind,
+    pub ollama_host: String,
+    pub ollama_model: String,
+    pub openrouter_model: String,
+    /// eu.openrouter.ai: requests processed only within the EU/EEA, UK and Switzerland.
+    pub openrouter_eu: bool,
+    pub openai_base_url: String,
+    pub openai_model: String,
+    /// Checks of a "done" against a fresh screenshot before it is accepted.
+    pub verify: u32,
+    pub max_steps: u32,
+    pub confirm: Confirm,
+    /// Keep screenshots and steps of each run on disk (they show whatever was on screen).
+    pub keep_run_logs: bool,
+    pub max_edge: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            provider: ProviderKind::Ollama,
+            ollama_host: DEFAULT_HOST.into(),
+            ollama_model: "glm-5.4:cloud".into(),
+            openrouter_model: "z-ai/glm-5.4".into(),
+            openrouter_eu: false,
+            openai_base_url: "http://127.0.0.1:1234/v1".into(),
+            openai_model: String::new(),
+            verify: 2,
+            max_steps: 30,
+            confirm: Confirm::Risky,
+            keep_run_logs: false,
+            max_edge: 1280,
+        }
+    }
+}
+
+impl Settings {
+    pub fn model(&self) -> &str {
+        match self.provider {
+            ProviderKind::Ollama => &self.ollama_model,
+            ProviderKind::Openrouter => &self.openrouter_model,
+            ProviderKind::OpenaiCompat => &self.openai_model,
+        }
+    }
+
+    pub fn build_provider(&self, keys: &dyn KeyStore) -> Result<Box<dyn Provider>> {
+        if self.model().trim().is_empty() {
+            bail!("choose a model in Settings");
+        }
+        Ok(match self.provider {
+            ProviderKind::Ollama => {
+                let mut cfg = OllamaConfig::new(&self.ollama_model);
+                cfg.host = self.ollama_host.clone();
+                Box::new(OllamaProvider::new(cfg)?)
+            }
+            ProviderKind::Openrouter => {
+                let key = api_key(keys, self.provider)?
+                    .context("add your OpenRouter API key in Settings")?;
+                Box::new(OpenAiProvider::new(OpenAiConfig::openrouter(
+                    &self.openrouter_model,
+                    key,
+                    self.openrouter_eu,
+                ))?)
+            }
+            ProviderKind::OpenaiCompat => Box::new(OpenAiProvider::new(OpenAiConfig {
+                base_url: self.openai_base_url.clone(),
+                api_key: api_key(keys, self.provider)?,
+                model: self.openai_model.clone(),
+                max_tokens: 2048,
+            })?),
+        })
+    }
+}
+
+/// API keys. [`Keychain`] in the app; tests use an in-memory store.
+pub trait KeyStore: Send + Sync {
+    fn get(&self, account: &str) -> Result<Option<String>>;
+    fn set(&self, account: &str, secret: &str) -> Result<()>;
+    fn delete(&self, account: &str) -> Result<()>;
+}
+
+pub struct Keychain;
+
+impl KeyStore for Keychain {
+    fn get(&self, account: &str) -> Result<Option<String>> {
+        match keyring::Entry::new(KEYCHAIN_SERVICE, account)?.get_password() {
+            Ok(s) => Ok(Some(s)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e).context("cannot read the keychain"),
+        }
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<()> {
+        keyring::Entry::new(KEYCHAIN_SERVICE, account)?
+            .set_password(secret)
+            .context("cannot write the keychain")
+    }
+
+    fn delete(&self, account: &str) -> Result<()> {
+        match keyring::Entry::new(KEYCHAIN_SERVICE, account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e).context("cannot write the keychain"),
+        }
+    }
+}
+
+/// The keychain first, then the environment (development and evals).
+pub fn api_key(keys: &dyn KeyStore, kind: ProviderKind) -> Result<Option<String>> {
+    let Some(account) = kind.key_account() else {
+        return Ok(None);
+    };
+    if let Some(k) = keys.get(account)?.filter(|k| !k.is_empty()) {
+        return Ok(Some(k));
+    }
+    Ok(kind
+        .env_var()
+        .and_then(|v| std::env::var(v).ok())
+        .filter(|k| !k.is_empty()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RunRow {
+    pub id: i64,
+    pub started_at: String,
+    pub task: String,
+    pub provider: String,
+    pub status: String,
+    pub message: String,
+    pub steps: u32,
+    pub wall_s: f64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
+pub struct Store {
+    db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        Self::init(
+            Connection::open(path).with_context(|| format!("cannot open {}", path.display()))?,
+        )
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(db: Connection) -> Result<Self> {
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS runs (
+               id INTEGER PRIMARY KEY,
+               started_at TEXT NOT NULL DEFAULT (datetime('now')),
+               task TEXT NOT NULL, provider TEXT NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL,
+               steps INTEGER NOT NULL, wall_s REAL NOT NULL,
+               input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL,
+               log_dir TEXT
+             );",
+        )?;
+        Ok(Self { db })
+    }
+
+    pub fn settings(&self) -> Result<Settings> {
+        let raw: Option<String> = self
+            .db
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'settings'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        // Unknown or missing fields fall back to defaults (serde(default)): old databases keep working.
+        Ok(raw
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES ('settings', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![serde_json::to_string(s)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_run(&self, r: &RunResult) -> Result<i64> {
+        let status = serde_json::to_value(r.status)?
+            .as_str()
+            .unwrap_or("error")
+            .to_string();
+        self.db.execute(
+            "INSERT INTO runs (task, provider, status, message, steps, wall_s, input_tokens, output_tokens, cost_usd, log_dir)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                r.task,
+                r.provider,
+                status,
+                r.message,
+                r.steps,
+                r.wall_s,
+                r.usage.input_tokens as i64,
+                r.usage.output_tokens as i64,
+                r.cost_usd,
+                r.log_dir.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            ],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn recent_runs(&self, limit: u32) -> Result<Vec<RunRow>> {
+        let mut st = self.db.prepare(
+            "SELECT id, started_at, task, provider, status, message, steps, wall_s, input_tokens, output_tokens, cost_usd
+             FROM runs ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map(params![limit], |r| {
+            Ok(RunRow {
+                id: r.get(0)?,
+                started_at: r.get(1)?,
+                task: r.get(2)?,
+                provider: r.get(3)?,
+                status: r.get(4)?,
+                message: r.get(5)?,
+                steps: r.get(6)?,
+                wall_s: r.get(7)?,
+                input_tokens: r.get::<_, i64>(8)? as u64,
+                output_tokens: r.get::<_, i64>(9)? as u64,
+                cost_usd: r.get(10)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct MemKeys(Mutex<HashMap<String, String>>);
+
+    impl KeyStore for MemKeys {
+        fn get(&self, a: &str) -> Result<Option<String>> {
+            Ok(self.0.lock().unwrap().get(a).cloned())
+        }
+        fn set(&self, a: &str, s: &str) -> Result<()> {
+            self.0.lock().unwrap().insert(a.into(), s.into());
+            Ok(())
+        }
+        fn delete(&self, a: &str) -> Result<()> {
+            self.0.lock().unwrap().remove(a);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn settings_round_trip_and_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mydive.db");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.settings().unwrap(), Settings::default());
+        let s = Settings {
+            provider: ProviderKind::Openrouter,
+            openrouter_eu: true,
+            verify: 1,
+            ..Settings::default()
+        };
+        store.save_settings(&s).unwrap();
+        drop(store);
+        assert_eq!(Store::open(&path).unwrap().settings().unwrap(), s);
+    }
+
+    #[test]
+    fn settings_from_an_older_version_keep_working() {
+        let store = Store::in_memory().unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO settings VALUES ('settings', '{\"verify\": 0, \"gone\": 1}')",
+                [],
+            )
+            .unwrap();
+        let s = store.settings().unwrap();
+        assert_eq!(s.verify, 0);
+        assert_eq!(s.max_steps, Settings::default().max_steps);
+    }
+
+    #[test]
+    fn keys_never_reach_the_database() {
+        let store = Store::in_memory().unwrap();
+        let keys = MemKeys::default();
+        keys.set("openrouter", "sk-or-secret").unwrap();
+        let s = Settings {
+            provider: ProviderKind::Openrouter,
+            ..Settings::default()
+        };
+        store.save_settings(&s).unwrap();
+        assert!(s.build_provider(&keys).is_ok());
+        let dump: String = store
+            .db
+            .query_row("SELECT group_concat(value) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert!(!dump.contains("sk-or"));
+    }
+
+    #[test]
+    fn openrouter_without_a_key_explains_what_to_do() {
+        let s = Settings {
+            provider: ProviderKind::Openrouter,
+            ..Settings::default()
+        };
+        let keys = MemKeys::default();
+        if std::env::var("OPENROUTER_API_KEY").is_err() {
+            let err = s.build_provider(&keys).err().unwrap().to_string();
+            assert!(err.contains("OpenRouter API key"), "{err}");
+        }
+    }
+
+    #[test]
+    fn default_provider_is_ollama_with_no_runs_yet() {
+        let store = Store::in_memory().unwrap();
+        let s = Settings::default();
+        let p = s.build_provider(&MemKeys::default()).unwrap();
+        assert_eq!(p.label(), "ollama:glm-5.4:cloud");
+        assert!(store.recent_runs(10).unwrap().is_empty());
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "mydive-core"
+description = "OS-independent agent core: actions, providers, the agent loop and its safety rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+image.workspace = true
+regex.workspace = true
+reqwest.workspace = true

@@ -1,0 +1,110 @@
+// Typed wrappers around the Rust commands and events (app/src-tauri/src/lib.rs).
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type ProviderKind = "ollama" | "openrouter" | "openai_compat";
+
+export interface Settings {
+  provider: ProviderKind;
+  ollama_host: string;
+  ollama_model: string;
+  openrouter_model: string;
+  openrouter_eu: boolean;
+  openai_base_url: string;
+  openai_model: string;
+  verify: number;
+  max_steps: number;
+  confirm: "risky" | "all";
+  keep_run_logs: boolean;
+  max_edge: number;
+}
+
+export interface Permissions {
+  accessibility: boolean;
+  screen_recording: boolean;
+}
+
+export interface RunRow {
+  id: number;
+  started_at: string;
+  task: string;
+  provider: string;
+  status: string;
+  message: string;
+  steps: number;
+  wall_s: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export type AgentEvent =
+  | { kind: "started"; provider: string; data_location: string }
+  | { kind: "step"; step: number; model_ms: number; actions: string[]; message: string; retries: number }
+  | { kind: "verify"; round: number; of: number }
+  | { kind: "note"; text: string };
+
+export interface Finished {
+  status: string;
+  message: string;
+  steps: number;
+  wall_s: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+}
+
+export interface ConfirmRequest {
+  id: number;
+  what: string;
+}
+
+export const api = {
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  keyStatus: () => invoke<Record<string, boolean>>("key_status"),
+  setApiKey: (provider: ProviderKind, key: string) => invoke<void>("set_api_key", { provider, key }),
+  deleteApiKey: (provider: ProviderKind) => invoke<void>("delete_api_key", { provider }),
+  permissions: () => invoke<Permissions>("permissions"),
+  requestScreenCapture: () => invoke<boolean>("request_screen_capture"),
+  openPrivacy: (pane: "accessibility" | "screen_recording") => invoke<void>("open_privacy", { pane }),
+  dataLocation: (settings: Settings) => invoke<string>("data_location", { settings }),
+  recentRuns: () => invoke<RunRow[]>("recent_runs"),
+  startTask: (task: string) => invoke<void>("start_task", { task }),
+  stopTask: () => invoke<void>("stop_task"),
+  confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
+};
+
+export const onAgentEvent = (f: (e: AgentEvent) => void): Promise<UnlistenFn> =>
+  listen<AgentEvent>("agent-event", (e) => f(e.payload));
+export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
+  listen<Finished>("agent-finished", (e) => f(e.payload));
+export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
+  listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
+
+export function describeEvent(e: AgentEvent): string {
+  switch (e.kind) {
+    case "started":
+      return `${e.provider}: screenshots are processed on ${e.data_location}`;
+    case "step": {
+      const acts = e.actions.length ? e.actions.join(", ") : "—";
+      return `${String(e.step).padStart(2, "0")} · ${acts}${e.message ? ` — ${e.message}` : ""}`;
+    }
+    case "verify":
+      return `checking the result (${e.round}/${e.of})`;
+    case "note":
+      return e.text;
+  }
+}
+
+export const STATUS_LABEL: Record<string, string> = {
+  done: "Done",
+  max_steps: "Gave up (step limit)",
+  takeover: "Stopped: you moved the mouse",
+  denied: "Stopped: not allowed",
+  stopped: "Stopped",
+  refusal: "The model declined",
+  parse_error: "The model's reply was unreadable",
+  max_tokens: "The model's reply was cut off",
+  error: "Error",
+};

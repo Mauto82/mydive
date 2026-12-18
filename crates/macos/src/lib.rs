@@ -1,0 +1,10 @@
+//! macOS adapter for mydive-core: screen capture (xcap), input (CGEvent), the frontmost app and
+//! window (CGWindowList, Accessibility), the clipboard (NSPasteboard).
+//!
+//! Needs two permissions for the process that runs mydive: Screen Recording and Accessibility.
+
+#[cfg(target_os = "macos")]
+mod imp;
+
+#[cfg(target_os = "macos")]
+pub use imp::{DialogConfirmer, MacPlatform, Permissions, permissions, request_screen_capture};

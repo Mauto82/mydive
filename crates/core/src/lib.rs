@@ -1,0 +1,21 @@
+//! mydive core: everything that knows neither the operating system nor the model.
+//!
+//! The agent loop ([`agent::run_task`]) talks to the desktop only through [`platform::Platform`]
+//! and to the model only through [`provider::Provider`]. Porting mydive to another OS means
+//! writing a `Platform`; adding a model vendor means writing a `Provider`.
+
+pub mod action;
+pub mod agent;
+pub mod executor;
+pub mod keys;
+pub mod platform;
+pub mod prompts;
+pub mod provider;
+pub mod screen;
+
+pub use action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
+pub use agent::{Event, RunOptions, RunResult, RunStatus, run_task};
+pub use executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
+pub use platform::{Platform, WindowSig};
+pub use provider::{Decision, Provider, Usage};
+pub use screen::{Screen, Shot};
