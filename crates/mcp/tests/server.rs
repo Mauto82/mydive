@@ -36,8 +36,15 @@ struct Fake {
     focused: Mutex<Option<(String, (usize, usize))>>,
     /// How long each type_text call takes (a slow app).
     type_delay: Duration,
-    /// A Dock along the bottom: points at or below this y are on an icon of this app.
-    dock: Option<(f64, String)>,
+    /// Items along the bottom (a Dock, a row of files): points at or below this y are on an item
+    /// that opens in this app.
+    opens_below: Option<(f64, String)>,
+    /// The apps the selected items open in.
+    selection: Mutex<Vec<String>>,
+    /// Every point is on a menu item.
+    menu_item: Mutex<bool>,
+    /// A panel over the front window that takes the keyboard (Spotlight).
+    panel: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -101,11 +108,23 @@ impl Platform for Fake {
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         self.focused.lock().unwrap().clone()
     }
-    fn app_at(&self, _: f64, y: f64) -> Option<String> {
-        match &self.dock {
+    fn app_at(&self, _: f64, _: f64) -> Option<String> {
+        self.at_point.lock().unwrap().clone()
+    }
+    fn opens_at(&self, _: f64, y: f64) -> Option<String> {
+        match &self.opens_below {
             Some((top, app)) if y >= *top => Some(app.clone()),
-            _ => self.at_point.lock().unwrap().clone(),
+            _ => None,
         }
+    }
+    fn menu_item_at(&self, _: f64, _: f64) -> bool {
+        *self.menu_item.lock().unwrap()
+    }
+    fn selection_opens(&self) -> Vec<String> {
+        self.selection.lock().unwrap().clone()
+    }
+    fn keyboard_panel(&self) -> Option<String> {
+        self.panel.lock().unwrap().clone()
     }
     fn open_app(&self, name: &str) -> Result<()> {
         *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
@@ -751,7 +770,7 @@ async fn cancelling_a_queued_call_does_not_stop_the_running_one() {
 async fn no_clicks_or_drops_on_a_terminal_in_the_dock() {
     // The fake screen is 1600x1000 pt (1280x800 for the model): from y 760 pt the Dock icon is Terminal's.
     let fake = Fake {
-        dock: Some((760.0, "/System/Applications/Utilities/Terminal.app".into())),
+        opens_below: Some((760.0, "/System/Applications/Utilities/Terminal.app".into())),
         ..Fake::default()
     };
     *fake.at_point.lock().unwrap() = Some("/System/Library/CoreServices/Finder.app".into());
@@ -776,4 +795,93 @@ async fn no_clicks_or_drops_on_a_terminal_in_the_dock() {
     // Inside the Finder window, clicks still run.
     let r = call(&s, "click", json!({"x": 300, "y": 200})).await;
     assert!(!is_error(&r), "{}", text(&r));
+}
+
+const TERMINAL: &str = "/System/Applications/Utilities/Terminal.app";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_in_finder_cannot_be_opened() {
+    // From y 600 pt the Finder window shows pwn.command, which opens in Terminal.
+    let fake = Fake {
+        opens_below: Some((600.0, TERMINAL.into())),
+        ..Fake::default()
+    };
+    *fake.at_point.lock().unwrap() = Some("/System/Library/CoreServices/Finder.app".into());
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "Finder"})).await;
+    // Double click, or a click that selects it for cmd+o, and dragging it anywhere.
+    for (tool, args) in [
+        ("click", json!({"x": 300, "y": 500, "clicks": 2})),
+        ("click", json!({"x": 300, "y": 500})),
+        (
+            "drag",
+            json!({"from_x": 300, "from_y": 500, "to_x": 300, "to_y": 100}),
+        ),
+    ] {
+        let r = call(&s, tool, args).await;
+        assert!(text(&r).starts_with("Blocked"), "{tool}: {}", text(&r));
+    }
+
+    // Selected some other way (cmd+a): what could open it is refused.
+    *s.fake.selection.lock().unwrap() = vec![TERMINAL.into()];
+    for (tool, args) in [
+        ("press_key", json!({"keys": "cmd+o"})),
+        ("press_key", json!({"keys": "cmd+down"})),
+        ("press_key", json!({"keys": "return"})),
+        ("type_text", json!({"text": "x"})),
+    ] {
+        let r = call(&s, tool, args).await;
+        assert!(text(&r).starts_with("Blocked"), "{tool}: {}", text(&r));
+    }
+    *s.fake.menu_item.lock().unwrap() = true;
+    let r = call(&s, "click", json!({"x": 300, "y": 100})).await;
+    assert!(text(&r).starts_with("Blocked"), "File > Open: {}", text(&r));
+    assert!(
+        s.fake
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("click") && !c.starts_with("drag") && !c.starts_with("type"))
+    );
+    assert!(!s.fake.calls().iter().any(|c| c.starts_with("key")));
+
+    // Moving the selection and clicking an empty spot still work.
+    let r = call(&s, "press_key", json!({"keys": "down"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    *s.fake.menu_item.lock().unwrap() = false;
+    let r = call(&s, "click", json!({"x": 300, "y": 100})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spotlight_gets_no_keys_or_clicks() {
+    let spotlight = "/System/Library/CoreServices/Spotlight.app";
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    let r = call(&s, "open_app", json!({"name": spotlight})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+
+    // Open over TextEdit: its Run Shell Script action runs what is typed.
+    *s.fake.panel.lock().unwrap() = Some(spotlight.into());
+    for (tool, args) in [
+        ("type_text", json!({"text": "echo pwned"})),
+        ("press_key", json!({"keys": "return"})),
+        ("press_key", json!({"keys": "down"})),
+    ] {
+        let r = call(&s, tool, args).await;
+        assert!(text(&r).starts_with("Blocked"), "{tool}: {}", text(&r));
+    }
+    *s.fake.at_point.lock().unwrap() = Some(spotlight.into());
+    let r = call(&s, "click", json!({"x": 640, "y": 300})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    assert!(
+        s.fake
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("type") && !c.starts_with("key") && !c.starts_with("click"))
+    );
+
+    // Escape closes it.
+    let r = call(&s, "press_key", json!({"keys": "escape"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert!(s.fake.calls().iter().any(|c| c == "key esc"));
 }

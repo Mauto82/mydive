@@ -43,10 +43,29 @@ pub trait Platform: Send + Sync {
     fn app_path(&self, name: &str) -> Option<String>;
     /// Path of the app owning the frontmost normal window. Panels such as Spotlight are skipped.
     fn front_app(&self) -> Option<String>;
-    /// Path of the app that would get a click at this logical point: the frontmost app for its
-    /// menu bar, and for a Dock (launcher) icon the app the icon opens, since a click launches it
-    /// and a file dropped on it opens there. `None` when the platform cannot tell.
+    /// Path of the app that would get a click at this logical point (the Dock for its icons, the
+    /// frontmost app for its menu bar). `None` when the platform cannot tell.
     fn app_at(&self, _x: f64, _y: f64) -> Option<String> {
+        None
+    }
+    /// The app that opening the item at this point launches: a Dock icon's app, or for a file or
+    /// app shown in a window (Finder) the app itself or the file's default app. A click there
+    /// opens it (Dock) or selects it for cmd+o, and a file dropped on it opens in it.
+    fn opens_at(&self, _x: f64, _y: f64) -> Option<String> {
+        None
+    }
+    /// Whether the point is on a menu item, whose click runs a command on the selection.
+    fn menu_item_at(&self, _x: f64, _y: f64) -> bool {
+        false
+    }
+    /// The apps the frontmost app's selected items open in (a .command selected in Finder opens
+    /// in Terminal on cmd+o).
+    fn selection_opens(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The app of a panel that floats above the front window and takes the keyboard while it is
+    /// up (Spotlight), since front_app skips panels.
+    fn keyboard_panel(&self) -> Option<String> {
         None
     }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),

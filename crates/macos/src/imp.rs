@@ -9,7 +9,7 @@ use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
-use core_foundation::url::CFURL;
+use core_foundation::url::{CFURL, CFURLRef};
 use core_graphics::display::CGDisplay;
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGKeyCode, CGMouseButton, EventField,
@@ -46,6 +46,20 @@ unsafe extern "C" {
     fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
     fn AXValueGetValue(value: CFTypeRef, the_type: u32, out: *mut c_void) -> bool;
     fn AXIsProcessTrusted() -> bool;
+}
+
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    fn LSCopyDefaultApplicationURLForURL(
+        url: CFURLRef,
+        roles: u32,
+        err: *mut CFTypeRef,
+    ) -> CFURLRef;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFURLCreateFilePathURL(alloc: CFTypeRef, url: CFURLRef, err: *mut CFTypeRef) -> CFURLRef;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -378,21 +392,101 @@ fn bundle_is(path: &str, name: &str) -> bool {
         .is_some_and(|b| b.eq_ignore_ascii_case(name))
 }
 
-/// What a Dock item opens: its AXURL as a path (/System/Applications/Utilities/Terminal.app),
-/// else its title as an app name ("Terminal.app"). `None` for the Dock's own parts (separators,
-/// the background).
-fn dock_item_target(item: CFTypeRef) -> Option<String> {
-    let url = ax_attr(item, "AXURL")
-        .and_then(|v| v.downcast::<CFURL>())
-        .and_then(|u| u.to_path())
-        .map(|p| p.to_string_lossy().trim_end_matches('/').to_string());
-    url.or_else(|| {
-        ax_attr(item, "AXTitle")
-            .and_then(|v| v.downcast::<CFString>())
-            .map(|t| t.to_string())
-            .filter(|t| !t.is_empty())
-            .map(|t| format!("{t}.app"))
-    })
+fn role(el: CFTypeRef) -> Option<String> {
+    ax_attr(el, "AXRole")
+        .and_then(|r| r.downcast::<CFString>())
+        .map(|r| r.to_string())
+}
+
+fn ax_children(el: CFTypeRef) -> Vec<CFType> {
+    let Some(kids) = ax_attr(el, "AXChildren").and_then(|c| c.downcast::<CFArray>()) else {
+        return Vec::new();
+    };
+    let kids: CFArray<*const c_void> =
+        unsafe { CFArray::wrap_under_get_rule(kids.as_concrete_TypeRef()) };
+    kids.iter()
+        .map(|k| unsafe { CFType::wrap_under_get_rule(*k as CFTypeRef) })
+        .collect()
+}
+
+/// The path of an element's AXURL when it is a file. Finder hands out file reference URLs
+/// (file:///.file/id=…), so the URL is turned into a path URL first.
+fn file_url_path(el: CFTypeRef) -> Option<String> {
+    let url = ax_attr(el, "AXURL")?.downcast::<CFURL>()?;
+    if !url.get_string().to_string().starts_with("file:") {
+        return None;
+    }
+    let path_url = unsafe {
+        CFURLCreateFilePathURL(
+            std::ptr::null(),
+            url.as_concrete_TypeRef(),
+            std::ptr::null_mut(),
+        )
+    };
+    if path_url.is_null() {
+        return None;
+    }
+    let path_url = unsafe { CFURL::wrap_under_create_rule(path_url) };
+    path_url
+        .to_path()
+        .map(|p| p.to_string_lossy().trim_end_matches('/').to_string())
+}
+
+/// Roles of the parts an item is made of in Finder (icon view: a group holding the image and the
+/// name; list view: a row of cells) and in the Dock.
+const ITEM_ROLES: [&str; 4] = ["AXGroup", "AXCell", "AXRow", "AXDockItem"];
+
+/// The file or app an element stands for: its own AXURL, or that of the item it is part of (the
+/// name under an icon, a cell of a list row). Only small item containers are searched, so a
+/// click on an empty spot of a folder does not name a file in it.
+fn item_path(el: &CFType) -> Option<String> {
+    fn down(el: CFTypeRef, depth: u8) -> Option<String> {
+        if let Some(p) = file_url_path(el) {
+            return Some(p);
+        }
+        if depth == 0 || !role(el).is_some_and(|r| ITEM_ROLES.contains(&r.as_str())) {
+            return None;
+        }
+        let kids = ax_children(el);
+        if kids.len() > 8 {
+            return None;
+        }
+        kids.iter().find_map(|k| down(k.as_CFTypeRef(), depth - 1))
+    }
+    let mut cur = el.clone();
+    for _ in 0..3 {
+        if let Some(p) = down(cur.as_CFTypeRef(), 2) {
+            return Some(p);
+        }
+        let parent = ax_attr(cur.as_CFTypeRef(), "AXParent")?;
+        if !role(parent.as_CFTypeRef()).is_some_and(|r| ITEM_ROLES.contains(&r.as_str())) {
+            return None;
+        }
+        cur = parent;
+    }
+    None
+}
+
+/// The app that opening this file launches: an app bundle is its own, anything else opens in its
+/// default app (an executable .command in Terminal).
+fn opener_of(path: &str) -> Option<String> {
+    if path.to_lowercase().ends_with(".app") {
+        return Some(path.to_string());
+    }
+    let url = CFURL::from_path(path, false)?;
+    let app = unsafe {
+        LSCopyDefaultApplicationURLForURL(
+            url.as_concrete_TypeRef(),
+            0xFFFF_FFFF,
+            std::ptr::null_mut(),
+        )
+    };
+    if app.is_null() {
+        return None;
+    }
+    let app = unsafe { CFURL::wrap_under_create_rule(app) };
+    app.to_path()
+        .map(|p| p.to_string_lossy().trim_end_matches('/').to_string())
 }
 
 /// Copy one Accessibility attribute; `None` when absent or on error.
@@ -642,16 +736,107 @@ impl Platform for MacPlatform {
     }
 
     fn app_at(&self, x: f64, y: f64) -> Option<String> {
-        let Some((el, pid)) = self.element_at(x, y) else {
-            return app_path_of_pid(self.layer0_owner_at(x, y)?);
+        let pid = match self.element_at(x, y) {
+            Some((_, pid)) => pid,
+            None => self.layer0_owner_at(x, y)?,
         };
-        let path = app_path_of_pid(pid)?;
-        // A Dock icon belongs to the Dock, but a click opens its app and a file dropped on it
-        // opens in that app (an executable .command dropped on Terminal runs): name the target.
-        if bundle_is(&path, "Dock.app") {
-            return dock_item_target(el.as_CFTypeRef()).or(Some(path));
+        app_path_of_pid(pid)
+    }
+
+    fn opens_at(&self, x: f64, y: f64) -> Option<String> {
+        let (el, _) = self.element_at(x, y)?;
+        opener_of(&item_path(&el)?)
+    }
+
+    fn menu_item_at(&self, x: f64, y: f64) -> bool {
+        self.element_at(x, y)
+            .is_some_and(|(el, _)| role(el.as_CFTypeRef()).as_deref() == Some("AXMenuItem"))
+    }
+
+    fn selection_opens(&self) -> Vec<String> {
+        let Some((pid, _)) = self.front_window_owner() else {
+            return Vec::new();
+        };
+        let app = unsafe { AXUIElementCreateApplication(pid) };
+        if app.is_null() {
+            return Vec::new();
         }
-        Some(path)
+        let app = unsafe { CFType::wrap_under_create_rule(app) };
+        unsafe { AXUIElementSetMessagingTimeout(app.as_CFTypeRef(), 0.3) };
+        // The focused element holds the selection, except while a menu is open (File > Open):
+        // then the lists of the main window are searched (no window has the focus then).
+        let mut holders: Vec<CFType> = ax_attr(app.as_CFTypeRef(), "AXFocusedUIElement")
+            .into_iter()
+            .collect();
+        if let Some(win) = ax_attr(app.as_CFTypeRef(), "AXFocusedWindow")
+            .or_else(|| ax_attr(app.as_CFTypeRef(), "AXMainWindow"))
+        {
+            let mut queue = vec![win];
+            let mut seen = 0;
+            while let Some(el) = queue.pop() {
+                seen += 1;
+                if seen > 80 {
+                    break;
+                }
+                match role(el.as_CFTypeRef()).as_deref() {
+                    // Their children are the items, not more lists.
+                    Some("AXList" | "AXOutline" | "AXTable") => {
+                        holders.push(el);
+                        continue;
+                    }
+                    // Column view: each column is a list of its own.
+                    Some("AXBrowser") => holders.push(el.clone()),
+                    Some("AXWindow" | "AXSplitGroup" | "AXScrollArea" | "AXGroup" | "AXSheet") => {}
+                    _ => continue,
+                }
+                queue.extend(ax_children(el.as_CFTypeRef()));
+            }
+        }
+        let mut apps = Vec::new();
+        for holder in holders {
+            let Some(selected) = ["AXSelectedChildren", "AXSelectedRows"]
+                .iter()
+                .find_map(|a| ax_attr(holder.as_CFTypeRef(), a))
+                .and_then(|v| v.downcast::<CFArray>())
+            else {
+                continue;
+            };
+            let selected: CFArray<*const c_void> =
+                unsafe { CFArray::wrap_under_get_rule(selected.as_concrete_TypeRef()) };
+            for e in selected.iter().take(64) {
+                let e = unsafe { CFType::wrap_under_get_rule(*e as CFTypeRef) };
+                if let Some(app) = item_path(&e).and_then(|p| opener_of(&p)) {
+                    apps.push(app);
+                }
+            }
+        }
+        apps
+    }
+
+    fn keyboard_panel(&self) -> Option<String> {
+        let list = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)?;
+        let list: CFArray<*const c_void> =
+            unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+        for item in list.iter() {
+            let dict: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
+            let num = |k: &'static str| {
+                dict.find(CFString::from_static_string(k))
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_f64())
+            };
+            if num("kCGWindowLayer").unwrap_or(0.0) <= 0.0 || num("kCGWindowAlpha") == Some(0.0) {
+                continue;
+            }
+            let Some(path) = num("kCGWindowOwnerPID").and_then(|p| app_path_of_pid(p as i32))
+            else {
+                continue;
+            };
+            if bundle_is(&path, "Spotlight.app") {
+                return Some(path);
+            }
+        }
+        None
     }
 
     fn host_apps(&self) -> Vec<String> {
