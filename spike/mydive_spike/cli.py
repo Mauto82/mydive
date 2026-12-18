@@ -43,6 +43,8 @@ def add_model_args(p: argparse.ArgumentParser, extra_providers: tuple = ()) -> N
                         "against a fresh screenshot (each check costs one model call)")
     p.add_argument("--confirm", default="risky", choices=["none", "risky", "all"])
     p.add_argument("--width", type=int, default=1280, help="long edge of screenshots sent to the model")
+    p.add_argument("--image-format", default="png", choices=["png", "jpeg"],
+                   help="Rust agent only (--agent-bin): screenshot encoding")
     p.add_argument("--perception", default="screen", choices=["screen", "hybrid"],
                    help="hybrid: also send the accessibility element list of the frontmost window "
                         "and allow click_element / set_text")

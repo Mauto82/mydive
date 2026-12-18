@@ -35,6 +35,15 @@ unsafe extern "C" {
         value: *mut CFTypeRef,
     ) -> i32;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXUIElementCreateSystemWide() -> CFTypeRef;
+    fn AXUIElementCopyElementAtPosition(
+        element: CFTypeRef,
+        x: f32,
+        y: f32,
+        out: *mut CFTypeRef,
+    ) -> i32;
+    fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+    fn AXValueGetValue(value: CFTypeRef, the_type: u32, out: *mut c_void) -> bool;
     fn AXIsProcessTrusted() -> bool;
 }
 
@@ -292,6 +301,68 @@ impl MacPlatform {
     }
 }
 
+impl MacPlatform {
+    /// The process that would get a click at (x, y): Accessibility's hit test, which sees through
+    /// the transparent full-screen windows of the Dock and Notification Center and gives the
+    /// frontmost app for its own menu bar.
+    fn pid_at(&self, x: f64, y: f64) -> Option<i32> {
+        let sys = unsafe { AXUIElementCreateSystemWide() };
+        if sys.is_null() {
+            return None;
+        }
+        let sys = unsafe { CFType::wrap_under_create_rule(sys) };
+        unsafe { AXUIElementSetMessagingTimeout(sys.as_CFTypeRef(), 0.5) };
+        let mut el: CFTypeRef = std::ptr::null();
+        let err = unsafe {
+            AXUIElementCopyElementAtPosition(sys.as_CFTypeRef(), x as f32, y as f32, &mut el)
+        };
+        if err != 0 || el.is_null() {
+            return None;
+        }
+        let el = unsafe { CFType::wrap_under_create_rule(el) };
+        let mut pid = 0;
+        (unsafe { AXUIElementGetPid(el.as_CFTypeRef(), &mut pid) } == 0 && pid > 0).then_some(pid)
+    }
+
+    /// Fallback when the hit test fails: the owner of the topmost normal (layer 0) window there.
+    fn layer0_owner_at(&self, x: f64, y: f64) -> Option<i32> {
+        let list = copy_window_info(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+            kCGNullWindowID,
+        )?;
+        let list: CFArray<*const c_void> =
+            unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+        for item in list.iter() {
+            let dict: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
+            let get = |k: &'static str| dict.find(CFString::from_static_string(k));
+            let num = |v: Option<_>| {
+                v.and_then(|v: core_foundation::base::ItemRef<'_, CFType>| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_f64())
+            };
+            if num(get("kCGWindowLayer")) != Some(0.0) {
+                continue;
+            }
+            let Some(bounds) = get("kCGWindowBounds").and_then(|v| v.downcast::<CFDictionary>())
+            else {
+                continue;
+            };
+            let bounds: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
+            let f = |k: &'static str| num(bounds.find(CFString::from_static_string(k)));
+            let (Some(bx), Some(by), Some(bw), Some(bh)) =
+                (f("X"), f("Y"), f("Width"), f("Height"))
+            else {
+                continue;
+            };
+            if x >= bx && y >= by && x < bx + bw && y < by + bh {
+                return num(get("kCGWindowOwnerPID")).map(|p| p as i32);
+            }
+        }
+        None
+    }
+}
+
 fn app_path_of_pid(pid: i32) -> Option<String> {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
     let url = app.bundleURL().or_else(|| app.executableURL())?;
@@ -544,6 +615,11 @@ impl Platform for MacPlatform {
         self.front_window_owner().and_then(|(_, path)| path)
     }
 
+    fn app_at(&self, x: f64, y: f64) -> Option<String> {
+        let pid = self.pid_at(x, y).or_else(|| self.layer0_owner_at(x, y))?;
+        app_path_of_pid(pid)
+    }
+
     fn host_apps(&self) -> Vec<String> {
         let mut apps = Vec::new();
         let mut pid = std::process::id() as i32;
@@ -608,6 +684,39 @@ impl Platform for MacPlatform {
             })
             .unwrap_or(0);
         Some(WindowSig { pid, title, sheets })
+    }
+
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        let sys = unsafe { AXUIElementCreateSystemWide() };
+        if sys.is_null() {
+            return None;
+        }
+        let sys = unsafe { CFType::wrap_under_create_rule(sys) };
+        unsafe { AXUIElementSetMessagingTimeout(sys.as_CFTypeRef(), 0.3) };
+        let el = ax_attr(sys.as_CFTypeRef(), "AXFocusedUIElement")?;
+        let value = ax_attr(el.as_CFTypeRef(), "AXValue")?
+            .downcast::<CFString>()?
+            .to_string();
+        let range = ax_attr(el.as_CFTypeRef(), "AXSelectedTextRange")?;
+        #[repr(C)]
+        struct CFRange {
+            location: isize,
+            length: isize,
+        }
+        let mut r = CFRange {
+            location: 0,
+            length: 0,
+        };
+        const K_AX_VALUE_CFRANGE_TYPE: u32 = 4;
+        let ok = unsafe {
+            AXValueGetValue(
+                range.as_CFTypeRef(),
+                K_AX_VALUE_CFRANGE_TYPE,
+                &mut r as *mut CFRange as *mut c_void,
+            )
+        };
+        (ok && r.location >= 0 && r.length >= 0)
+            .then_some((value, (r.location as usize, r.length as usize)))
     }
 
     fn clipboard_change_count(&self) -> Option<i64> {

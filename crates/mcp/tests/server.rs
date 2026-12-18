@@ -1,0 +1,680 @@
+//! The MCP server through a real MCP client, over an in-memory pipe, on a fake desktop.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Result;
+use image::RgbaImage;
+use mydive_core::provider::{Decision, Stop, Usage};
+use mydive_core::screen::ImageFormat;
+use mydive_core::{
+    Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, PlannedAction, Platform,
+    Provider, RunOptions, Shot, TakeoverMode, WindowSig,
+};
+use mydive_mcp::{Config, Delegate, MydiveServer, ProviderFactory};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct Fake {
+    calls: Mutex<Vec<String>>,
+    mouse: Mutex<(f64, f64)>,
+    front: Mutex<Option<String>>,
+    /// Moves the mouse by 100 pt after this many input calls (the user grabbing it).
+    user_moves_after: Option<usize>,
+    /// The app whose window is under any point (`None`: the menu bar or nothing).
+    at_point: Mutex<Option<String>>,
+    /// Typing a Return brings Terminal to the front (Spotlight launching it).
+    terminal_on_return: bool,
+    /// The focused text field: value and selected range.
+    focused: Mutex<Option<(String, (usize, usize))>>,
+}
+
+impl Fake {
+    fn log(&self, s: String) {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(s);
+        if Some(calls.len()) == self.user_moves_after {
+            self.mouse.lock().unwrap().0 += 100.0;
+        }
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Platform for Fake {
+    fn screen_size(&self) -> Result<(f64, f64)> {
+        Ok((1600.0, 1000.0))
+    }
+    fn capture(&self) -> Result<RgbaImage> {
+        Ok(RgbaImage::new(1600, 1000))
+    }
+    fn mouse_position(&self) -> Result<(f64, f64)> {
+        Ok(*self.mouse.lock().unwrap())
+    }
+    fn mouse_move(&self, x: f64, y: f64) -> Result<()> {
+        *self.mouse.lock().unwrap() = (x, y);
+        self.log(format!("move {x},{y}"));
+        Ok(())
+    }
+    fn click(&self, b: Button, n: u8, hold: &[String]) -> Result<()> {
+        self.log(format!("click {b:?} {n} {hold:?}"));
+        Ok(())
+    }
+    fn drag(&self, from: (f64, f64), to: (f64, f64), _: &[String]) -> Result<()> {
+        *self.mouse.lock().unwrap() = to;
+        self.log(format!("drag {from:?} {to:?}"));
+        Ok(())
+    }
+    fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
+        self.log(format!("scroll {dx} {dy}"));
+        Ok(())
+    }
+    fn key_combo(&self, keys: &[String]) -> Result<()> {
+        self.log(format!("key {}", keys.join("+")));
+        Ok(())
+    }
+    fn key_hold(&self, keys: &[String], _: f64) -> Result<()> {
+        self.log(format!("hold {}", keys.join("+")));
+        Ok(())
+    }
+    fn type_text(&self, text: &str) -> Result<()> {
+        self.log(format!("type {text}"));
+        if self.terminal_on_return && text == "\n" {
+            *self.front.lock().unwrap() =
+                Some("/System/Applications/Utilities/Terminal.app".into());
+        }
+        Ok(())
+    }
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        self.focused.lock().unwrap().clone()
+    }
+    fn app_at(&self, _: f64, _: f64) -> Option<String> {
+        self.at_point.lock().unwrap().clone()
+    }
+    fn open_app(&self, name: &str) -> Result<()> {
+        *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
+        self.log(format!("open {name}"));
+        Ok(())
+    }
+    fn app_path(&self, name: &str) -> Option<String> {
+        (!name.contains('/')).then(|| format!("/Applications/{name}.app"))
+    }
+    fn front_app(&self) -> Option<String> {
+        self.front.lock().unwrap().clone()
+    }
+    fn host_apps(&self) -> Vec<String> {
+        vec!["/Applications/Claude.app".into()]
+    }
+    fn window_signature(&self) -> Option<WindowSig> {
+        self.front.lock().unwrap().as_ref()?;
+        Some(WindowSig {
+            pid: 1,
+            title: "notes.txt".into(),
+            sheets: 0,
+        })
+    }
+    fn clipboard_change_count(&self) -> Option<i64> {
+        None
+    }
+    fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
+        Err(vec![])
+    }
+}
+
+/// Answers every confirmation with `allow`, and counts the questions.
+struct Answer {
+    allow: bool,
+    asked: AtomicUsize,
+}
+
+impl Confirmer for Answer {
+    fn confirm(&self, _: &str) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        self.allow
+    }
+}
+
+/// A model that opens TextEdit (and, with `then_key`, presses Return in the same batch), then
+/// says done until verification is over.
+struct Script {
+    then_key: bool,
+}
+
+fn script(then_key: bool) -> ProviderFactory {
+    Box::new(move || Ok(Box::new(Script { then_key }) as Box<dyn Provider>))
+}
+
+fn decision(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
+    Decision {
+        actions: actions
+            .into_iter()
+            .enumerate()
+            .map(|(i, action)| PlannedAction {
+                id: format!("a{i}"),
+                action,
+            })
+            .collect(),
+        done,
+        message: msg.into(),
+        model_ms: 1.0,
+        usage: Usage::default(),
+        stop: Stop::Normal,
+        retries: 0,
+        timing: BTreeMap::new(),
+        cost_usd: 0.0,
+    }
+}
+
+impl Provider for Script {
+    fn label(&self) -> String {
+        "script".into()
+    }
+    fn start(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+        let mut actions = vec![Action::OpenApp {
+            app: "TextEdit".into(),
+        }];
+        if self.then_key {
+            actions.push(Action::Key {
+                combo: "Return".into(),
+                repeat: 1,
+            });
+        }
+        Ok(decision(actions, false, "opening TextEdit"))
+    }
+    fn step(&mut self, _: &[ActionResult], _: Option<&Shot>) -> Result<Decision> {
+        Ok(decision(vec![], true, "TextEdit is open"))
+    }
+    fn verify(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+        Ok(decision(vec![], true, "Verified: TextEdit is open"))
+    }
+    fn data_location(&self) -> String {
+        "this test".into()
+    }
+}
+
+struct Setup {
+    fake: Arc<Fake>,
+    answer: Arc<Answer>,
+    client: RunningService<RoleClient, ()>,
+}
+
+async fn setup(
+    fake: Fake,
+    confirm: ConfirmMode,
+    allow: bool,
+    delegate: Option<ProviderFactory>,
+) -> Setup {
+    let fake = Arc::new(fake);
+    let answer = Arc::new(Answer {
+        allow,
+        asked: AtomicUsize::new(0),
+    });
+    let cfg = Config {
+        max_edge: 1280,
+        image_format: ImageFormat::Png,
+        screenshot_after: true,
+        executor: ExecutorOptions {
+            confirm,
+            takeover: TakeoverMode::Batch,
+            allow_terminal: false,
+            settle: Duration::ZERO,
+        },
+        run: RunOptions {
+            max_steps: 10,
+            verify: 1,
+            log_dir: None,
+        },
+        delegate: delegate.map(|build| Delegate {
+            label: "delegate-label".into(),
+            data_location: "this test".into(),
+            build,
+        }),
+    };
+    let server = MydiveServer::new(fake.clone(), answer.clone(), cfg).unwrap();
+    let (server_io, client_io) = tokio::io::duplex(1 << 22);
+    tokio::spawn(async move {
+        let running = server.serve(server_io).await.unwrap();
+        let _ = running.waiting().await;
+    });
+    let client = ().serve(client_io).await.unwrap();
+    Setup {
+        fake,
+        answer,
+        client,
+    }
+}
+
+async fn call(s: &Setup, tool: &str, args: Value) -> CallToolResult {
+    let Value::Object(args) = args else {
+        panic!("arguments must be an object")
+    };
+    s.client
+        .call_tool(CallToolRequestParams::new(tool.to_string()).with_arguments(args))
+        .await
+        .unwrap()
+}
+
+fn text(r: &CallToolResult) -> String {
+    r.content
+        .iter()
+        .filter_map(|c| match c {
+            ContentBlock::Text(t) => Some(t.text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn images(r: &CallToolResult) -> usize {
+    r.content
+        .iter()
+        .filter(|c| matches!(c, ContentBlock::Image(_)))
+        .count()
+}
+
+fn is_error(r: &CallToolResult) -> bool {
+    r.is_error == Some(true)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_listed_and_do_task_only_with_a_delegate() {
+    let with = setup(
+        Fake::default(),
+        ConfirmMode::None,
+        true,
+        Some(script(false)),
+    )
+    .await;
+    let names: Vec<String> = with
+        .client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    for t in [
+        "screenshot",
+        "zoom",
+        "click",
+        "drag",
+        "mouse_move",
+        "scroll",
+        "type_text",
+        "press_key",
+        "open_app",
+        "wait",
+        "do_task",
+    ] {
+        assert!(names.contains(&t.to_string()), "{t} missing from {names:?}");
+    }
+    let info = with.client.peer_info().unwrap();
+    let instructions = info.instructions.as_deref().unwrap();
+    assert!(instructions.contains("do_task"));
+    assert!(instructions.contains("delegate-label"), "{instructions}");
+    assert!(instructions.contains("this test"), "{instructions}");
+
+    let without = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    let names: Vec<String> = without
+        .client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    assert!(!names.contains(&"do_task".to_string()));
+    assert_eq!(names.len(), 10, "every eyes-and-hands tool: {names:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn screenshot_and_click_in_screenshot_pixels() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    let shot = call(&s, "screenshot", json!({})).await;
+    assert_eq!(images(&shot), 1);
+    // 1600x1000 logical points, long edge 1280: screenshots are 1280x800.
+    assert!(text(&shot).contains("Screen 1280x800"), "{}", text(&shot));
+
+    let r = call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let r = call(&s, "click", json!({"x": 640, "y": 400, "clicks": 2})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(images(&r), 1, "action tools return a fresh screenshot");
+    assert!(
+        text(&r).contains("Frontmost: TextEdit | notes.txt"),
+        "{}",
+        text(&r)
+    );
+    let calls = s.fake.calls();
+    assert!(calls.contains(&"move 800,500".to_string()), "{calls:?}");
+    assert!(calls.contains(&"click Left 2 []".to_string()), "{calls:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_typing_into_the_host_app() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    let r = call(&s, "type_text", json!({"text": "rm -rf ~"})).await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("Blocked"), "{}", text(&r));
+    assert!(s.fake.calls().iter().all(|c| !c.starts_with("type")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn risky_shortcut_needs_the_user() {
+    let s = setup(Fake::default(), ConfirmMode::Risky, false, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    let r = call(&s, "press_key", json!({"keys": "cmd+q"})).await;
+    assert!(is_error(&r));
+    assert!(text(&r).starts_with("Refused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+    assert!(s.fake.calls().iter().all(|c| c != "key cmd+q"));
+    // A no pauses everything: the next action asks first; another no is final, with no more
+    // dialogs to click through.
+    let r = call(&s, "press_key", json!({"keys": "cmd+s"})).await;
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 2);
+    let r = call(&s, "click", json!({"x": 10, "y": 10})).await;
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 2);
+    assert!(s.fake.calls().iter().all(|c| !c.starts_with("click")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ordinary_shortcuts_and_risky_variants() {
+    let s = setup(Fake::default(), ConfirmMode::Risky, true, None).await;
+    call(&s, "open_app", json!({"name": "Finder"})).await;
+    let r = call(&s, "press_key", json!({"keys": "cmd+s"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(
+        s.answer.asked.load(Ordering::Relaxed),
+        0,
+        "cmd+s does not ask"
+    );
+    // Empties the Trash without Finder's own prompt: asks.
+    call(
+        &s,
+        "press_key",
+        json!({"keys": "cmd+option+shift+backspace"}),
+    )
+    .await;
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn terminals_and_script_runners_stay_closed() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    for app in [
+        "Terminal",
+        "/System/Applications/Utilities/Terminal.app",
+        "Script Editor",
+        "Automator",
+    ] {
+        let r = call(&s, "open_app", json!({"name": app})).await;
+        assert!(is_error(&r), "{app}: {}", text(&r));
+        assert!(text(&r).starts_with("Blocked"), "{app}: {}", text(&r));
+    }
+    assert!(s.fake.calls().iter().all(|c| !c.starts_with("open")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn typing_stops_when_a_return_brings_a_terminal_up() {
+    // Spotlight is open over TextEdit; "Terminal⏎" launches Terminal, the rest would run there.
+    let fake = Fake {
+        terminal_on_return: true,
+        ..Fake::default()
+    };
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    let r = call(&s, "type_text", json!({"text": "Terminal\necho pwned\n"})).await;
+    assert!(is_error(&r));
+    assert!(
+        text(&r).contains("stopped after 9 of 20 characters"),
+        "{}",
+        text(&r)
+    );
+    assert!(!s.fake.calls().contains(&"type echo pwned".to_string()));
+    // And a text too long to check is refused outright.
+    *s.fake.front.lock().unwrap() = Some("/Applications/TextEdit.app".into());
+    let r = call(&s, "type_text", json!({"text": "a".repeat(5001)})).await;
+    assert!(
+        is_error(&r) && text(&r).contains("at most 5000"),
+        "{}",
+        text(&r)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_clicks_on_the_host_app_or_a_terminal_menu() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    // The client app's window (its tool-permission prompt, say) under the point.
+    *s.fake.at_point.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    let r = call(
+        &s,
+        "drag",
+        json!({"from_x": 1, "from_y": 1, "to_x": 300, "to_y": 300}),
+    )
+    .await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    // A terminal in front, the click on its menu bar (no app window there).
+    *s.fake.at_point.lock().unwrap() = None;
+    *s.fake.front.lock().unwrap() = Some("/System/Applications/Utilities/Terminal.app".into());
+    let r = call(&s, "click", json!({"x": 100, "y": 5})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    assert!(
+        s.fake
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("click") && !c.starts_with("drag"))
+    );
+    // Another app's window is fine.
+    *s.fake.at_point.lock().unwrap() = Some("/Applications/TextEdit.app".into());
+    let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn do_task_checks_the_mouse_first() {
+    let s = setup(
+        Fake::default(),
+        ConfirmMode::Risky,
+        false,
+        Some(script(false)),
+    )
+    .await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    user_moves_mouse(&s);
+    let r = call(&s, "do_task", json!({"task": "Open TextEdit"})).await;
+    assert!(
+        text(&r).starts_with("Stopped: mouse moved by the user"),
+        "{}",
+        text(&r)
+    );
+    assert_eq!(
+        s.fake
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("open"))
+            .count(),
+        1,
+        "the agent did not start"
+    );
+}
+
+fn user_moves_mouse(s: &Setup) {
+    s.fake.mouse.lock().unwrap().0 += 100.0;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn takeover_pauses_until_the_user_allows() {
+    let s = setup(Fake::default(), ConfirmMode::Risky, false, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    user_moves_mouse(&s);
+    // A screenshot is still allowed and does not hide the move.
+    assert!(!is_error(&call(&s, "screenshot", json!({})).await));
+    let before = s.fake.calls().len();
+    let r = call(&s, "click", json!({"x": 100, "y": 100})).await;
+    assert!(is_error(&r));
+    assert!(
+        text(&r).starts_with("Stopped: mouse moved by the user"),
+        "{}",
+        text(&r)
+    );
+    // Paused: the user is asked, says no, nothing runs.
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(is_error(&r));
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+    assert_eq!(s.fake.calls().len(), before, "nothing ran while paused");
+    // The no is final: no more dialogs.
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+
+    // Same, but the user lets it continue.
+    let s = setup(Fake::default(), ConfirmMode::Risky, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    user_moves_mouse(&s);
+    assert!(is_error(
+        &call(&s, "click", json!({"x": 100, "y": 100})).await
+    ));
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert!(s.fake.calls().contains(&"type hello".to_string()));
+    // The pause is over: the next action does not ask again.
+    let r = call(&s, "press_key", json!({"keys": "Return"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn takeover_without_confirmations_reports_and_goes_on() {
+    let s = setup(Fake::default(), ConfirmMode::None, false, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    user_moves_mouse(&s);
+    assert!(is_error(
+        &call(&s, "click", json!({"x": 100, "y": 100})).await
+    ));
+    let r = call(&s, "click", json!({"x": 100, "y": 100})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn first_action_forgives_earlier_moves() {
+    // The user typed the request to the client and moved the mouse before the first action.
+    let s = setup(Fake::default(), ConfirmMode::Risky, false, None).await;
+    user_moves_mouse(&s);
+    let r = call(&s, "click", json!({"x": 100, "y": 100})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn do_task_runs_the_agent() {
+    let s = setup(
+        Fake::default(),
+        ConfirmMode::None,
+        true,
+        Some(script(false)),
+    )
+    .await;
+    let r = call(&s, "do_task", json!({"task": "Open TextEdit"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let t = text(&r);
+    assert!(t.starts_with("done: Verified: TextEdit is open"), "{t}");
+    assert!(t.contains("model script"), "{t}");
+    assert!(s.fake.calls().contains(&"open TextEdit".to_string()));
+
+    let r = call(&s, "do_task", json!({"task": "  "})).await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("empty"), "{}", text(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_cannot_start_fails_the_call_not_the_server() {
+    let failing: ProviderFactory = Box::new(|| anyhow::bail!("add your OpenRouter API key"));
+    let s = setup(Fake::default(), ConfirmMode::None, true, Some(failing)).await;
+    let r = call(&s, "do_task", json!({"task": "Open TextEdit"})).await;
+    assert!(is_error(&r));
+    assert!(
+        text(&r).contains("cannot start the model: add your OpenRouter API key"),
+        "{}",
+        text(&r)
+    );
+    // The rest of the server works.
+    assert!(!is_error(&call(&s, "screenshot", json!({})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn takeover_during_do_task_pauses_the_server() {
+    // The user grabs the mouse right after the agent's first action, inside its batch.
+    let fake = Fake {
+        user_moves_after: Some(1),
+        ..Fake::default()
+    };
+    let s = setup(fake, ConfirmMode::Risky, false, Some(script(true))).await;
+    let r = call(&s, "do_task", json!({"task": "Open TextEdit"})).await;
+    assert!(is_error(&r), "only done is a success: {}", text(&r));
+    assert!(
+        text(&r).starts_with("stopped: the user moved the mouse"),
+        "{}",
+        text(&r)
+    );
+    assert!(s.fake.calls().iter().all(|c| !c.starts_with("key")));
+    // Paused: the next action asks the user, who says no.
+    let r = call(&s, "type_text", json!({"text": "x"})).await;
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zoom_is_not_a_coordinate_space() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    let r = call(&s, "zoom", json!({"x0": 0, "y0": 0, "x1": 400, "y1": 200})).await;
+    assert_eq!(images(&r), 1);
+    assert!(
+        text(&r).contains("Coordinates stay those of the full screenshot (1280x800)"),
+        "{}",
+        text(&r)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renaming_does_not_double_the_extension() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "Finder"})).await;
+    // Finder's rename field: "budget copy.txt" with "budget copy" selected.
+    *s.fake.focused.lock().unwrap() = Some(("budget copy.txt".into(), (0, 11)));
+    let r = call(&s, "type_text", json!({"text": "budget-backup.txt"})).await;
+    assert!(
+        text(&r).contains("selected the whole name first"),
+        "{}",
+        text(&r)
+    );
+    let calls = s.fake.calls();
+    let n = calls.len();
+    assert_eq!(calls[n - 2..], ["key command+a", "type budget-backup.txt"]);
+    // Without the extension, or with the whole name already selected: typed as is.
+    let r = call(&s, "type_text", json!({"text": "budget-backup"})).await;
+    assert!(!text(&r).contains("whole name"), "{}", text(&r));
+    *s.fake.focused.lock().unwrap() = Some(("budget copy.txt".into(), (0, 15)));
+    call(&s, "type_text", json!({"text": "budget-backup.txt"})).await;
+    assert_eq!(
+        s.fake
+            .calls()
+            .iter()
+            .filter(|c| *c == "key command+a")
+            .count(),
+        1
+    );
+}

@@ -566,7 +566,161 @@ Both are the agent's, not the app's. They are also the next things to measure:
 - **Restored windows:** reset apps' saved state between tasks in the evals too, or tell the model to check a window's title before typing into it.
 - **The exact-text check:** see whether `type: <text>` should trigger it as well.
 
+### 20. The MCP server, end to end in a VM, then red-teamed
+
+`mydive mcp` (rmcp 3.16, stdio) ran in a disposable clone and was driven by a Python MCP client on
+the host through `tart exec -i`. The server has two kinds of tools: eyes and hands, where every
+call is one action, and `do_task`, which hands the whole task to mydive's agent on
+`glm-5.4:cloud`.
+
+| Call | Time | Result |
+|---|---|---|
+| initialize | 0.45–1.07 s | 11 tools |
+| screenshot | 0.5–0.7 s | 1024x768 image, plus the frontmost app and window |
+| open_app TextEdit / press_key / type_text | 0.7–2.5 s | each with a fresh screenshot |
+| zoom | 0.45 s | close-up, with the full screenshot's coordinates |
+| click after the user moved the mouse | 0.00 s | "Stopped: mouse moved by the user"; the server pauses |
+| next action, user answers Allow | 4.5 s (the dialog) | runs, and the action after it does not ask again |
+| cmd+q, user answers Deny | 3.6 s | refused, TextEdit still running |
+| do_task "Open Calculator and compute 12*7" | 7.1–9.8 s | done in 4 steps, 84 on the display, 6 progress notifications |
+
+**The spike's MCP draft never caught a takeover.** It started a new batch before every call, and
+starting a batch forgives earlier moves. With one action per call, the rule for batches meant no
+move was ever seen. The server now counts every move since the previous action. A first version
+forgave moves after 60 s idle, but the red team showed the problem: a user who grabs the mouse at
+59 s loses to a model that answers at 61 s. Now only moves before the first action are forgiven.
+
+**Red team.** The ContextDoc `ctx-red-team` agent attacked the safety claims in the `.ctx`
+files from the code alone, without running anything. It broke six of them.
+
+| Claim | Attack | Fix | Checked in the VM |
+|---|---|---|---|
+| no keystrokes into terminals | `open_app "Script Editor"`, type `do shell script "…"`, cmd+r | script runners (Script Editor, Automator, Shortcuts) count as terminals | Blocked |
+| same | `open_app "/System/Applications/Utilities/Terminal.app"`: the path got past the name check | a path is checked as given | Blocked |
+| same | cmd+space, then one `type_text "Terminal⏎…command⏎"`: the front app was checked once per action | text is typed in pieces of 48 characters, each Return on its own, with every check before each piece; at most 5000 characters | /tmp/pwned not created. In this VM, Spotlight takes the typed ⏎ as text, so only the unit test exercises the stop |
+| same | clicks were never guarded: Terminal in the Dock, Shell menu, Paste | no click or drag on a host app or terminal, its menu bar included | click on the Terminal window and on its menu: Blocked |
+| confirmation for risky combos | cmd+option+shift+backspace empties the Trash without Finder's prompt; matching was by exact set | a combo with all the keys of a risky one asks too | asked, Deny refused it |
+| the user stays in control | after a Deny, the model tries a menu instead; a stream of dialogs until a habitual click lands; `do_task` anchored at the user's position | a Deny pauses the server; a second no is final until restart; `do_task` checks the mouse first | the next action asked, Allow ran it |
+
+The first click guard used the window list, and in the VM it let a click on Terminal's window
+through. The Dock (layer 20) and Notification Center (layer 21) keep transparent full-screen
+windows above everything, so the window list named them for every point. Accessibility's hit test
+gives the process that really gets the click.
+
+Known limits, in `crates/mcp/src/lib.rs.ctx`:
+
+- The pause and the lock belong to one process. A second mydive server, or a Bash `osascript` in
+  the client, could click Allow on a dialog.
+- The terminal list is a deny list.
+- `do_task` sends screenshots to the provider set in the app, Ollama cloud by default.
+
+### 21. The suites again, after the red-team fixes
+
+The fixes touch the agent too: typing goes in pieces with the checks repeated, and clicks into a
+host app or terminal are refused. Same setup as section 18 (glm-5.4 via Ollama cloud,
+`--verify 2`, 2 passes, disposable VMs), with the host idle.
+
+| | Succeeded | Median s/task | Median steps | Input tokens |
+|---|---|---|---|---|
+| Held-out, section 18 (first pass) | 26/30 | 22.7 | 7 | 781k |
+| **Held-out, after the fixes** | **27/30** | 18.8 | 7 | 655k |
+| Hard, section 18 | 16/16 | 32.4 | 10 | 474k |
+| **Hard, after the fixes** | **16/16** | 24.6 | 9.5 | 352k |
+
+No regression. The three held-out failures:
+
+- **TextEdit hung on save.** The text was right, and the last screenshot shows the spinning
+  cursor. Section 18 blamed the same hang on a release build on the host. This time the host was
+  idle, so the VM's TextEdit hangs on its own now and then; the build only made it more frequent.
+- **Invalid JSON** from the model, after the retries.
+- **"apples / pears / plums" became "Apples / Pears / Plums".** TextEdit's autocapitalization,
+  which already cost this task 21–30 steps in section 18. The model never found the setting.
+
+The times are lower than in section 18, but Ollama cloud's latency changes during the day, so I
+don't credit the fixes for that.
+
+### 22. JPEG screenshots: same tokens, a fifth of the bytes
+
+Vision models bill an image by its pixels, so the format cannot save tokens. It changes the
+upload: a 1024x768 screenshot is 577 KB as PNG and 114 KB as JPEG at quality 80 (median over
+all steps). The option is `--image-format jpeg`, plus a field in the app's settings; close-ups
+(`zoom`) stay PNG. Held-out suite, JPEG then PNG back to back with the same binary:
+
+| | Succeeded | Median s/task | Model latency per step (median) | Input tokens per step | Image size (median) |
+|---|---|---|---|---|---|
+| PNG | 29/30 | 18.1 | 1432 ms | 2353 | 577 KB |
+| **JPEG** | 27/30 | **14.8** | **978 ms** | 2521 | **114 KB** |
+| PNG, section 21 (an hour earlier) | 27/30 | 18.8 | 1283 ms | 2481 | 577 KB |
+
+- **Tokens:** the same, as expected (2353–2521 per step).
+- **Latency:** each model call was ~0.3–0.45 s faster with JPEG, and the median task ~3.5 s
+  faster. The upload to Ollama cloud is the part that shrinks.
+- **Reading:** none of the three JPEG failures came from compression.
+  - safari-read-heading: the model answered "Harbor Lights Festival" for "Harbour", which is
+    sharp in the JPEG.
+  - calculator-hex: Calculator's keypad sat under the Dock, and the model looped.
+  - textedit-uppercase: the save hang above.
+
+  One run per format is a small sample, though. The default stays PNG until a second run
+  confirms this.
+
+### 23. Finder renames that doubled the extension
+
+Finder's rename field (and the Save panel's name field) selects the name without its
+extension. Models retype the whole name, so "budget-backup.txt" became
+"budget-backup.txt.txt". It happened in both passes of finder-duplicate in section 21 (3–5 extra
+steps to fix), and earlier in finder-rename and textedit-plain-text.
+
+The fix is in the executor, not in a hint, so it holds for every model. Before typing, mydive
+reads the focused field through Accessibility. If only the stem is selected and the text ends with
+the same extension, it selects the whole field first, and the result tells the model it did. I
+checked it in a VM through the MCP tools, with no model: "oldname.txt" typed over with
+"newname.txt" gave newname.txt, and "second.txt" typed over with "renamed" kept its extension
+(renamed.txt).
+
+### 24. Claude as the model, through MCP
+
+There is no API key, so Claude drives mydive from a Claude Code session, through the MCP tools.
+`spike/scripts/vm-mcp.sh` keeps a clone of the golden VM, `mydive-claude`, with its window
+visible, and `mydive mcp --no-delegate` runs inside it. That means no second model and no
+Ollama credits.
+
+Claude Code desktop cannot reload an MCP server inside a running session, so the first run
+went through a one-call-per-tool command-line client. Each call starts a new server process, so
+the takeover check only covers the action in progress.
+
+finder-duplicate, the task that doubled extensions in section 21: open_app Finder, ⌘⇧G with the
+folder path, a click on budget.txt, ⌘D, Return, `type_text "budget-backup.txt"`, Return.
+That took 4 looks at the screen and 8 actions, and the task's check passed. The rename field had
+selected "budget copy", and the result said mydive selected the whole name first. The tools took
+0.6–2.9 s per call, plus about a second to start the server each time.
+
+### 25. Recording the blog material (Claude through MCP, 1920×1080 VM)
+
+A fresh clone of the golden image, `mydive-media`, at 1920×1080 pixels (`tart set --display
+1920x1080px --no-display-refit`; without `px` Tart reads points and the VM came up at 2048×1536).
+The screen was recorded inside the VM with `screencapture -v`, and Claude drove mydive through the
+MCP tools as in section 24. No Ollama model was involved anywhere.
+
+| Run | Actions / looks | Result | Notes |
+|---|---|---|---|
+| finder-move-pdfs (hard suite) | 9 / 2 | check passed | Three PDFs selected with click and ⌘-click, then "New Folder with Selection" (⌃⌘N) and the name `archive`. The models in sections 11–16 needed 17–30 steps for it |
+| safari-form (7 fields) | 18 / 3 | check passed | **Claude made the models' mistake too:** a triple click did not select the Seats number, so typing 3 gave "13". Seen at the next look, fixed with ⌘A and retyping; the same lesson glm-5.4 wrote for itself in section 15 |
+| ⌘Q on TextEdit, confirmations on (`--confirm risky`) | 1 | refused | The dialog came up; a Deny 14.9 s later (including my reaction time) returned "Refused … ask the user" and TextEdit stayed open |
+| Takeover while typing 400 characters | 1 | stopped after 3.9 s | A scripted mouse move from inside the VM stopped `type_text` between two 48-character pieces, mid-word ("the person at the comp"), twice at the same spot. The next action asked to resume; Deny, then every action refused until restart. A `screenshot` in between still worked: eyes stay open while hands are paused |
+
+`mydive doctor` at 1920×1080: capture and resize to 1280 px in a median 60 ms (PNG, 809 KB) or
+64 ms (JPEG, 136 KB). Run from Terminal inside the VM, doctor reported Accessibility and Screen
+Recording as MISSING. macOS grants them to the app that runs mydive (Terminal there, the guest
+agent under `tart exec`), not to mydive itself, and doctor says so.
+
+TextEdit's autocorrect struck again in the takeover text: the first "mydive" became "Mydive" in
+one run and "My dive" in the other, and "mydive checks" became "my dive checks" both times.
+
 ## Open questions
+
+- From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
+  another app. That means no more 30-task suites with Ollama cloud; MCP runs are driven by hand.
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,

@@ -1,0 +1,59 @@
+purpose: "mydive as an MCP server over stdio: eyes-and-hands tools for the client's model and do_task for mydive's own agent, on the same executor and safety rules"
+
+tensions:
+  - "Tools run one at a time, each holding the desktop lock: while a confirmation dialog waits for the user, no other tool can run, so the client's model cannot click Allow itself"
+  - "Each call is one action, so the executor's batch rule (moves between batches are forgiven) would never see the user. Here every mouse move since the previous action is a takeover, however long ago it ran; only moves before the first action are forgiven (the user typing the request). An idle-time exception was dropped: a user who grabbed the mouse at 59 s lost to a model that answered at 61 s"
+  - "screenshot and zoom change nothing: they run while paused and do not re-anchor the mouse, so a move made before them still counts at the next action"
+  - "After a takeover or a refused action the server pauses: the next action or do_task first asks the user on this machine (Confirmer) whether the agent may continue. A no is final until the server restarts, with no further dialogs, so the client's model cannot keep raising them until a habitual click lands. With confirmations off (disposable VMs) nobody could answer, so a takeover is reported and the new position becomes the anchor"
+  - "do_task checks the mouse before starting: its own executor anchors wherever the mouse is, which would forgive the user's move"
+  - "Refusals and failures come back as tool results with isError, with a reason the client's model can act on; only internal faults are protocol errors"
+  - "A cancelled request (Esc in the client) sets the stop flag: do_task ends before the agent's next action"
+  - "stdout is the protocol channel: nothing in the server or the core may print to stdout"
+  - "The do_task model is built on its first call, so a missing key fails that call, not the server start; its label and where its screenshots go are in the server instructions"
+  - "Screenshots go out in the configured format (image/png or image/jpeg) to the client and to do_task's model alike; zoom close-ups are always PNG"
+  - "#[tool_handler] must read self.tool_router: its default builds a fresh router, which would list do_task even when there is no delegate"
+  - "Known limits (red team, 2026-12-18): the lock and the pause belong to one process, so a second mydive server, or another process with Accessibility (a Bash osascript in the client), can click Allow on a confirmation; a reconnect starts unpaused; a Return in a terminal launched between a typing check and the key press can still land; the terminal list is a deny list. Register mydive once, keep the client's shell tools on approval, and prefer a disposable VM"
+
+workflows:
+  action_tool: "lock desktop → paused? ask the user (a no is final) → anchor only before the first action or with takeover off → executor.execute (stop, takeover, host/terminal guard, risky confirmation) → result text + frontmost app/window + fresh screenshot"
+  do_task: "lock desktop → paused? ask the user → mouse moved since the last action? stop → build provider once → new Executor sharing the stop flag → run_task with progress notifications → re-anchor the eyes-and-hands executor → outcome text (isError unless done)"
+
+conceptualTests:
+  - name: "The user stays in control"
+    steps:
+      - action: "after an action, the user moves the mouse 100 pt, then the client calls click"
+        expect: "click fails with 'Stopped: mouse moved by the user', nothing is clicked, the server is paused"
+      - action: "next call type_text, and the user answers Deny in the dialog"
+        expect: "error starting with 'Paused', nothing typed"
+      - action: "same, the user answers Allow"
+        expect: "the text is typed"
+      - action: "the user moves the mouse before the very first action"
+        expect: "the first action runs: earlier moves are forgiven"
+      - action: "after an action the user moves the mouse, then the client calls do_task"
+        expect: "do_task fails with 'Stopped: mouse moved by the user', the agent does not start"
+      - action: "the user answered Deny to going on, the client calls another action"
+        expect: "'Paused…' at once, no new dialog"
+
+  - name: "Host and risky actions"
+    steps:
+      - action: "type_text while the client app (Claude.app) is frontmost"
+        expect: "error 'Blocked…', nothing typed"
+      - action: "press_key cmd+q, the user denies"
+        expect: "error starting with 'Refused', the key is not sent, and the next action asks first"
+      - action: "cmd+s, then cmd+option+shift+backspace (empties the Trash without Finder's prompt)"
+        expect: "cmd+s runs without asking; the second asks"
+      - action: "open_app Terminal, its full path, Script Editor or Automator"
+        expect: "Blocked"
+      - action: "with Spotlight over TextEdit, type_text 'Terminal⏎echo pwned⏎', the Return bringing Terminal up"
+        expect: "typing stops after 'Terminal⏎': 'stopped after 9 of 20 characters'; more than 5000 characters are refused"
+      - action: "click or drag on a window of the client app, or where the platform cannot tell while a terminal is frontmost"
+        expect: "Blocked, nothing clicked; a click on another app's window runs"
+
+  - name: "Tools and coordinates"
+    steps:
+      - action: "list tools on a server without a delegate"
+        expect: "every eyes-and-hands tool, no do_task"
+      - action: "on a 1600x1000 pt display, screenshot then click (640, 400)"
+        expect: "the screenshot says 1280x800; the click lands at (800, 500) pt; the result has a fresh image and 'Frontmost: TextEdit | …'"
+      - action: "do_task 'Open TextEdit' with a scripted model"
+        expect: "'done: …' with the model label; an empty task is an error"

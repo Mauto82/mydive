@@ -5,11 +5,12 @@
 //!   Linux), never SQLite or files: a database lands on disk and in backups in clear text.
 //! - Environment variables only as a fallback for development, tests and evals.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::screen::ImageFormat;
 use mydive_core::{Provider, RunResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,8 @@ pub struct Settings {
     /// Keep screenshots and steps of each run on disk (they show whatever was on screen).
     pub keep_run_logs: bool,
     pub max_edge: u32,
+    /// Screenshot encoding sent to the model: JPEG is about a third of the bytes, same tokens.
+    pub image_format: ImageFormat,
 }
 
 impl Default for Settings {
@@ -88,6 +91,7 @@ impl Default for Settings {
             confirm: Confirm::Risky,
             keep_run_logs: false,
             max_edge: 1280,
+            image_format: ImageFormat::Png,
         }
     }
 }
@@ -128,6 +132,22 @@ impl Settings {
             })?),
         })
     }
+}
+
+/// The app's database, in Tauri's app data dir for `org.mydive.desktop`: the CLI and the MCP
+/// server read the settings the user chose in the app from here.
+pub fn app_db_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA")?)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".local/share")))?
+    };
+    Some(base.join("org.mydive.desktop").join("mydive.db"))
 }
 
 /// API keys. [`Keychain`] in the app; tests use an in-memory store.

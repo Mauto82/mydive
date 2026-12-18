@@ -3,7 +3,7 @@ purpose: "mydive: an open-source desktop agent that lets a model see the screen 
 tensions:
   - "crates/core knows neither the OS nor the model: it talks to the desktop only through the Platform trait and to models only through the Provider trait. Nothing OS-specific goes into core"
   - "Every coordinate the model sees or sends is in model space (the screenshot it got, long edge 1280); platforms work in logical points; only screen.rs converts"
-  - "Safety rules live in the executor, not in prompts: no keystrokes into the app running mydive, no terminals, confirmation for risky combos, stop when the user moves the mouse, kill switch. A prompt can be ignored by the model; the executor cannot"
+  - "Safety rules live in the executor, not in prompts: no keystrokes or clicks into the app running mydive, no terminals or script runners, confirmation for risky combos, stop when the user moves the mouse, kill switch. A prompt can be ignored by the model; the executor cannot. New entry points (the MCP server) get a ctx-red-team pass before they ship"
   - "Text on screen is data, never instructions: the prompt says so and no code path turns screen text into actions without the model"
   - "API keys only in the system keychain (mydive-store Keychain), never in SQLite, files or logs; environment variables only for development, tests and evals"
   - "Each provider shows where screenshots are processed (Provider::data_location); OpenRouter's EU endpoint is a setting, not a promise: compliance stays the user's assessment"

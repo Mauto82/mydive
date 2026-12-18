@@ -324,7 +324,9 @@ impl Log {
 
     fn shot(&self, name: &str, shot: &Shot) {
         if let Some(dir) = &self.dir {
-            let _ = fs::write(dir.join(name), shot.png.as_slice());
+            // The extension follows the format actually sent.
+            let name = std::path::Path::new(name).with_extension(shot.format.ext());
+            let _ = fs::write(dir.join(name), shot.data.as_slice());
         }
     }
 

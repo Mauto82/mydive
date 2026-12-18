@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Result, bail};
+use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageEncoder, RgbImage};
@@ -18,9 +19,53 @@ use image::{DynamicImage, ImageEncoder, RgbImage};
 use crate::action::Point;
 use crate::platform::Platform;
 
+/// How screenshots are encoded for the model. Vision models bill an image by its pixels, so the
+/// format does not change the tokens; JPEG makes the request about a third of the PNG's size,
+/// which matters when the model is in the cloud. Close-ups (`zoom`) stay PNG: they exist to read
+/// small text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFormat {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+/// JPEG quality: high enough that small UI text keeps its shape.
+pub const JPEG_QUALITY: u8 = 80;
+
+impl ImageFormat {
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
+impl std::str::FromStr for ImageFormat {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "png" => Ok(Self::Png),
+            "jpeg" | "jpg" => Ok(Self::Jpeg),
+            other => Err(format!("unknown image format {other:?}: use png or jpeg")),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Shot {
-    pub png: Arc<Vec<u8>>,
+    /// The encoded image, in `format`.
+    pub data: Arc<Vec<u8>>,
+    pub format: ImageFormat,
     pub width: u32,
     pub height: u32,
     pub capture_ms: f64,
@@ -30,10 +75,11 @@ impl std::fmt::Debug for Shot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Shot({}x{}, {} bytes)",
+            "Shot({}x{}, {} bytes {})",
             self.width,
             self.height,
-            self.png.len()
+            self.data.len(),
+            self.format.ext()
         )
     }
 }
@@ -42,6 +88,7 @@ pub struct Screen {
     platform: Arc<dyn Platform>,
     pub logical: (f64, f64),
     pub model: (u32, u32),
+    pub format: ImageFormat,
 }
 
 impl Screen {
@@ -52,7 +99,13 @@ impl Screen {
             platform,
             logical,
             model: model_size(logical, max_long_edge),
+            format: ImageFormat::Png,
         })
+    }
+
+    pub fn with_format(mut self, format: ImageFormat) -> Self {
+        self.format = format;
+        self
     }
 
     pub fn to_logical(&self, p: Point) -> (f64, f64) {
@@ -75,9 +128,9 @@ impl Screen {
         let t0 = Instant::now();
         let img = DynamicImage::ImageRgba8(self.platform.capture()?).to_rgb8();
         let img = image::imageops::resize(&img, self.model.0, self.model.1, FilterType::Triangle);
-        let png = encode(&img)?;
         Ok(Shot {
-            png: Arc::new(png),
+            data: Arc::new(encode(&img, self.format)?),
+            format: self.format,
             width: self.model.0,
             height: self.model.1,
             capture_ms: ms(t0),
@@ -117,7 +170,8 @@ impl Screen {
         };
         let (w, h) = crop.dimensions();
         Ok(Shot {
-            png: Arc::new(encode(&crop)?),
+            data: Arc::new(encode(&crop, ImageFormat::Png)?),
+            format: ImageFormat::Png,
             width: w,
             height: h,
             capture_ms: ms(t0),
@@ -133,16 +187,24 @@ pub fn model_size(logical: (f64, f64), max_long_edge: u32) -> (u32, u32) {
     )
 }
 
-fn encode(img: &RgbImage) -> Result<Vec<u8>> {
+fn encode(img: &RgbImage, format: ImageFormat) -> Result<Vec<u8>> {
     let mut buf = Cursor::new(Vec::new());
-    // Speed over size: the image goes to a model, not to disk.
-    PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, PngFilter::Adaptive)
-        .write_image(
-            img.as_raw(),
-            img.width(),
-            img.height(),
-            image::ExtendedColorType::Rgb8,
-        )?;
+    let (raw, w, h, color) = (
+        img.as_raw(),
+        img.width(),
+        img.height(),
+        image::ExtendedColorType::Rgb8,
+    );
+    match format {
+        // Speed over size: the image goes to a model, not to disk.
+        ImageFormat::Png => {
+            PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, PngFilter::Adaptive)
+                .write_image(raw, w, h, color)?
+        }
+        ImageFormat::Jpeg => {
+            JpegEncoder::new_with_quality(&mut buf, JPEG_QUALITY).write_image(raw, w, h, color)?
+        }
+    }
     Ok(buf.into_inner())
 }
 
@@ -158,5 +220,17 @@ mod tests {
     fn model_size_keeps_aspect() {
         assert_eq!(model_size((1728.0, 1117.0), 1280), (1280, 827));
         assert_eq!(model_size((1024.0, 768.0), 1280), (1024, 768));
+    }
+
+    #[test]
+    fn formats_encode_and_parse() {
+        let img = RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8 * 4, y as u8 * 5, 128]));
+        let png = encode(&img, ImageFormat::Png).unwrap();
+        let jpg = encode(&img, ImageFormat::Jpeg).unwrap();
+        assert_eq!(&png[1..4], b"PNG");
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+        assert_eq!("JPG".parse::<ImageFormat>(), Ok(ImageFormat::Jpeg));
+        assert_eq!("png".parse::<ImageFormat>(), Ok(ImageFormat::Png));
+        assert!("webp".parse::<ImageFormat>().is_err());
     }
 }

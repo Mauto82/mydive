@@ -72,9 +72,9 @@ impl Transport for OpenAiTransport {
         let messages: Vec<Value> = messages
             .iter()
             .map(|m| match (m.role, &m.image) {
-                (Role::User, Some(png)) => json!({"role": "user", "content": [
+                (Role::User, Some(shot)) => json!({"role": "user", "content": [
                     {"type": "text", "text": m.text},
-                    {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{}", B64.encode(png.as_slice()))}},
+                    {"type": "image_url", "image_url": {"url": format!("data:{};base64,{}", shot.format.mime(), B64.encode(shot.data.as_slice()))}},
                 ]}),
                 (role, _) => json!({"role": match role {
                     Role::System => "system", Role::User => "user", Role::Assistant => "assistant",

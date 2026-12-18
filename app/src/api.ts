@@ -17,6 +17,7 @@ export interface Settings {
   confirm: "risky" | "all";
   keep_run_logs: boolean;
   max_edge: number;
+  image_format: "png" | "jpeg";
 }
 
 export interface Permissions {

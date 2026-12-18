@@ -1,26 +1,31 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/macos", "crates/store", "crates/cli", "app/src-tauri"]
+members = ["crates/core", "crates/macos", "crates/store", "crates/mcp", "crates/cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/mydive/mydive"
+repository = "https://github.com/Mauto82/mydive"
 
 [workspace.dependencies]
 mydive-core = { path = "crates/core" }
 mydive-macos = { path = "crates/macos" }
 mydive-store = { path = "crates/store" }
+mydive-mcp = { path = "crates/mcp" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "io-std"] }
+tokio-util = "0.7"
+rmcp = { version = "3.16", default-features = false, features = ["base64", "macros", "server", "transport-io"] }
+schemars = "1"
 
 [profile.release]
 lto = "thin"
