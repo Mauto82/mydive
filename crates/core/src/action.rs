@@ -128,7 +128,7 @@ impl Action {
                 direction,
                 amount,
             } => format!("scroll{} {direction:?} {amount}", at(p)).to_lowercase(),
-            Action::Type { text } => format!("type {:?}", truncate(text, 200)),
+            Action::Type { text } => describe_text(text),
             Action::Key { combo, repeat } if *repeat > 1 => format!("key {combo} x{repeat}"),
             Action::Key { combo, .. } => format!("key {combo}"),
             Action::HoldKey { combo, secs } => format!("hold_key {combo} {secs}s"),
@@ -137,6 +137,19 @@ impl Action {
             Action::Invalid { reason } => format!("invalid ({})", truncate(reason, 60)),
         }
     }
+}
+
+/// Typed text as the confirmation dialog shows it: the first 200 characters, and when there is
+/// more, how much more, so the user knows they are not seeing all they approve (up to 5000).
+const TYPE_SHOWN: usize = 200;
+
+fn describe_text(text: &str) -> String {
+    let n = text.chars().count();
+    if n <= TYPE_SHOWN {
+        return format!("type {text:?}");
+    }
+    let shown: String = text.chars().take(TYPE_SHOWN).collect();
+    format!("type {shown:?} (+{} more characters)", n - TYPE_SHOWN)
 }
 
 pub fn truncate(s: &str, max: usize) -> String {
@@ -208,5 +221,31 @@ impl ActionResult {
             text: "image attached".into(),
             image: Some(shot),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_typed_text_says_how_much_is_hidden() {
+        let short = Action::Type {
+            text: "hello".into(),
+        };
+        assert_eq!(short.describe(), "type \"hello\"");
+        let exact = Action::Type {
+            text: "a".repeat(200),
+        };
+        assert!(!exact.describe().contains("more characters"));
+        let long = Action::Type {
+            text: "a".repeat(5000),
+        };
+        let d = long.describe();
+        assert!(d.ends_with("(+4800 more characters)"), "{d}");
+        assert!(
+            d.contains(&"a".repeat(200)) && !d.contains(&"a".repeat(201)),
+            "{d}"
+        );
     }
 }

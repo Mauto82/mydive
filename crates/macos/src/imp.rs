@@ -9,6 +9,7 @@ use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
+use core_foundation::url::CFURL;
 use core_graphics::display::CGDisplay;
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGKeyCode, CGMouseButton, EventField,
@@ -302,10 +303,10 @@ impl MacPlatform {
 }
 
 impl MacPlatform {
-    /// The process that would get a click at (x, y): Accessibility's hit test, which sees through
-    /// the transparent full-screen windows of the Dock and Notification Center and gives the
-    /// frontmost app for its own menu bar.
-    fn pid_at(&self, x: f64, y: f64) -> Option<i32> {
+    /// The element and process that would get a click at (x, y): Accessibility's hit test, which
+    /// sees through the transparent full-screen windows of the Dock and Notification Center and
+    /// gives the frontmost app for its own menu bar.
+    fn element_at(&self, x: f64, y: f64) -> Option<(CFType, i32)> {
         let sys = unsafe { AXUIElementCreateSystemWide() };
         if sys.is_null() {
             return None;
@@ -321,7 +322,8 @@ impl MacPlatform {
         }
         let el = unsafe { CFType::wrap_under_create_rule(el) };
         let mut pid = 0;
-        (unsafe { AXUIElementGetPid(el.as_CFTypeRef(), &mut pid) } == 0 && pid > 0).then_some(pid)
+        (unsafe { AXUIElementGetPid(el.as_CFTypeRef(), &mut pid) } == 0 && pid > 0)
+            .then_some((el, pid))
     }
 
     /// Fallback when the hit test fails: the owner of the topmost normal (layer 0) window there.
@@ -367,6 +369,30 @@ fn app_path_of_pid(pid: i32) -> Option<String> {
     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
     let url = app.bundleURL().or_else(|| app.executableURL())?;
     url.path().map(|p| p.to_string())
+}
+
+fn bundle_is(path: &str, name: &str) -> bool {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .is_some_and(|b| b.eq_ignore_ascii_case(name))
+}
+
+/// What a Dock item opens: its AXURL as a path (/System/Applications/Utilities/Terminal.app),
+/// else its title as an app name ("Terminal.app"). `None` for the Dock's own parts (separators,
+/// the background).
+fn dock_item_target(item: CFTypeRef) -> Option<String> {
+    let url = ax_attr(item, "AXURL")
+        .and_then(|v| v.downcast::<CFURL>())
+        .and_then(|u| u.to_path())
+        .map(|p| p.to_string_lossy().trim_end_matches('/').to_string());
+    url.or_else(|| {
+        ax_attr(item, "AXTitle")
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|t| t.to_string())
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("{t}.app"))
+    })
 }
 
 /// Copy one Accessibility attribute; `None` when absent or on error.
@@ -616,8 +642,16 @@ impl Platform for MacPlatform {
     }
 
     fn app_at(&self, x: f64, y: f64) -> Option<String> {
-        let pid = self.pid_at(x, y).or_else(|| self.layer0_owner_at(x, y))?;
-        app_path_of_pid(pid)
+        let Some((el, pid)) = self.element_at(x, y) else {
+            return app_path_of_pid(self.layer0_owner_at(x, y)?);
+        };
+        let path = app_path_of_pid(pid)?;
+        // A Dock icon belongs to the Dock, but a click opens its app and a file dropped on it
+        // opens in that app (an executable .command dropped on Terminal runs): name the target.
+        if bundle_is(&path, "Dock.app") {
+            return dock_item_target(el.as_CFTypeRef()).or(Some(path));
+        }
+        Some(path)
     }
 
     fn host_apps(&self) -> Vec<String> {
@@ -744,11 +778,15 @@ impl Platform for MacPlatform {
 /// Native dialog through osascript: works whatever app has focus.
 pub struct DialogConfirmer;
 
-impl Confirmer for DialogConfirmer {
-    fn confirm(&self, what: &str) -> bool {
-        let what: String = what.replace(['"', '\\'], "'").chars().take(300).collect();
+impl DialogConfirmer {
+    /// Deny is the default button, and no answer in 60 s is a no.
+    fn dialog(text: &str) -> bool {
+        // Long enough for 200 typed characters with their escapes and the "(+N more characters)"
+        // note: a cut here would hide that the user is not seeing everything.
+        let text: String = text.replace(['"', '\\'], "'").chars().take(1200).collect();
+        let text = text.replace('\n', "\\n");
         let script = format!(
-            "display dialog \"mydive wants to run:\\n\\n{what}\" with title \"mydive\" \
+            "display dialog \"{text}\" with title \"mydive\" \
              buttons {{\"Deny\", \"Allow\"}} default button \"Deny\" giving up after 60"
         );
         Command::new("osascript")
@@ -756,5 +794,15 @@ impl Confirmer for DialogConfirmer {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).contains("button returned:Allow"))
             .unwrap_or(false)
+    }
+}
+
+impl Confirmer for DialogConfirmer {
+    fn confirm(&self, what: &str) -> bool {
+        Self::dialog(&format!("mydive wants to run:\n\n{what}"))
+    }
+
+    fn ask(&self, question: &str) -> bool {
+        Self::dialog(question)
     }
 }

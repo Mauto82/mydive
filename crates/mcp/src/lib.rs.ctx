@@ -4,10 +4,10 @@ tensions:
   - "Tools run one at a time, each holding the desktop lock: while a confirmation dialog waits for the user, no other tool can run, so the client's model cannot click Allow itself"
   - "Each call is one action, so the executor's batch rule (moves between batches are forgiven) would never see the user. Here every mouse move since the previous action is a takeover, however long ago it ran; only moves before the first action are forgiven (the user typing the request). An idle-time exception was dropped: a user who grabbed the mouse at 59 s lost to a model that answered at 61 s"
   - "screenshot and zoom change nothing: they run while paused and do not re-anchor the mouse, so a move made before them still counts at the next action"
-  - "After a takeover or a refused action the server pauses: the next action or do_task first asks the user on this machine (Confirmer) whether the agent may continue. A no is final until the server restarts, with no further dialogs, so the client's model cannot keep raising them until a habitual click lands. With confirmations off (disposable VMs) nobody could answer, so a takeover is reported and the new position becomes the anchor"
+  - "After a takeover or a refused action the server pauses: the next action or do_task first asks the user on this machine (Confirmer::ask) whether the agent may continue, naming the cause: the mouse moved, or the action they said no to (one fixed text once told a user who had clicked Deny that they had moved the mouse). A no is final until the server restarts, with no further dialogs, so the client's model cannot keep raising them until a habitual click lands. With confirmations off (disposable VMs) nobody could answer, so a takeover is reported and the new position becomes the anchor"
   - "do_task checks the mouse before starting: its own executor anchors wherever the mouse is, which would forgive the user's move"
   - "Refusals and failures come back as tool results with isError, with a reason the client's model can act on; only internal faults are protocol errors"
-  - "A cancelled request (Esc in the client) sets the stop flag: do_task ends before the agent's next action"
+  - "A cancelled request (Esc in the client) sets the stop flag: do_task ends before the agent's next action. The flag is shared, so only the call that holds the desktop may set it (an owns flag per call, set after taking the lock and before reading the token): cancelling a call still queued for the lock once stopped the call that was running"
   - "stdout is the protocol channel: nothing in the server or the core may print to stdout"
   - "The do_task model is built on its first call, so a missing key fails that call, not the server start; its label and where its screenshots go are in the server instructions"
   - "Screenshots go out in the configured format (image/png or image/jpeg) to the client and to do_task's model alike; zoom close-ups are always PNG"
@@ -33,7 +33,8 @@ conceptualTests:
         expect: "do_task fails with 'Stopped: mouse moved by the user', the agent does not start"
       - action: "the user answered Deny to going on, the client calls another action"
         expect: "'Paused…' at once, no new dialog"
-
+      - action: "type_text of 240 characters runs; a screenshot call queues behind it and the client cancels the screenshot"
+        expect: "the typing finishes without error and every character is typed"
   - name: "Host and risky actions"
     steps:
       - action: "type_text while the client app (Claude.app) is frontmost"
@@ -48,7 +49,6 @@ conceptualTests:
         expect: "typing stops after 'Terminal⏎': 'stopped after 9 of 20 characters'; more than 5000 characters are refused"
       - action: "click or drag on a window of the client app, or where the platform cannot tell while a terminal is frontmost"
         expect: "Blocked, nothing clicked; a click on another app's window runs"
-
   - name: "Tools and coordinates"
     steps:
       - action: "list tools on a server without a delegate"

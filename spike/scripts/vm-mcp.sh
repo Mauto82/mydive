@@ -6,6 +6,8 @@
 # Usage: spike/scripts/vm-mcp.sh          start (or refresh the binary in) the VM
 #        spike/scripts/vm-mcp.sh stop     stop it
 #        spike/scripts/vm-mcp.sh reset    delete it; the next start clones golden again
+# MCP_VM names another clone (mydive-media for the blog recordings); MCP_DISPLAY sets its
+# resolution when it is cloned, e.g. MCP_DISPLAY=1920x1080px (without px Tart reads points).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VM=${MCP_VM:-mydive-claude}
@@ -18,12 +20,20 @@ case "${1:-start}" in
 esac
 
 [ -x "$BIN" ] || { echo "no $BIN: run make cli first"; exit 1; }
-tart list | awk '{print $2}' | grep -qx "$VM" || tart clone "$GOLDEN" "$VM"
+if ! tart list | awk '{print $2}' | grep -qx "$VM"; then
+  tart clone "$GOLDEN" "$VM"
+  [ -z "${MCP_DISPLAY:-}" ] || tart set "$VM" --display "$MCP_DISPLAY" --no-display-refit
+fi
 if ! tart exec "$VM" true 2>/dev/null; then
   (tart run "$VM" >/dev/null 2>&1 &)
   for _ in $(seq 1 60); do tart exec "$VM" true 2>/dev/null && break; sleep 3; done
 fi
 tart exec "$VM" sh -c 'mkdir -p ~/bin'
+# The golden image remembers an edited typetest.txt, and TextEdit reopened it at every launch:
+# in the app run of experiments section 19 the model typed into it instead of a new document.
+# The evals turn window restoration off per task (reset_apps in the spike); do the same here.
+tart exec "$VM" sh -c 'for a in TextEdit Safari Calculator SystemSettings Maps Preview Notes Reminders; do
+  defaults write com.apple.$a ApplePersistenceIgnoreState -bool true; done'
 tart exec -i "$VM" sh -c 'cat > ~/bin/mydive && chmod +x ~/bin/mydive' < "$BIN"
 tart exec "$VM" sh -c '~/bin/mydive --version'
 echo "$VM ready"

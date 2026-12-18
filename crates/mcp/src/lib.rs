@@ -68,7 +68,7 @@ struct Desktop {
     provider: Option<Box<dyn Provider>>,
     /// Set when the user took over the mouse or refused an action: no more actions until they
     /// allow it.
-    paused: Option<String>,
+    paused: Option<Pause>,
     /// The user answered no to going on: every later action is refused without asking again
     /// (no stream of dialogs to click through) until the server restarts.
     refused: bool,
@@ -219,8 +219,37 @@ fn image_block(shot: &Shot) -> ContentBlock {
     )
 }
 
-const RESUME: &str =
-    "continue using the mouse and keyboard (it stopped because you moved the mouse)";
+/// Why the server paused: `reason` goes to the client's model, `cause` to the user in the
+/// dialog that asks whether to go on (it speaks to them, and names what really happened).
+#[derive(Clone)]
+struct Pause {
+    reason: String,
+    cause: String,
+}
+
+impl Pause {
+    fn takeover(why: &str) -> Self {
+        Pause {
+            reason: format!("the user took over the mouse ({why})"),
+            cause: "you moved the mouse".into(),
+        }
+    }
+
+    fn denied(why: &str) -> Self {
+        let action = why.strip_prefix("the user did not allow: ").unwrap_or(why);
+        Pause {
+            reason: format!("the user refused an action ({why})"),
+            cause: format!("you said no to: {action}"),
+        }
+    }
+
+    fn question(&self) -> String {
+        format!(
+            "mydive stopped because {}.\n\nLet it continue using the mouse and keyboard?",
+            self.cause
+        )
+    }
+}
 
 #[tool_router]
 impl MydiveServer {
@@ -446,18 +475,29 @@ impl MydiveServer {
     {
         let desktop = self.desktop.clone();
         let stop = self.stop.clone();
+        // The stop flag is shared by every call: only the call that holds the desktop may set it,
+        // or cancelling a call still queued for the lock would stop the one running.
+        let owns = Arc::new(AtomicBool::new(false));
         let watcher = tokio::spawn({
             let stop = stop.clone();
+            let owns = owns.clone();
             let ct = ct.clone();
             async move {
                 ct.cancelled().await;
-                stop.store(true, Ordering::Relaxed);
+                if owns.load(Ordering::SeqCst) {
+                    stop.store(true, Ordering::SeqCst);
+                }
             }
         });
         let out = tokio::task::spawn_blocking(move || {
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
-            stop.store(ct.is_cancelled(), Ordering::Relaxed);
-            f(&mut d)
+            // owns before reading the token: a cancel that lands in between is seen by the
+            // watcher or by this read.
+            owns.store(true, Ordering::SeqCst);
+            stop.store(ct.is_cancelled(), Ordering::SeqCst);
+            let out = f(&mut d);
+            owns.store(false, Ordering::SeqCst);
+            out
         })
         .await;
         watcher.abort();
@@ -549,17 +589,18 @@ impl MydiveServer {
                  can restart the mydive MCP server to let it work again.",
             ));
         }
-        let Some(reason) = d.paused.clone() else {
+        let Some(pause) = d.paused.clone() else {
             return Ok(());
         };
-        if self.confirmer.confirm(RESUME) {
+        if self.confirmer.ask(&pause.question()) {
             d.paused = None;
             d.executor.start_batch();
             Ok(())
         } else {
             d.refused = true;
             Err(error_result(format!(
-                "Paused: {reason}. The user did not allow the agent to continue. Stop and ask the user what to do."
+                "Paused: {}. The user did not allow the agent to continue. Stop and ask the user what to do.",
+                pause.reason
             )))
         }
     }
@@ -590,7 +631,7 @@ impl MydiveServer {
                 if self.cfg.executor.confirm == ConfirmMode::None {
                     d.executor.start_batch();
                 } else {
-                    d.paused = Some(format!("the user took over the mouse ({why})"));
+                    d.paused = Some(Pause::takeover(&why));
                 }
                 error_result(format!(
                     "Stopped: {why}. Do not continue on this desktop; ask the user."
@@ -599,7 +640,7 @@ impl MydiveServer {
             Abort::Denied(why) => {
                 // A no to one action pauses everything: the client's model must not look for
                 // another way (a menu item instead of the shortcut) without the user.
-                d.paused = Some(format!("the user refused an action ({why})"));
+                d.paused = Some(Pause::denied(&why));
                 error_result(format!(
                     "Refused: {why}. Do not try it another way; ask the user. Further actions wait for the user's permission."
                 ))
@@ -692,7 +733,7 @@ impl MydiveServer {
         };
         let res = run_task(task, provider.as_mut(), &mut executor, &opts, &mut on_event);
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
-            d.paused = Some("the user took over the mouse during do_task".into());
+            d.paused = Some(Pause::takeover("during do_task"));
         }
         // The eyes-and-hands executor must not count the agent's own moves as the user's.
         d.executor.start_batch();

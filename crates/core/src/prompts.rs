@@ -37,10 +37,11 @@ every requirement is confirmed, finish again with your final answer.";
 const EXACT_TEXT: &str = " The task asks for exact text: zoom on it and compare it character by \
 character, because apps auto-correct, split and capitalize words as you type.";
 
-/// Quoted text ('...', "...", curly quotes) or the word "exactly". An apostrophe inside a word
-/// (don't, Mac's) does not open a quote: the opening quote must not follow a letter or digit.
+/// Quoted text ('...', "...", curly quotes), the word "exactly", or text given after a colon
+/// ("type: mydive app works", "write: ...", "enter: ..."). An apostrophe inside a word (don't,
+/// Mac's) does not open a quote: the opening quote must not follow a letter or digit.
 static EXACT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?:^|[^\w])['"\u{2018}\u{201c}][^'"\u{2018}\u{2019}\u{201c}\u{201d}]+['"\u{2019}\u{201d}]|\bexactly\b"#)
+    Regex::new(r#"(?i)(?:^|[^\w])['"\u{2018}\u{201c}][^'"\u{2018}\u{2019}\u{201c}\u{201d}]+['"\u{2019}\u{201d}]|\bexactly\b|\b(?:type|write|enter)\s*:\s*\S"#)
         .expect("valid regex")
 });
 
@@ -66,6 +67,13 @@ mod tests {
         assert!(verify_text("Type 'mydive rocks' in TextEdit").contains("character by character"));
         assert!(verify_text("Name it \u{201c}Budget\u{201d}").contains("character by character"));
         assert!(verify_text("Write exactly two lines").contains("character by character"));
+        // The app run in experiments section 19: no quotes, the text after a colon.
+        assert!(
+            verify_text("Open TextEdit, create a new document and type: mydive app works")
+                .contains("character by character")
+        );
+        assert!(verify_text("Write: dear Ada").contains("character by character"));
+        assert!(!verify_text("Type the year in the field").contains("character by character"));
         assert!(
             !verify_text("Open the Mac's Calculator and don't save")
                 .contains("character by character")
