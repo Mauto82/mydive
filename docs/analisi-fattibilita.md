@@ -176,6 +176,7 @@ Note:
 5. Deciso: chiavi nel portachiavi del sistema, impostazioni in SQLite, nessun segreto nei file di configurazione.
 6. Deciso: OpenRouter come provider, con opzione di residenza in UE.
 7. Deciso: server MCP come terza interfaccia. Aperto: in quale fase (subito dopo l'MVP o dopo la percezione ibrida)?
+8. Richiesta del 18/12/2026, da fare più avanti: provider nativi per i modelli più diffusi, cioè OpenAI, Google Gemini e Anthropic, più eventuali altri (Mistral, DeepSeek, xAI). Oggi si raggiungono solo tramite OpenRouter o un server compatibile OpenAI. Un adattatore nativo serve quando un'API ha funzioni proprie per il computer use (Gemini Computer Use, il tool computer di Anthropic, OpenAI Responses) o quando l'utente ha già una chiave del fornitore. Ogni nuovo provider va misurato sulla suite held-out prima di raccomandarlo.
 
 ## Fonti
 

@@ -42,9 +42,8 @@ def run_external(args, prompt: str, log_dir: Path) -> ExternalResult:
            "--provider", args.provider, "--model", args.model, "--verify", str(args.verify),
            "--max-steps", str(args.max_steps), "--confirm", args.confirm, "--takeover", args.takeover,
            "--max-edge", str(args.width)]
-    # Only when asked: older binaries do not know the flag.
-    if getattr(args, "image_format", "png") != "png":
-        cmd += ["--image-format", args.image_format]
+    # Always passed: the binary's own default changed from png to jpeg (experiments section 30).
+    cmd += ["--image-format", getattr(args, "image_format", "jpeg")]
     if args.ollama_host:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:

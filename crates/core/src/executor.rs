@@ -1,5 +1,5 @@
 //! Runs planned actions on the desktop through a [`Platform`], with mydive's safety rules:
-//! no keystrokes into the app running mydive, no terminals, confirmation for risky combos, and
+//! no keystrokes into the app running myDive, no terminals, confirmation for risky combos, and
 //! a stop when the user takes the mouse.
 
 use std::sync::Arc;
@@ -46,7 +46,7 @@ const TERMINAL_APPS: [&str; 16] = [
     "tabby.app",
     "rio.app",
 ];
-const TERMINAL_BLOCKED: &str = "Blocked: mydive does not open or type into terminal apps. Do the task \
+const TERMINAL_BLOCKED: &str = "Blocked: myDive does not open or type into terminal apps. Do the task \
 with the apps it names, through their own windows and menus.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,7 +280,7 @@ impl Executor {
         if whole_name {
             return Ok(ActionResult::text(
                 id,
-                "OK (the field had only the name before the extension selected: mydive selected \
+                "OK (the field had only the name before the extension selected: myDive selected \
                  the whole name first, so the extension is not doubled)",
             ));
         }
@@ -309,7 +309,7 @@ impl Executor {
                 .ends_with(&format!(".{}", ext.to_lowercase()))
     }
 
-    /// Refuse a click or drag that would land in the app running mydive or in a terminal (a window,
+    /// Refuse a click or drag that would land in the app running myDive or in a terminal (a window,
     /// or its menu bar). When the platform cannot tell who gets the point, the frontmost app
     /// decides; when it cannot tell that either, the click is refused.
     fn guard_point(&self, lx: f64, ly: f64) -> Result<(), String> {
@@ -319,7 +319,7 @@ impl Executor {
         // launches or selects it, and a file dropped on it opens there.
         if let Some(app) = self.platform.opens_at(lx, ly).filter(|a| protected(a)) {
             return Err(format!(
-                "Blocked: the item at that point opens in {}, the app running mydive or a terminal. \
+                "Blocked: the item at that point opens in {}, the app running myDive or a terminal. \
                  Leave it alone and do the task with other apps.",
                 bundle_name(&app)
             ));
@@ -331,7 +331,7 @@ impl Executor {
         if owner.is_none() && front.is_none() {
             // The hit test failed and no window is in front: nothing says whose point it is.
             return Err(
-                "Blocked: mydive cannot tell which app is at that point. Take a screenshot \
+                "Blocked: myDive cannot tell which app is at that point. Take a screenshot \
                  and try again, or use open_app to bring the target app to the front."
                     .into(),
             );
@@ -348,7 +348,7 @@ impl Executor {
             .map(|p| bundle_name(&p))
             .unwrap_or_else(|| "an unknown app".into());
         Err(format!(
-            "Blocked: that point is on {app}, the app running mydive or a terminal. Use open_app to \
+            "Blocked: that point is on {app}, the app running myDive or a terminal. Use open_app to \
              bring the target app to the front, then take a screenshot."
         ))
     }
@@ -392,7 +392,7 @@ impl Executor {
             && path.is_some_and(|p| TERMINAL_APPS.contains(&bundle_name(p).as_str()))
     }
 
-    /// Refuse keystrokes that would land in the app running mydive (a stray Return there runs a
+    /// Refuse keystrokes that would land in the app running myDive (a stray Return there runs a
     /// command or sends a chat message) or in a terminal. Cmd shortcuts without Return pass, so
     /// the agent can still cmd+tab away; open_app is the reliable way out.
     fn guard_host(&self, a: &Action) -> Result<(), String> {
@@ -491,7 +491,7 @@ impl Executor {
         }
         if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {
             return Err(format!(
-                "Blocked: the keyboard belongs to {}, the app running mydive. Use open_app to bring \
+                "Blocked: the keyboard belongs to {}, the app running myDive. Use open_app to bring \
                  the target app to the front, then take a screenshot.",
                 bundle_name(&a)
             ));
@@ -499,7 +499,7 @@ impl Executor {
         match front {
             Some(f) if !self.hosts.contains(&bundle_name(&f)) => Ok(()),
             other => Err(format!(
-                "Blocked: the frontmost window belongs to {}, the app running mydive. Use open_app to \
+                "Blocked: the frontmost window belongs to {}, the app running myDive. Use open_app to \
                  bring the target app to the front, then take a screenshot.",
                 other
                     .map(|f| bundle_name(&f))
