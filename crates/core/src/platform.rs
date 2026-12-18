@@ -63,8 +63,14 @@ pub trait Platform: Send + Sync {
     fn selection_opens(&self) -> Vec<String> {
         Vec::new()
     }
+    /// The active app, which gets the keystrokes: usually front_app, but an app can take the
+    /// keyboard with a floating window (a terminal's hotkey window) while another app's window is
+    /// in front. `None` when the platform cannot tell.
+    fn active_app(&self) -> Option<String> {
+        None
+    }
     /// The app of a panel that floats above the front window and takes the keyboard while it is
-    /// up (Spotlight), since front_app skips panels.
+    /// up without becoming the active app (Spotlight), since front_app skips panels.
     fn keyboard_panel(&self) -> Option<String> {
         None
     }

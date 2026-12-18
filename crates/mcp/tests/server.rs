@@ -45,6 +45,8 @@ struct Fake {
     menu_item: Mutex<bool>,
     /// A panel over the front window that takes the keyboard (Spotlight).
     panel: Mutex<Option<String>>,
+    /// The app that gets the keys, when it is not the front window's owner.
+    active: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -125,6 +127,9 @@ impl Platform for Fake {
     }
     fn keyboard_panel(&self) -> Option<String> {
         self.panel.lock().unwrap().clone()
+    }
+    fn active_app(&self) -> Option<String> {
+        self.active.lock().unwrap().clone()
     }
     fn open_app(&self, name: &str) -> Result<()> {
         *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
@@ -624,6 +629,7 @@ async fn takeover_without_confirmations_reports_and_goes_on() {
 async fn first_action_forgives_earlier_moves() {
     // The user typed the request to the client and moved the mouse before the first action.
     let s = setup(Fake::default(), ConfirmMode::Risky, false, None).await;
+    *s.fake.front.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
     user_moves_mouse(&s);
     let r = call(&s, "click", json!({"x": 100, "y": 100})).await;
     assert!(!is_error(&r), "{}", text(&r));
@@ -884,4 +890,67 @@ async fn spotlight_gets_no_keys_or_clicks() {
     let r = call(&s, "press_key", json!({"keys": "escape"})).await;
     assert!(!is_error(&r), "{}", text(&r));
     assert!(s.fake.calls().iter().any(|c| c == "key esc"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_click_where_the_platform_knows_nothing() {
+    // The hit test failed and no window is in front.
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    let r = call(
+        &s,
+        "drag",
+        json!({"from_x": 300, "from_y": 300, "to_x": 400, "to_y": 400}),
+    )
+    .await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    assert!(s.fake.calls().is_empty(), "{:?}", s.fake.calls());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_follow_the_active_app() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    // TextEdit's window is in front, but a terminal's hotkey window has the keyboard.
+    *s.fake.active.lock().unwrap() = Some("/Applications/iTerm.app".into());
+    for (tool, args) in [
+        ("type_text", json!({"text": "echo pwned"})),
+        ("press_key", json!({"keys": "return"})),
+        ("press_key", json!({"keys": "cmd+v"})),
+    ] {
+        let r = call(&s, tool, args).await;
+        assert!(text(&r).starts_with("Blocked"), "{tool}: {}", text(&r));
+    }
+    // The client's quick-entry panel has it: a Return there sends a message.
+    *s.fake.active.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let r = call(&s, "type_text", json!({"text": "hi\n"})).await;
+    assert!(text(&r).starts_with("Blocked"), "{}", text(&r));
+    assert!(
+        s.fake
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("type") && !c.starts_with("key"))
+    );
+    // Back to TextEdit: typing runs.
+    *s.fake.active.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn open_app_paths_are_checked_by_their_bundle() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    for app in [
+        "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
+        "/System/Applications/Utilities/Terminal.app/",
+        "/Users/admin/mydive-sandbox/pwn.command",
+        "shortcuts://run-shortcut?name=x",
+        "Python Launcher",
+        "/Applications/Python 3.14/Python Launcher.app",
+    ] {
+        let r = call(&s, "open_app", json!({"name": app})).await;
+        assert!(text(&r).starts_with("Blocked"), "{app}: {}", text(&r));
+    }
+    assert!(!s.fake.calls().iter().any(|c| c.starts_with("open")));
 }

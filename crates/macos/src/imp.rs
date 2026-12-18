@@ -25,7 +25,7 @@ use image::RgbaImage;
 use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
 use mydive_core::platform::{Platform, WindowSig};
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -811,6 +811,12 @@ impl Platform for MacPlatform {
             }
         }
         apps
+    }
+
+    fn active_app(&self) -> Option<String> {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        let url = app.bundleURL().or_else(|| app.executableURL())?;
+        url.path().map(|p| p.to_string())
     }
 
     fn keyboard_panel(&self) -> Option<String> {
