@@ -1,7 +1,7 @@
 purpose: "One protocol for every model without a native computer-use tool: one screenshot per turn, one JSON object back (observation, up to 5 actions, done, message), retries for broken JSON"
 
 tensions:
-  - "Only the latest image stays in the history: small context windows overflowed with every screenshot kept"
+  - "Only the latest image stays in the history: small context windows overflowed with every screenshot kept. The image keeps its format (Shot), so providers send the right MIME type"
   - "Broken JSON gets two retries. The first shows the model its error and keeps the bad reply; the second drops both bad replies and the correction and samples at temperature 0.3, because at 0 the model repeated the same broken reply (mostly unescaped double quotes)"
   - "A reply with done and actions is not done: the actions run and the model is asked again"
   - "A malformed action becomes Action::Invalid and fails at run time with a message the model reads, instead of failing the whole turn"

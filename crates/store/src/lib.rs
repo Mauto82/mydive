@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::screen::ImageFormat;
 use mydive_core::{Provider, RunResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -71,6 +72,8 @@ pub struct Settings {
     /// Keep screenshots and steps of each run on disk (they show whatever was on screen).
     pub keep_run_logs: bool,
     pub max_edge: u32,
+    /// Screenshot encoding sent to the model: JPEG is about a third of the bytes, same tokens.
+    pub image_format: ImageFormat,
 }
 
 impl Default for Settings {
@@ -88,6 +91,7 @@ impl Default for Settings {
             confirm: Confirm::Risky,
             keep_run_logs: false,
             max_edge: 1280,
+            image_format: ImageFormat::Png,
         }
     }
 }

@@ -614,7 +614,74 @@ Known limits, in `crates/mcp/src/lib.rs.ctx`:
 - The terminal list is a deny list.
 - `do_task` sends screenshots to the provider set in the app, Ollama cloud by default.
 
+### 21. The suites again, after the red-team fixes
+
+The fixes touch the agent too: typing goes in pieces with the checks repeated, and clicks into a
+host app or terminal are refused. Same setup as section 18 (glm-5.4 via Ollama cloud,
+`--verify 2`, 2 passes, disposable VMs), with the host idle.
+
+| | Succeeded | Median s/task | Median steps | Input tokens |
+|---|---|---|---|---|
+| Held-out, section 18 (first pass) | 26/30 | 22.7 | 7 | 781k |
+| **Held-out, after the fixes** | **27/30** | 18.8 | 7 | 655k |
+| Hard, section 18 | 16/16 | 32.4 | 10 | 474k |
+| **Hard, after the fixes** | **16/16** | 24.6 | 9.5 | 352k |
+
+No regression. The three held-out failures:
+
+- **TextEdit hung on save.** The text was right, and the last screenshot shows the spinning
+  cursor. Section 18 blamed the same hang on a release build on the host. This time the host was
+  idle, so the VM's TextEdit hangs on its own now and then; the build only made it more frequent.
+- **Invalid JSON** from the model, after the retries.
+- **"apples / pears / plums" became "Apples / Pears / Plums".** TextEdit's autocapitalization,
+  which already cost this task 21–30 steps in section 18. The model never found the setting.
+
+The times are lower than in section 18, but Ollama cloud's latency changes during the day, so I
+don't credit the fixes for that.
+
+### 22. JPEG screenshots: same tokens, a fifth of the bytes
+
+Vision models bill an image by its pixels, so the format cannot save tokens. It changes the
+upload: a 1024x768 screenshot is 577 KB as PNG and 114 KB as JPEG at quality 80 (median over
+all steps). The option is `--image-format jpeg`, plus a field in the app's settings; close-ups
+(`zoom`) stay PNG. Held-out suite, JPEG then PNG back to back with the same binary:
+
+| | Succeeded | Median s/task | Model latency per step (median) | Input tokens per step | Image size (median) |
+|---|---|---|---|---|---|
+| PNG | 29/30 | 18.1 | 1432 ms | 2353 | 577 KB |
+| **JPEG** | 27/30 | **14.8** | **978 ms** | 2521 | **114 KB** |
+| PNG, section 21 (an hour earlier) | 27/30 | 18.8 | 1283 ms | 2481 | 577 KB |
+
+- **Tokens:** the same, as expected (2353–2521 per step).
+- **Latency:** each model call was ~0.3–0.45 s faster with JPEG, and the median task ~3.5 s
+  faster. The upload to Ollama cloud is the part that shrinks.
+- **Reading:** none of the three JPEG failures came from compression.
+  - safari-read-heading: the model answered "Harbor Lights Festival" for "Harbour", which is
+    sharp in the JPEG.
+  - calculator-hex: Calculator's keypad sat under the Dock, and the model looped.
+  - textedit-uppercase: the save hang above.
+
+  One run per format is a small sample, though. The default stays PNG until a second run
+  confirms this.
+
+### 23. Finder renames that doubled the extension
+
+Finder's rename field (and the Save panel's name field) selects the name without its
+extension. Models retype the whole name, so "budget-backup.txt" became
+"budget-backup.txt.txt". It happened in both passes of finder-duplicate in section 21 (3–5 extra
+steps to fix), and earlier in finder-rename and textedit-plain-text.
+
+The fix is in the executor, not in a hint, so it holds for every model. Before typing, mydive
+reads the focused field through Accessibility. If only the stem is selected and the text ends with
+the same extension, it selects the whole field first, and the result tells the model it did. I
+checked it in a VM through the MCP tools, with no model: "oldname.txt" typed over with
+"newname.txt" gave newname.txt, and "second.txt" typed over with "renamed" kept its extension
+(renamed.txt).
+
 ## Open questions
+
+- From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
+  another app. That means no more 30-task suites with Ollama cloud; MCP runs are driven by hand.
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,

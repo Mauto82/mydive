@@ -25,16 +25,20 @@ tart run "$RUN" >/dev/null 2>&1 &
 for _ in $(seq 1 60); do tart exec "$RUN" true 2>/dev/null && break; sleep 3; done
 # The host side of the VM network (bridge with 192.168.64.1) exists only while a VM runs.
 # It can take a few seconds to get its address: retry until the VM reaches Ollama.
+# A proxy left running by another run holds the port: ours then exits at once, and the VM goes
+# through that one.
+REACHED=
 for _ in $(seq 1 15); do
-  python3 -I scripts/vm_ollama_proxy.py 2>/dev/null & PROXY=$!
+  python3 -I scripts/vm_ollama_proxy.py 2>/dev/null & P=$!
   sleep 2
-  if kill -0 "$PROXY" 2>/dev/null && \
-     tart exec "$RUN" sh -c "curl -s -m 5 http://$HOST_IP:11434/api/version >/dev/null"; then
+  if tart exec "$RUN" sh -c "curl -s -m 5 http://$HOST_IP:11434/api/version >/dev/null"; then
+    REACHED=1
+    kill -0 "$P" 2>/dev/null && PROXY=$P
     break
   fi
-  kill "$PROXY" 2>/dev/null || true; PROXY=
+  kill "$P" 2>/dev/null || true
 done
-[ -n "$PROXY" ] || { echo "VM cannot reach Ollama"; exit 1; }
+[ -n "$REACHED" ] || { echo "VM cannot reach Ollama"; exit 1; }
 
 # Ship the current spike source (deps are already installed in the golden image).
 tar --exclude .venv --exclude runs --exclude .ruff_cache --exclude __pycache__ -czf - . \

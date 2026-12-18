@@ -33,7 +33,8 @@ class ExternalResult:
 
 
 def label(args) -> str:
-    return f"rust:{args.provider}:{args.model}"
+    fmt = getattr(args, "image_format", "png")
+    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}")
 
 
 def run_external(args, prompt: str, log_dir: Path) -> ExternalResult:
@@ -41,6 +42,9 @@ def run_external(args, prompt: str, log_dir: Path) -> ExternalResult:
            "--provider", args.provider, "--model", args.model, "--verify", str(args.verify),
            "--max-steps", str(args.max_steps), "--confirm", args.confirm, "--takeover", args.takeover,
            "--max-edge", str(args.width)]
+    # Only when asked: older binaries do not know the flag.
+    if getattr(args, "image_format", "png") != "png":
+        cmd += ["--image-format", args.image_format]
     if args.ollama_host:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:

@@ -48,6 +48,11 @@ pub trait Platform: Send + Sync {
     fn app_at(&self, _x: f64, _y: f64) -> Option<String> {
         None
     }
+    /// The focused text field's value and its selected range (start, length, in UTF-16 units),
+    /// when there is one and the platform can tell.
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        None
+    }
     /// The apps mydive is running inside (terminal, IDE, the mydive app): keystrokes there are
     /// refused, a stray Return would run a command or send a message.
     fn host_apps(&self) -> Vec<String>;

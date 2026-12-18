@@ -43,6 +43,7 @@ unsafe extern "C" {
         out: *mut CFTypeRef,
     ) -> i32;
     fn AXUIElementGetPid(element: CFTypeRef, pid: *mut i32) -> i32;
+    fn AXValueGetValue(value: CFTypeRef, the_type: u32, out: *mut c_void) -> bool;
     fn AXIsProcessTrusted() -> bool;
 }
 
@@ -683,6 +684,39 @@ impl Platform for MacPlatform {
             })
             .unwrap_or(0);
         Some(WindowSig { pid, title, sheets })
+    }
+
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        let sys = unsafe { AXUIElementCreateSystemWide() };
+        if sys.is_null() {
+            return None;
+        }
+        let sys = unsafe { CFType::wrap_under_create_rule(sys) };
+        unsafe { AXUIElementSetMessagingTimeout(sys.as_CFTypeRef(), 0.3) };
+        let el = ax_attr(sys.as_CFTypeRef(), "AXFocusedUIElement")?;
+        let value = ax_attr(el.as_CFTypeRef(), "AXValue")?
+            .downcast::<CFString>()?
+            .to_string();
+        let range = ax_attr(el.as_CFTypeRef(), "AXSelectedTextRange")?;
+        #[repr(C)]
+        struct CFRange {
+            location: isize,
+            length: isize,
+        }
+        let mut r = CFRange {
+            location: 0,
+            length: 0,
+        };
+        const K_AX_VALUE_CFRANGE_TYPE: u32 = 4;
+        let ok = unsafe {
+            AXValueGetValue(
+                range.as_CFTypeRef(),
+                K_AX_VALUE_CFRANGE_TYPE,
+                &mut r as *mut CFRange as *mut c_void,
+            )
+        };
+        (ok && r.location >= 0 && r.length >= 0)
+            .then_some((value, (r.location as usize, r.length as usize)))
     }
 
     fn clipboard_change_count(&self) -> Option<i64> {

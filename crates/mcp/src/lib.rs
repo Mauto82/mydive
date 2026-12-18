@@ -17,6 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use mydive_core::executor::{Abort, TAKEOVER_PX};
+use mydive_core::screen::ImageFormat;
 use mydive_core::{
     Action, Button, ConfirmMode, Confirmer, Direction, Event, Executor, ExecutorOptions,
     PlannedAction, Platform, Point, Provider, RunOptions, RunStatus, Screen, Shot, TakeoverMode,
@@ -42,6 +43,8 @@ pub type ProviderFactory = Box<dyn Fn() -> anyhow::Result<Box<dyn Provider>> + S
 pub struct Config {
     /// Long edge of the screenshots, in pixels.
     pub max_edge: u32,
+    /// Screenshot encoding, for the client and for do_task's model alike.
+    pub image_format: ImageFormat,
     /// Action tools return a fresh screenshot.
     pub screenshot_after: bool,
     pub executor: ExecutorOptions,
@@ -211,8 +214,8 @@ fn error_result(text: impl Into<String>) -> CallToolResult {
 
 fn image_block(shot: &Shot) -> ContentBlock {
     ContentBlock::image(
-        base64::engine::general_purpose::STANDARD.encode(shot.png.as_slice()),
-        "image/png",
+        base64::engine::general_purpose::STANDARD.encode(shot.data.as_slice()),
+        shot.format.mime(),
     )
 }
 
@@ -227,7 +230,7 @@ impl MydiveServer {
         cfg: Config,
     ) -> anyhow::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let screen = Screen::new(platform.clone(), cfg.max_edge)?;
+        let screen = Screen::new(platform.clone(), cfg.max_edge)?.with_format(cfg.image_format);
         let executor = Executor::new(
             platform.clone(),
             screen,
@@ -659,15 +662,17 @@ impl MydiveServer {
             }
         }
         let provider = d.provider.as_mut().expect("set above");
-        let executor = Screen::new(self.platform.clone(), self.cfg.max_edge).and_then(|screen| {
-            Executor::new(
-                self.platform.clone(),
-                screen,
-                self.cfg.executor.clone(),
-                self.confirmer.clone(),
-                self.stop.clone(),
-            )
-        });
+        let executor = Screen::new(self.platform.clone(), self.cfg.max_edge)
+            .map(|s| s.with_format(self.cfg.image_format))
+            .and_then(|screen| {
+                Executor::new(
+                    self.platform.clone(),
+                    screen,
+                    self.cfg.executor.clone(),
+                    self.confirmer.clone(),
+                    self.stop.clone(),
+                )
+            });
         let mut executor = match executor {
             Ok(e) => e,
             Err(e) => return error_result(format!("{e:#}")),

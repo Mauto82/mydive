@@ -64,8 +64,9 @@ impl Transport for OllamaTransport {
                     Role::Assistant => "assistant",
                 };
                 let mut v = json!({"role": role, "content": m.text});
-                if let Some(png) = &m.image {
-                    v["images"] = json!([B64.encode(png.as_slice())]);
+                // Ollama takes bare base64 and sniffs the format (PNG or JPEG).
+                if let Some(shot) = &m.image {
+                    v["images"] = json!([B64.encode(shot.data.as_slice())]);
                 }
                 v
             })

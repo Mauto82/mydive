@@ -16,6 +16,7 @@ use mydive_core::executor::{
 };
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::screen::ImageFormat;
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
 use mydive_macos::{DialogConfirmer, MacPlatform, permissions};
 use mydive_mcp::{Config, Delegate, MydiveServer};
@@ -92,6 +93,9 @@ struct RunArgs {
     /// Long edge of the screenshots sent to the model.
     #[arg(long, default_value_t = 1280)]
     max_edge: u32,
+    /// Screenshot encoding: png, or jpeg (about a third of the bytes, same tokens).
+    #[arg(long, default_value = "png")]
+    image_format: ImageFormat,
     /// Save screenshots, steps.jsonl and result.json here.
     #[arg(long)]
     log_dir: Option<PathBuf>,
@@ -128,6 +132,9 @@ struct McpArgs {
     allow_terminal: bool,
     #[arg(long, default_value_t = 1280)]
     max_edge: u32,
+    /// Screenshot encoding (png or jpeg). Default: the one set in the mydive app, else png.
+    #[arg(long)]
+    image_format: Option<ImageFormat>,
     /// Action tools return text only; the client asks for screenshots itself.
     #[arg(long)]
     no_screenshot_after: bool,
@@ -190,7 +197,7 @@ fn run(a: RunArgs) -> Result<bool> {
     }
     let mut provider = provider(&a)?;
     let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
-    let screen = Screen::new(platform.clone(), a.max_edge)?;
+    let screen = Screen::new(platform.clone(), a.max_edge)?.with_format(a.image_format);
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     ctrlc::set_handler(move || {
@@ -320,6 +327,9 @@ fn mcp_settings(a: &McpArgs) -> Settings {
     if a.eu {
         s.openrouter_eu = true;
     }
+    if let Some(f) = a.image_format {
+        s.image_format = f;
+    }
     s
 }
 
@@ -366,6 +376,7 @@ fn mcp(a: McpArgs) -> Result<()> {
     };
     let cfg = Config {
         max_edge: a.max_edge,
+        image_format: settings.image_format,
         screenshot_after: !a.no_screenshot_after,
         executor: ExecutorOptions {
             confirm,
@@ -430,20 +441,25 @@ fn doctor(ollama_host: &str) -> Result<()> {
     println!("window: {:?}", platform.window_signature());
     println!("running inside: {:?}", platform.host_apps());
     if p.screen_recording {
-        let mut times = Vec::new();
-        let mut size = 0;
-        for _ in 0..5 {
-            let t0 = Instant::now();
-            let shot = screen.capture()?;
-            times.push(t0.elapsed().as_secs_f64() * 1000.0);
-            size = shot.png.len();
+        // Both formats, so the choice in the settings can be made on this display's numbers.
+        for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+            let screen = Screen::new(platform.clone(), 1280)?.with_format(format);
+            let mut times = Vec::new();
+            let mut size = 0;
+            for _ in 0..5 {
+                let t0 = Instant::now();
+                let shot = screen.capture()?;
+                times.push(t0.elapsed().as_secs_f64() * 1000.0);
+                size = shot.data.len();
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "capture + resize + {}: median {:.0} ms, {} KB",
+                format.ext(),
+                times[2],
+                size / 1024
+            );
         }
-        times.sort_by(f64::total_cmp);
-        println!(
-            "capture + resize + PNG: median {:.0} ms, {} KB",
-            times[2],
-            size / 1024
-        );
     }
     let url = format!("{}/api/version", ollama_host.trim_end_matches('/'));
     match http_get(&url) {

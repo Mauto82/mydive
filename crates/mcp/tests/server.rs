@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use image::RgbaImage;
 use mydive_core::provider::{Decision, Stop, Usage};
+use mydive_core::screen::ImageFormat;
 use mydive_core::{
     Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, PlannedAction, Platform,
     Provider, RunOptions, Shot, TakeoverMode, WindowSig,
@@ -29,6 +30,8 @@ struct Fake {
     at_point: Mutex<Option<String>>,
     /// Typing a Return brings Terminal to the front (Spotlight launching it).
     terminal_on_return: bool,
+    /// The focused text field: value and selected range.
+    focused: Mutex<Option<(String, (usize, usize))>>,
 }
 
 impl Fake {
@@ -87,6 +90,9 @@ impl Platform for Fake {
                 Some("/System/Applications/Utilities/Terminal.app".into());
         }
         Ok(())
+    }
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        self.focused.lock().unwrap().clone()
     }
     fn app_at(&self, _: f64, _: f64) -> Option<String> {
         self.at_point.lock().unwrap().clone()
@@ -211,6 +217,7 @@ async fn setup(
     });
     let cfg = Config {
         max_edge: 1280,
+        image_format: ImageFormat::Png,
         screenshot_after: true,
         executor: ExecutorOptions {
             confirm,
@@ -639,5 +646,35 @@ async fn zoom_is_not_a_coordinate_space() {
         text(&r).contains("Coordinates stay those of the full screenshot (1280x800)"),
         "{}",
         text(&r)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renaming_does_not_double_the_extension() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    call(&s, "open_app", json!({"name": "Finder"})).await;
+    // Finder's rename field: "budget copy.txt" with "budget copy" selected.
+    *s.fake.focused.lock().unwrap() = Some(("budget copy.txt".into(), (0, 11)));
+    let r = call(&s, "type_text", json!({"text": "budget-backup.txt"})).await;
+    assert!(
+        text(&r).contains("selected the whole name first"),
+        "{}",
+        text(&r)
+    );
+    let calls = s.fake.calls();
+    let n = calls.len();
+    assert_eq!(calls[n - 2..], ["key command+a", "type budget-backup.txt"]);
+    // Without the extension, or with the whole name already selected: typed as is.
+    let r = call(&s, "type_text", json!({"text": "budget-backup"})).await;
+    assert!(!text(&r).contains("whole name"), "{}", text(&r));
+    *s.fake.focused.lock().unwrap() = Some(("budget copy.txt".into(), (0, 15)));
+    call(&s, "type_text", json!({"text": "budget-backup.txt"})).await;
+    assert_eq!(
+        s.fake
+            .calls()
+            .iter()
+            .filter(|c| *c == "key command+a")
+            .count(),
+        1
     );
 }

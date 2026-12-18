@@ -10,6 +10,7 @@ tensions:
   - "A cancelled request (Esc in the client) sets the stop flag: do_task ends before the agent's next action"
   - "stdout is the protocol channel: nothing in the server or the core may print to stdout"
   - "The do_task model is built on its first call, so a missing key fails that call, not the server start; its label and where its screenshots go are in the server instructions"
+  - "Screenshots go out in the configured format (image/png or image/jpeg) to the client and to do_task's model alike; zoom close-ups are always PNG"
   - "#[tool_handler] must read self.tool_router: its default builds a fresh router, which would list do_task even when there is no delegate"
   - "Known limits (red team, 2026-12-18): the lock and the pause belong to one process, so a second mydive server, or another process with Accessibility (a Bash osascript in the client), can click Allow on a confirmation; a reconnect starts unpaused; a Return in a terminal launched between a typing check and the key press can still land; the terminal list is a deny list. Register mydive once, keep the client's shell tools on approval, and prefer a disposable VM"
 

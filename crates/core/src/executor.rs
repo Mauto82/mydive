@@ -235,6 +235,17 @@ impl Executor {
                 ),
             ));
         }
+        // Finder's rename field and the Save panel's name field select the name without its
+        // extension: "budget-backup.txt" typed there becomes "budget-backup.txt.txt". Models
+        // retype the full name every time, so select the whole name first.
+        let whole_name = self.selects_name_only(text);
+        if whole_name
+            && let Err(e) = self
+                .platform
+                .key_combo(&["command".to_string(), "a".to_string()])
+        {
+            return Ok(ActionResult::error(id, format!("{e:#}")));
+        }
         let mut typed = 0;
         for (i, piece) in type_pieces(text).iter().enumerate() {
             if i > 0 {
@@ -256,7 +267,36 @@ impl Executor {
             }
             typed += piece.chars().count();
         }
+        if whole_name {
+            return Ok(ActionResult::text(
+                id,
+                "OK (the field had only the name before the extension selected: mydive selected \
+                 the whole name first, so the extension is not doubled)",
+            ));
+        }
         Ok(ActionResult::ok(id))
+    }
+
+    /// The focused field holds a file name with only its stem selected, and the text to type ends
+    /// with the same extension.
+    fn selects_name_only(&self, text: &str) -> bool {
+        if text.contains('\n') {
+            return false;
+        }
+        let Some((value, (start, len))) = self.platform.focused_text() else {
+            return false;
+        };
+        let Some((stem, ext)) = value.rsplit_once('.') else {
+            return false;
+        };
+        if stem.is_empty() || ext.is_empty() || ext.len() > 8 || ext.contains(' ') {
+            return false;
+        }
+        start == 0
+            && len == stem.encode_utf16().count()
+            && text
+                .to_lowercase()
+                .ends_with(&format!(".{}", ext.to_lowercase()))
     }
 
     /// Refuse a click or drag that would land in the app running mydive or in a terminal (a window,

@@ -8,7 +8,6 @@
 //! temperature (at temperature 0 the model repeated the same broken reply).
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -106,7 +105,7 @@ pub enum Role {
 pub struct Msg {
     pub role: Role,
     pub text: String,
-    pub image: Option<Arc<Vec<u8>>>,
+    pub image: Option<Shot>,
 }
 
 /// One HTTP request/response with a vendor.
@@ -175,7 +174,7 @@ impl<T: Transport> JsonAgent<T> {
         self.messages.push(Msg {
             role: Role::User,
             text,
-            image: shot.map(|s| s.png.clone()),
+            image: shot.cloned(),
         });
     }
 
@@ -527,7 +526,8 @@ mod tests {
 
     fn shot() -> Shot {
         Shot {
-            png: Arc::new(vec![1, 2, 3]),
+            data: std::sync::Arc::new(vec![1, 2, 3]),
+            format: crate::screen::ImageFormat::Png,
             width: 100,
             height: 50,
             capture_ms: 0.0,
@@ -587,7 +587,8 @@ mod tests {
     #[test]
     fn zoom_image_is_sent_when_no_fresh_screen() {
         let zoomed = Shot {
-            png: Arc::new(vec![9]),
+            data: std::sync::Arc::new(vec![9]),
+            format: crate::screen::ImageFormat::Png,
             width: 10,
             height: 10,
             capture_ms: 0.0,
@@ -595,6 +596,6 @@ mod tests {
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];
         let (text, image) = results_text(&results, None);
         assert!(text.contains("a2: image attached"));
-        assert_eq!(*image.unwrap().png, vec![9]);
+        assert_eq!(*image.unwrap().data, vec![9]);
     }
 }
