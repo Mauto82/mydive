@@ -1,4 +1,4 @@
-# mydive
+# myDive
 
 Open-source alternative to OpenAI's Skydive: a model operates the desktop (screenshot → actions → screenshot). Read `project.ctx` first: it holds the project-wide constraints. Each non-obvious module has a `.ctx` next to it, and a PreToolUse hook reminds you before you edit one.
 

@@ -8,11 +8,11 @@ let pending: number | null = null;
 
 onAgentEvent((e) => {
   if (e.kind === "started") {
-    title.textContent = "mydive is working";
+    title.textContent = "myDive is working";
     line.textContent = "Looking at the screen…";
     return;
   }
-  if (e.kind === "step") title.textContent = `mydive · step ${e.step}`;
+  if (e.kind === "step") title.textContent = `myDive · step ${e.step}`;
   line.textContent = describeEvent(e);
 });
 

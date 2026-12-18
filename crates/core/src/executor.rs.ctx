@@ -1,12 +1,12 @@
-purpose: "Runs the model's planned actions through the Platform and enforces mydive's safety rules; a failed action becomes text for the model, an Abort ends the run"
+purpose: "Runs the model's planned actions through the Platform and enforces myDive's safety rules; a failed action becomes text for the model, an Abort ends the run"
 
 tensions:
-  - "guard_host blocks type/key/hold_key when the frontmost window belongs to a host app (the terminal, IDE or mydive window that started the run) or to a terminal. Cmd shortcuts without Return pass so the model can cmd+tab away; cmd+v into a terminal does not"
+  - "guard_host blocks type/key/hold_key when the frontmost window belongs to a host app (the terminal, IDE or myDive window that started the run) or to a terminal. Cmd shortcuts without Return pass so the model can cmd+tab away; cmd+v into a terminal does not"
   - "Terminals include script runners (Script Editor runs do shell script on cmd+r, Automator, Shortcuts, and Spotlight, whose Run Shell Script action ran a typed command in a VM): a deny list, so not complete. open_app with a path is checked as given"
   - "Clicks and drags are guarded too (Platform::app_at): none that would land in a host app or a terminal, its menu bar included; both ends of a drag are checked; when the platform cannot tell, the frontmost app decides. Without this a GUI client's model could click its own client's permission prompt"
   - "An item counts as the app it opens (Platform::opens_at): a Dock icon, a file or app in a Finder window. A click on Terminal's Dock icon launched it, a .command dropped there or double-clicked in Finder ran (VM, experiments sections 27-28). So a .command cannot even be selected with a click: a selected one runs on cmd+o"
   - "When the selection holds an item that opens in a terminal (selected with the arrows or cmd+a), only navigation keys (arrows, tab, shift, escape) and clicks off menu items pass: File > Open ran it from a menu. With a menu open no window is focused, so the platform reads the main window's lists"
-  - "Spotlight floats above the front window, so front_app misses it: while Platform::keyboard_panel reports it, only escape passes. The prompt already says not to use Spotlight, and the Apps launcher is Spotlight too. Launchers mydive cannot see into stay open (a Shortcuts widget, a third-party launcher)"
+  - "Spotlight floats above the front window, so front_app misses it: while Platform::keyboard_panel reports it, only escape passes. The prompt already says not to use Spotlight, and the Apps launcher is Spotlight too. Launchers myDive cannot see into stay open (a Shortcuts widget, a third-party launcher)"
   - "The confirmation shows typed text up to 200 characters and then how many more there are (+N more characters): an action can type 5000"
   - "Typing goes in pieces of at most 48 characters, each Return its own piece, with stop, takeover and the host guard checked again before each: a Return can bring a terminal up (Spotlight), and a long text must not outlast the kill switch. At most 5000 characters per action"
   - "Typing a name that ends with an extension into a field whose selection is the name without that extension (Finder rename, the Save panel's name field) selects the whole field first: models retype the full name every time, and Finder made dog.txt.txt. The model is told in the result. Decided in the executor, not the prompt, so it holds for every model"
@@ -17,7 +17,7 @@ tensions:
   - "Shortcuts that may open a window (cmd+o/s/n/w/p/g/q/,) wait for the window signature to change, then 0.3 s: Open and Save panels show their title before they take keys"
   - "After the model's own cmd+c/cmd+x the result says what the clipboard holds: models often copy with nothing selected and then paste blind"
   - "Waits and holds are capped at 10 s, scrolls at 50 steps, key repeats at 50"
-  - "Confirmer has two questions: confirm(what) names one action and the dialog frames it as something mydive wants to run; ask(question) shows a whole question as written (the MCP server asking whether to go on after a pause). ask falls back to confirm, so a confirmer that ignores the wording still works"
+  - "Confirmer has two questions: confirm(what) names one action and the dialog frames it as something myDive wants to run; ask(question) shows a whole question as written (the MCP server asking whether to go on after a pause). ask falls back to confirm, so a confirmer that ignores the wording still works"
 
 conceptualTests:
   - name: "Takeover during a batch"

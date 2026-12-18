@@ -582,7 +582,7 @@ async fn takeover_pauses_until_the_user_allows() {
     assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
     let q = s.answer.last();
     assert!(
-        q.starts_with("mydive stopped because you moved the mouse") && q.ends_with('?'),
+        q.starts_with("myDive stopped because you moved the mouse") && q.ends_with('?'),
         "{q}"
     );
     assert_eq!(s.fake.calls().len(), before, "nothing ran while paused");

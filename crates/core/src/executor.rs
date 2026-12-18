@@ -68,7 +68,7 @@ pub enum TakeoverMode {
 
 /// Asks the user to allow an action. The CLI shows a native dialog, the app its own.
 pub trait Confirmer: Send + Sync {
-    /// `what` names one action ("key cmd+q"); the dialog frames it as something mydive wants to run.
+    /// `what` names one action ("key cmd+q"); the dialog frames it as something myDive wants to run.
     fn confirm(&self, what: &str) -> bool;
 
     /// A whole question shown as written, e.g. whether to go on after a pause.

@@ -1,4 +1,4 @@
-# mydive spike
+# myDive spike
 
 A throwaway prototype that answers one question before we build the real app:
 **are Claude and local Ollama models fast and accurate enough to drive a macOS desktop?**
@@ -83,13 +83,13 @@ host is forwarded to the VM network only while the run lasts.
 
 ## Use it from Claude Code or Claude desktop (MCP)
 
-`mydive-spike mcp` serves mydive over MCP (stdio). Two kinds of tools:
+`mydive-spike mcp` serves myDive over MCP (stdio). Two kinds of tools:
 
 - **Eyes and hands**: `screenshot`, `elements` (text-only list of the frontmost window's UI
   elements, ~30 ms), `click`, `drag`, `scroll`, `type_text`, `press_key`, `open_app`, `zoom`,
   `click_element`, `set_text`, `wait`. The client's model (Claude in Claude Code) plans every
   step. Action tools return a fresh screenshot unless you pass `--no-screenshot-after`.
-- **Delegate**: `do_task("...")` runs mydive's own agent with the configured provider
+- **Delegate**: `do_task("...")` runs myDive's own agent with the configured provider
   (default `--provider ollama --model glm-5.4:cloud`; `--provider none` removes the tool).
 
 Coordinates are pixels of the latest screenshot. The host app guard and the takeover check

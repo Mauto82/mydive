@@ -1,6 +1,6 @@
 [package]
 name = "mydive-cli"
-description = "mydive command line: run a task, check permissions"
+description = "myDive command line: run a task, check permissions"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
