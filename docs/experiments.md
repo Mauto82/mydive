@@ -678,6 +678,23 @@ checked it in a VM through the MCP tools, with no model: "oldname.txt" typed ove
 "newname.txt" gave newname.txt, and "second.txt" typed over with "renamed" kept its extension
 (renamed.txt).
 
+### 24. Claude as the model, through MCP
+
+There is no API key, so Claude drives mydive from a Claude Code session, through the MCP tools.
+`spike/scripts/vm-mcp.sh` keeps a clone of the golden VM, `mydive-claude`, with its window
+visible, and `mydive mcp --no-delegate` runs inside it. That means no second model and no
+Ollama credits.
+
+Claude Code desktop cannot reload an MCP server inside a running session, so the first run
+went through a one-call-per-tool command-line client. Each call starts a new server process, so
+the takeover check only covers the action in progress.
+
+finder-duplicate, the task that doubled extensions in section 21: open_app Finder, ⌘⇧G with the
+folder path, a click on budget.txt, ⌘D, Return, `type_text "budget-backup.txt"`, Return.
+That took 4 looks at the screen and 8 actions, and the task's check passed. The rename field had
+selected "budget copy", and the result said mydive selected the whole name first. The tools took
+0.6–2.9 s per call, plus about a second to start the server each time.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to

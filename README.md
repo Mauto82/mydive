@@ -73,11 +73,17 @@ The same safety rules apply:
 
 Limits: the dialogs run on that machine, so register mydive only once, and keep your client's shell tool on approval (a shell can click Allow too). `do_task` sends screenshots to the model set in the app.
 
-Point it at a disposable VM first, so the client's model controls the VM and not your Mac:
+Point it at a VM first, so the client's model controls the VM and not your Mac. `spike/scripts/vm-mcp.sh` clones `mydive-golden` into `mydive-claude` once, starts it with its window visible and copies the current release binary in:
 
 ```bash
-claude mcp add mydive -- tart exec -i mydive-dev sh -c 'exec ~/bin/mydive mcp --confirm none 2>/tmp/mcp.err'
+spike/scripts/vm-mcp.sh
 ```
+
+```bash
+claude mcp add mydive -- tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp --no-delegate --confirm none 2>/tmp/mcp.err'
+```
+
+`--no-delegate` leaves the planning to your client's model, with no second model and no cloud credits. Stop the VM with `spike/scripts/vm-mcp.sh stop`.
 
 On your own Mac:
 
