@@ -695,6 +695,28 @@ That took 4 looks at the screen and 8 actions, and the task's check passed. The 
 selected "budget copy", and the result said mydive selected the whole name first. The tools took
 0.6–2.9 s per call, plus about a second to start the server each time.
 
+### 25. Recording the blog material (Claude through MCP, 1920×1080 VM)
+
+A fresh clone of the golden image, `mydive-media`, at 1920×1080 pixels (`tart set --display
+1920x1080px --no-display-refit`; without `px` Tart reads points and the VM came up at 2048×1536).
+The screen was recorded inside the VM with `screencapture -v`, and Claude drove mydive through the
+MCP tools as in section 24. No Ollama model was involved anywhere.
+
+| Run | Actions / looks | Result | Notes |
+|---|---|---|---|
+| finder-move-pdfs (hard suite) | 9 / 2 | check passed | Three PDFs selected with click and ⌘-click, then "New Folder with Selection" (⌃⌘N) and the name `archive`. The models in sections 11–16 needed 17–30 steps for it |
+| safari-form (7 fields) | 18 / 3 | check passed | **Claude made the models' mistake too:** a triple click did not select the Seats number, so typing 3 gave "13". Seen at the next look, fixed with ⌘A and retyping; the same lesson glm-5.4 wrote for itself in section 15 |
+| ⌘Q on TextEdit, confirmations on (`--confirm risky`) | 1 | refused | The dialog came up; a Deny 14.9 s later (including my reaction time) returned "Refused … ask the user" and TextEdit stayed open |
+| Takeover while typing 400 characters | 1 | stopped after 3.9 s | A scripted mouse move from inside the VM stopped `type_text` between two 48-character pieces, mid-word ("the person at the comp"), twice at the same spot. The next action asked to resume; Deny, then every action refused until restart. A `screenshot` in between still worked: eyes stay open while hands are paused |
+
+`mydive doctor` at 1920×1080: capture and resize to 1280 px in a median 60 ms (PNG, 809 KB) or
+64 ms (JPEG, 136 KB). Run from Terminal inside the VM, doctor reported Accessibility and Screen
+Recording as MISSING. macOS grants them to the app that runs mydive (Terminal there, the guest
+agent under `tart exec`), not to mydive itself, and doctor says so.
+
+TextEdit's autocorrect struck again in the takeover text: the first "mydive" became "Mydive" in
+one run and "My dive" in the other, and "mydive checks" became "my dive checks" both times.
+
 ## Open questions
 
 - From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
