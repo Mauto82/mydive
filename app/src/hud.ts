@@ -3,8 +3,9 @@ import { api, onAgentEvent, onConfirmDone, onConfirmRequest, onFinished, STATUS_
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows a keyboard;
 // a click opens a bubble to type a task, Enter runs it. While the model thinks a thought cloud
 // says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
-// answer, comes out as a bubble that stays until clicked. While actions run there is only the
-// orb (lib.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
+// answer, comes out as a bubble that stays until clicked. The window is sized to what shows
+// (fit): it is transparent but takes clicks over its whole area. While actions run there is only
+// the orb (lib.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
 // during a run stops it. Colours and icons live in orb.css and hud.html.
 type OrbState = "idle" | "think" | "act" | "ask" | "pause" | "block" | "done";
 
@@ -38,6 +39,33 @@ function show(state: OrbState, detail: string) {
   orb.setAttribute("aria-label", `myDive: ${TITLE[state]}. ${detail}`);
 }
 
+const ORB = 88;
+/** Room for the shadows of a cloud or bubble. */
+const PAD = 16;
+const talking = [cloud, bubble, say, ask];
+
+/** Sizes the window to the orb and whatever cloud or bubble shows. Everything is placed from the
+ * bottom-right corner, so the room needed does not depend on the window's size now; offsets
+ * rather than bounding boxes, so an opening animation's scale does not shrink it. */
+function fit(focus = false) {
+  let left = innerWidth - ORB;
+  let top = innerHeight - ORB;
+  for (const el of talking) {
+    if (el.hidden) continue;
+    left = Math.min(left, el.offsetLeft - PAD);
+    top = Math.min(top, el.offsetTop - PAD);
+    for (const c of el.children) {
+      if (!(c instanceof HTMLElement) || c.offsetParent !== el) continue;
+      left = Math.min(left, el.offsetLeft + c.offsetLeft);
+      top = Math.min(top, el.offsetTop + c.offsetTop);
+    }
+  }
+  api.hudSize(innerWidth - left, innerHeight - top, focus);
+}
+// A cloud or bubble that appears, goes or changes size (longer text, the font loading).
+const resized = new ResizeObserver(() => fit());
+talking.forEach((el) => resized.observe(el));
+
 /** Only one of cloud, question, final word and task box at a time. */
 function only(el: HTMLElement | null) {
   for (const x of [cloud, bubble, say, ask]) x.hidden = x !== el;
@@ -45,7 +73,6 @@ function only(el: HTMLElement | null) {
 
 function idle() {
   only(null);
-  api.hudSize(false);
   show("idle", "click to type a task");
 }
 
@@ -62,14 +89,13 @@ function speak(state: OrbState, text: string, settingsLink = false) {
   $("say-settings").hidden = !settingsLink;
   say.className = `bubble say s-${state}`;
   only(say);
-  api.hudSize(true);
   show(state, text);
 }
 
 // --- typing a task -------------------------------------------------------------
 function openInput() {
   only(ask);
-  api.hudSize(true, true);
+  fit(true);
   show("idle", "type what to do, Enter runs it");
   requestAnimationFrame(() => task.focus());
 }

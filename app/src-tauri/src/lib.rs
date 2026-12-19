@@ -60,7 +60,6 @@ impl Confirmer for HudConfirmer {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
-        place_hud(&self.app, HUD_TALKING);
         let _ = self.app.emit(
             "confirm-request",
             ConfirmRequest {
@@ -263,16 +262,13 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
             };
             let emitter = app.clone();
             let mut on_event = move |e: Event| {
-                match &e {
-                    Event::Step { actions, .. } if !actions.is_empty() => {
-                        place_hud(&emitter, HUD_ORB);
-                        std::thread::sleep(HUD_SHRINK_SETTLE);
-                    }
-                    Event::Started { .. }
-                    | Event::Step { .. }
-                    | Event::Verify { .. }
-                    | Event::Acted { .. } => place_hud(&emitter, HUD_TALKING),
-                    _ => {}
+                // Before actions run the HUD is only the orb, whatever the page asked for; the
+                // page sizes it to its cloud or bubble otherwise (hud_size).
+                if let Event::Step { actions, .. } = &e
+                    && !actions.is_empty()
+                {
+                    place_hud(&emitter, HUD_ORB);
+                    std::thread::sleep(HUD_SHRINK_SETTLE);
                 }
                 let _ = emitter.emit("agent-event", e);
             };
@@ -299,8 +295,7 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
             },
         };
         state.running.store(false, Ordering::SeqCst);
-        // The HUD stays, with how it ended in a bubble; it shrinks when the user closes that.
-        place_hud(&app, HUD_TALKING);
+        // The HUD stays, with how it ended in a bubble it sizes itself to.
         let _ = app.emit("agent-finished", finished);
     });
     Ok(())
@@ -360,21 +355,28 @@ fn show_settings(app: AppHandle) {
     open_settings(&app);
 }
 
-/// The HUD asks for room for a bubble (`talking`) or gives it back; `focus` makes it the key
-/// window, for typing a task.
+/// The HUD sizes its window to what it shows (the orb, plus a cloud or bubble to its left): the
+/// window is transparent but still takes the clicks over its whole area, so it must not be any
+/// bigger. `focus` makes it the key window, for typing a task.
 #[tauri::command]
-fn hud_size(app: AppHandle, talking: bool, focus: bool) {
-    place_hud(&app, if talking { HUD_TALKING } else { HUD_ORB });
+fn hud_size(app: AppHandle, width: f64, height: f64, focus: bool) {
+    let clamp = |v: f64, max: f64| {
+        if v.is_finite() {
+            v.clamp(HUD_ORB.0, max)
+        } else {
+            HUD_ORB.0
+        }
+    };
+    place_hud(&app, (clamp(width, HUD_MAX.0), clamp(height, HUD_MAX.1)));
     if focus && let Some(hud) = app.get_webview_window("hud") {
         let _ = hud.set_focus();
     }
 }
 
-/// The HUD's sizes in points: the orb alone, and the orb with a cloud or bubble to its left (what
-/// it is thinking, a question, how it ended). Only the orb while actions run: a click the model
-/// aims at the screen behind a wide HUD would land on it.
+/// The HUD's sizes in points: the orb alone, and the most a cloud or bubble may take. Only the
+/// orb while actions run: a click the model aims at the screen behind a wide HUD would land on it.
 const HUD_ORB: (f64, f64) = (88.0, 88.0);
-const HUD_TALKING: (f64, f64) = (420.0, 200.0);
+const HUD_MAX: (f64, f64) = (480.0, 520.0);
 /// Lets the window shrink before the first action of a batch runs.
 const HUD_SHRINK_SETTLE: Duration = Duration::from_millis(120);
 
@@ -404,7 +406,12 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
                     if shortcut == &kill && event.state() == ShortcutState::Pressed {
-                        app.state::<AppState>().stop.store(true, Ordering::Relaxed);
+                        let state = app.state::<AppState>();
+                        state.stop.store(true, Ordering::Relaxed);
+                        // A question that is up is answered no: the run stops either way.
+                        for (_, tx) in state.confirms.lock().unwrap().drain() {
+                            let _ = tx.send(false);
+                        }
                         let _ = app.emit(
                             "agent-event",
                             Event::Note {

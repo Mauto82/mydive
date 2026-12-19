@@ -76,7 +76,7 @@ export const api = {
   startTask: (task: string) => invoke<void>("start_task", { task }),
   stopTask: () => invoke<void>("stop_task"),
   showSettings: () => invoke<void>("show_settings"),
-  hudSize: (talking: boolean, focus = false) => invoke<void>("hud_size", { talking, focus }),
+  hudSize: (width: number, height: number, focus = false) => invoke<void>("hud_size", { width, height, focus }),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
 };
 
