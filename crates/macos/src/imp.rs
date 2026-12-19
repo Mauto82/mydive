@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::process::Command;
+use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -17,14 +19,15 @@ use core_graphics::event::{
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::geometry::CGPoint;
+use core_graphics::image::CGImage;
 use core_graphics::window::{
-    copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
-    kCGWindowListOptionOnScreenOnly,
+    copy_window_info, create_image_from_array, kCGNullWindowID, kCGWindowImageDefault,
+    kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly,
 };
 use image::RgbaImage;
 use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
-use mydive_core::platform::{Platform, WindowSig};
+use mydive_core::platform::{Platform, WindowSig, bundle_name};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -89,12 +92,107 @@ pub fn request_screen_capture() -> bool {
     unsafe { CGRequestScreenCaptureAccess() }
 }
 
-pub struct MacPlatform;
+pub struct MacPlatform {
+    /// host_apps, read once: the parent processes do not change during a run.
+    hosts: OnceLock<Vec<String>>,
+    /// Apps the user keeps out of every screenshot (bundle names, lowercase, with .app).
+    hidden: Vec<String>,
+}
 
 impl MacPlatform {
     pub fn new() -> Self {
-        Self
+        Self {
+            hosts: OnceLock::new(),
+            hidden: Vec::new(),
+        }
     }
+
+    /// Keep these apps out of every screenshot, as well as the apps running myDive: "1Password",
+    /// "Messages.app" or a path to the .app.
+    pub fn hiding(mut self, apps: &[String]) -> Self {
+        self.hidden = apps
+            .iter()
+            .map(|a| {
+                let name = a.trim_end_matches('/').rsplit('/').next().unwrap_or(a);
+                let name = name.to_lowercase();
+                if name.ends_with(".app") {
+                    name
+                } else {
+                    format!("{name}.app")
+                }
+            })
+            .collect();
+        self
+    }
+
+    fn hosts(&self) -> &[String] {
+        self.hosts.get_or_init(|| self.host_apps())
+    }
+
+    /// The screen without the windows of the apps running myDive (its own window and HUD, the
+    /// terminal or the Claude app that started it) and of the apps the user hid: the model does
+    /// not need them, and they show the user's own chat or shell. None when none of them has a
+    /// window on screen, so the plain capture runs.
+    fn capture_without_hosts(&self) -> Option<RgbaImage> {
+        let hosts = self.hosts();
+        let me = std::process::id() as i32;
+        let list = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)?;
+        let list: CFArray<*const c_void> =
+            unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+        let mut hidden_pid: HashMap<i32, bool> = HashMap::new();
+        let mut keep: Vec<*const c_void> = Vec::new();
+        let mut dropped = false;
+        for item in list.iter() {
+            let dict: CFDictionary<CFString, CFType> =
+                unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
+            let num = |k: &'static str| {
+                dict.find(CFString::from_static_string(k))
+                    .and_then(|v| v.downcast::<CFNumber>())
+                    .and_then(|n| n.to_i64())
+            };
+            let (Some(pid), Some(id)) = (num("kCGWindowOwnerPID"), num("kCGWindowNumber")) else {
+                continue;
+            };
+            let pid = pid as i32;
+            let hide = *hidden_pid.entry(pid).or_insert_with(|| {
+                pid == me
+                    || app_path_of_pid(pid).is_some_and(|p| {
+                        hosts.iter().any(|h| h.trim_end_matches('/') == p)
+                            || self.hidden.contains(&bundle_name(&p))
+                    })
+            });
+            if hide {
+                dropped = true;
+            } else {
+                // A CFArray of window ids holds the numbers themselves, not pointers.
+                keep.push(id as usize as *const c_void);
+            }
+        }
+        if !dropped {
+            return None;
+        }
+        let bounds = CGDisplay::main().bounds();
+        let image =
+            create_image_from_array(bounds, CFArray::from_copyable(&keep), kCGWindowImageDefault)?;
+        rgba_of(&image)
+    }
+}
+
+/// A CGImage in the window server's BGRA layout as RGBA, dropping each row's padding.
+fn rgba_of(image: &CGImage) -> Option<RgbaImage> {
+    let (w, h, row) = (image.width(), image.height(), image.bytes_per_row());
+    if image.bits_per_pixel() != 32 || row < w * 4 {
+        return None;
+    }
+    let data = image.data();
+    let bytes = data.bytes();
+    let mut buf = Vec::with_capacity(w * h * 4);
+    for line in bytes.chunks_exact(row).take(h) {
+        for px in line[..w * 4].chunks_exact(4) {
+            buf.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+        }
+    }
+    RgbaImage::from_raw(w as u32, h as u32, buf)
 }
 
 impl Default for MacPlatform {
@@ -505,6 +603,9 @@ impl Platform for MacPlatform {
     }
 
     fn capture(&self) -> Result<RgbaImage> {
+        if let Some(image) = self.capture_without_hosts() {
+            return Ok(image);
+        }
         let monitors =
             xcap::Monitor::all().context("cannot list displays (Screen Recording permission?)")?;
         let main = monitors
@@ -995,5 +1096,20 @@ impl Confirmer for DialogConfirmer {
 
     fn ask(&self, question: &str) -> bool {
         Self::dialog(question)
+    }
+}
+
+#[cfg(test)]
+mod hiding_tests {
+    use super::MacPlatform;
+
+    #[test]
+    fn hidden_apps_are_matched_by_bundle_name() {
+        let p = MacPlatform::new().hiding(&[
+            "1Password".into(),
+            "Messages.app".into(),
+            "/Applications/Foo Bar.app/".into(),
+        ]);
+        assert_eq!(p.hidden, ["1password.app", "messages.app", "foo bar.app"]);
     }
 }
