@@ -13,7 +13,8 @@ tensions:
   - "Typing a name that ends with an extension into a field whose selection is the name without that extension (Finder rename, the Save panel's name field) selects the whole field first: models retype the full name every time, and Finder made dog.txt.txt. The model is told in the result. Decided in the executor, not the prompt, so it holds for every model"
   - "Risky combos match by superset: any combo holding all the keys of a risky one asks (cmd+option+shift+backspace empties the Trash without Finder's prompt)"
   - "The expected mouse position after an action is where the action put the mouse, not where it is now: re-reading the position after the action hid a user move made during it (a bug the spike had)"
-  - "Batch takeover mode forgives moves made while the model was thinking (start_batch re-anchors); only moves during a batch stop the run. After a confirmation the position is re-anchored too: the user's click on Allow is not a takeover"
+  - "Batch takeover mode forgives moves made while the model was thinking (start_batch re-anchors); only moves during a batch count. After the user answers a question (Allow, or Go on after a pause) moves are forgiven for 3 s (ANSWER_GRACE): one re-anchor right after the click was not enough, taking the hand back from the HUD a moment later stopped the run on the user's Mac (2026-12-19)"
+  - "A takeover pauses instead of ending: resume_after_takeover asks Confirmer::resume, and yes re-anchors with the same grace and gives the keys back to the app the user left in front. DenyAll (evals, --confirm none) says no, so those runs end as before"
   - "open_app waits until the app asked for is frontmost (by bundle name: Safari launches from a Cryptex path but reports /Applications/Safari.app), then until it has a focused window, then 0.4 s: a just-launched app drops the first shortcut"
   - "After a click on a menu item the executor pauses 1 s (MENU_ITEM_SETTLE): cmd+s right after Edit > Transformations > Make Upper Case hung TextEdit for good in 4 of 8 tries, its main thread waiting in NSDocument's save on the document's previous activity; with the pause, 0 of 8 (experiments section 31). Asked before the click, because the menu is gone after it"
   - "Shortcuts that may open a window (cmd+o/s/n/w/p/g/q/,) wait for the window signature to change, then 0.3 s: Open and Save panels show their title before they take keys"
@@ -30,6 +31,12 @@ conceptualTests:
     steps:
       - action: "a batch of three mouse moves; the user moves the mouse by 100 pt after the second"
         expect: "the third is not run; status takeover"
+  - name: "Going on after a takeover"
+    steps:
+      - action: "the same batch, and the user answers yes to the pause"
+        expect: "the third is not run; the model is told the user took the mouse and gets a fresh screenshot; the run goes on"
+      - action: "a risky key the user allows, then two mouse moves, the user moving the mouse back right after answering"
+        expect: "both moves run; no takeover"
   - name: "Malformed actions"
     steps:
       - action: "the model sends key 'cmd+banana' then type 'x' in one batch"

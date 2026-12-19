@@ -27,6 +27,10 @@ pub const MENU_ITEM_SETTLE: Duration = Duration::from_secs(1);
 
 /// After giving the front back to the app a confirmed action was meant for.
 const REFOCUS_SETTLE: Duration = Duration::from_millis(300);
+/// After the user answers a question in myDive's HUD, moves are not a takeover for this long:
+/// the hand goes back from the answer button. One re-anchor right after the click was not enough,
+/// a move a moment later stopped the run (2026-12-19, the user's own Mac).
+const ANSWER_GRACE: Duration = Duration::from_secs(3);
 /// Between repeats of a cmd shortcut: lets the keys move if the press closed or quit something.
 const REPEAT_SETTLE: Duration = Duration::from_millis(120);
 /// myDive's own app, guarded from every interface: the CLI and the MCP server must not drive its
@@ -91,6 +95,14 @@ pub trait Confirmer: Send + Sync {
     fn ask(&self, question: &str) -> bool {
         self.confirm(question)
     }
+
+    /// After the user took the mouse, whether myDive may go on. `cause` says what happened, as
+    /// the end of "myDive paused because …".
+    fn resume(&self, cause: &str) -> bool {
+        self.ask(&format!(
+            "myDive paused because {cause}.\n\nLet it continue using the mouse and keyboard?"
+        ))
+    }
 }
 
 /// Refuses everything: for callers that run with `ConfirmMode::None`.
@@ -137,6 +149,8 @@ pub struct Executor {
     confirmer: Arc<dyn Confirmer>,
     hosts: Vec<String>,
     expected: (f64, f64),
+    /// Until then a move re-anchors instead of stopping (ANSWER_GRACE).
+    grace_until: Option<Instant>,
     stop: Arc<AtomicBool>,
 }
 
@@ -164,6 +178,7 @@ impl Executor {
             confirmer,
             hosts,
             expected,
+            grace_until: None,
             stop,
         })
     }
@@ -193,7 +208,7 @@ impl Executor {
         moved
     }
 
-    fn check_takeover(&self) -> Result<(), Abort> {
+    fn check_takeover(&mut self) -> Result<(), Abort> {
         if self.opts.takeover == TakeoverMode::Off {
             return Ok(());
         }
@@ -201,6 +216,10 @@ impl Executor {
             .platform
             .mouse_position()
             .map_err(|e| Abort::Takeover(e.to_string()))?;
+        if self.grace_until.is_some_and(|t| Instant::now() < t) {
+            self.expected = now;
+            return Ok(());
+        }
         if dist(now, self.expected) > TAKEOVER_PX {
             return Err(Abort::Takeover(format!(
                 "mouse moved by the user ({:.0},{:.0}) -> ({:.0},{:.0})",
@@ -231,21 +250,7 @@ impl Executor {
             if !allowed {
                 return Err(Abort::Denied(format!("the user did not allow: {what}")));
             }
-            // The user may have clicked to answer: that is not taking over.
-            if let Ok(pos) = self.platform.mouse_position() {
-                self.expected = pos;
-            }
-            // Answering can bring another app to the front (a click in myDive's own HUD makes
-            // myDive the active app): give the front back, then check again, or a key meant for
-            // one app lands in another.
-            // Only an .app is reopened: open -a on a bare program can start it in Terminal.
-            if let Some(app) = before
-                .filter(|b| self.keys_owner().as_ref() != Some(b))
-                .filter(|b| b.trim_end_matches('/').to_lowercase().ends_with(".app"))
-            {
-                let _ = self.platform.open_app(&app);
-                std::thread::sleep(REFOCUS_SETTLE);
-            }
+            self.after_answer(before);
             if self.stopped() {
                 return Err(Abort::Stopped);
             }
@@ -282,6 +287,38 @@ impl Executor {
             self.expected = self.screen.to_logical(p);
         }
         Ok(res)
+    }
+
+    /// The user answered a question: clicking the answer and taking the hand back are not taking
+    /// over, and answering can bring another app to the front (a click in myDive's own HUD makes
+    /// myDive the active app), so the keys go back to the app that had them, or a key meant for
+    /// one app lands in another. Only an .app is reopened: open -a on a bare program can start
+    /// it in Terminal.
+    fn after_answer(&mut self, before: Option<String>) {
+        if let Ok(pos) = self.platform.mouse_position() {
+            self.expected = pos;
+        }
+        self.grace_until = Some(Instant::now() + ANSWER_GRACE);
+        if let Some(app) = before
+            .filter(|b| self.keys_owner().as_ref() != Some(b))
+            .filter(|b| b.trim_end_matches('/').to_lowercase().ends_with(".app"))
+        {
+            let _ = self.platform.open_app(&app);
+            std::thread::sleep(REFOCUS_SETTLE);
+        }
+    }
+
+    /// After a takeover the run pauses and asks the user whether to go on (Confirmer::resume). Yes
+    /// re-anchors where the mouse is, with the same grace and the keys given back to the app the
+    /// user left in front. The kill switch, or no answer, ends the run as before.
+    pub fn resume_after_takeover(&mut self) -> bool {
+        let before = self.keys_owner();
+        let yes = self.confirmer.resume("you moved the mouse");
+        if !yes || self.stopped() {
+            return false;
+        }
+        self.after_answer(before);
+        !self.stopped()
     }
 
     /// Type in pieces, each Return on its own, and repeat the stop, takeover and host checks

@@ -75,6 +75,8 @@ export interface Finished {
 
 export interface ConfirmRequest {
   id: number;
+  /** "action": allow or deny `what`; "resume": go on after the user took the mouse. */
+  kind: "action" | "resume";
   what: string;
 }
 
