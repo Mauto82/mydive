@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::action::{
     Action, ActionResult, Button, Direction, PlannedAction, Point, SETTINGS_PANES,
 };
-use crate::prompts::{COMMON_RULES, verify_text};
+use crate::prompts::{COMMON_RULES, opening, today, verify_text};
 use crate::provider::{Decision, Stop, Usage};
 use crate::screen::Shot;
 
@@ -148,13 +148,24 @@ impl<T: Transport> JsonAgent<T> {
         &self.messages
     }
 
-    pub fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+    pub fn start(
+        &mut self,
+        task: &str,
+        instructions: Option<&str>,
+        shot: &Shot,
+    ) -> Result<Decision> {
         self.messages = vec![Msg {
             role: Role::System,
             text: system_prompt(shot.width, shot.height),
             image: None,
         }];
-        self.add_user(format!("Task: {task}\nCurrent screen:"), Some(shot));
+        self.add_user(
+            format!(
+                "{}\nCurrent screen:",
+                opening(task, instructions, today().as_deref())
+            ),
+            Some(shot),
+        );
         self.call(0)
     }
 
@@ -571,7 +582,7 @@ mod tests {
             replies: vec!["{bad", "{bad again", GOOD],
             temps: vec![],
         });
-        let d = agent.start("task", &shot()).unwrap();
+        let d = agent.start("task", None, &shot()).unwrap();
         assert!(d.done);
         assert_eq!(d.retries, 2);
         assert_eq!(d.usage.input_tokens, 30);
@@ -586,7 +597,7 @@ mod tests {
             replies: vec!["x", "y", "z"],
             temps: vec![],
         });
-        let d = agent.start("task", &shot()).unwrap();
+        let d = agent.start("task", None, &shot()).unwrap();
         assert_eq!(d.stop, Stop::ParseError);
         assert!(d.done);
     }
@@ -600,7 +611,7 @@ mod tests {
             ],
             temps: vec![],
         });
-        agent.start("task", &shot()).unwrap();
+        agent.start("task", None, &shot()).unwrap();
         agent
             .step(&[ActionResult::ok("a1")], Some(&shot()))
             .unwrap();

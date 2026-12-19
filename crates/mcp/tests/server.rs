@@ -217,7 +217,7 @@ impl Provider for Script {
     fn label(&self) -> String {
         "script".into()
     }
-    fn start(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+    fn start(&mut self, _: &str, _: Option<&str>, _: &Shot) -> Result<Decision> {
         let mut actions = vec![Action::OpenApp {
             app: "TextEdit".into(),
         }];
@@ -274,6 +274,7 @@ async fn setup(
             max_steps: 10,
             verify: 1,
             log_dir: None,
+            instructions: None,
         },
         delegate: delegate.map(|build| Delegate {
             label: "delegate-label".into(),

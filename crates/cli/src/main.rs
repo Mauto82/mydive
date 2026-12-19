@@ -110,6 +110,10 @@ struct RunArgs {
     /// Save screenshots, steps.jsonl and result.json here.
     #[arg(long)]
     log_dir: Option<PathBuf>,
+    /// A profile file (Markdown, as the app exports it): the user's instructions, sent with the
+    /// task.
+    #[arg(long)]
+    profile: Option<PathBuf>,
     /// Print the result as JSON on stdout.
     #[arg(long)]
     json: bool,
@@ -254,6 +258,16 @@ fn run(a: RunArgs) -> Result<bool> {
         max_steps: a.max_steps,
         verify: a.verify,
         log_dir: a.log_dir.clone(),
+        instructions: match &a.profile {
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .with_context(|| format!("cannot read the profile {}", path.display()))?;
+                let p = mydive_store::profiles::Profile::parse(&text, "profile");
+                eprintln!("profile: {}", p.name);
+                Some(p.instructions).filter(|i| !i.is_empty())
+            }
+            None => None,
+        },
     };
     let mut on_event = |e: Event| match e {
         Event::Started {
@@ -431,6 +445,9 @@ fn mcp(a: McpArgs) -> Result<()> {
             max_steps: settings.max_steps,
             verify: settings.verify,
             log_dir: a.log_dir.clone(),
+            // do_task works like the app: with the profile active there.
+            instructions: mydive_store::profiles::Profiles::app()
+                .and_then(|ps| ps.instructions(settings.profile.as_deref())),
         },
         delegate,
     };

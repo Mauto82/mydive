@@ -166,8 +166,8 @@ impl Provider for OpenAiProvider {
         format!("{vendor}:{}", self.cfg.model)
     }
 
-    fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
-        self.agent.start(task, shot)
+    fn start(&mut self, task: &str, instructions: Option<&str>, shot: &Shot) -> Result<Decision> {
+        self.agent.start(task, instructions, shot)
     }
 
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {

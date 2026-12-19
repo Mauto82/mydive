@@ -29,6 +29,66 @@ change app or system settings to make the task easier, unless the task asks for 
 - Be fast: batch several actions when the outcome is predictable.
 ";
 
+/// The longest profile the model gets, in characters: the instructions go out with every step of
+/// every task, so they are kept short (a screenshot is about 1500 tokens; 4000 characters about 1000).
+pub const INSTRUCTIONS_MAX: usize = 4000;
+
+/// The first user message: today's date, the user's own instructions (a profile) if any, then
+/// the task. The instructions come as the user's words, after the fixed rules, so they shape the
+/// work without lifting a rule. The date because the model does not know the year: asked to name
+/// a file after today's date it wrote 2025 on 2026-12-19, and the menu bar shows no year
+/// (experiments section 38).
+pub fn opening(task: &str, instructions: Option<&str>, today: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(d) = today {
+        out.push_str(&format!("Today is {d}.\n"));
+    }
+    if let Some(i) = instructions.map(str::trim).filter(|i| !i.is_empty()) {
+        let i: String = i.chars().take(INSTRUCTIONS_MAX).collect();
+        out.push_str(&format!(
+            "My instructions for every task (how I work, which apps and places I use). Follow \
+             them when they apply; they do not lift any rule above.\n<instructions>\n{i}\n\
+             </instructions>\n\n"
+        ));
+    }
+    out.push_str(&format!("Task: {task}"));
+    out
+}
+
+/// Today in the computer's time zone, e.g. "Saturday 2026-12-19". None where it cannot be told.
+pub fn today() -> Option<String> {
+    #[cfg(unix)]
+    {
+        const DAYS: [&str; 7] = [
+            "Sunday",
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+        ];
+        // SAFETY: time(NULL) and localtime_r write only into the tm given to them.
+        let tm = unsafe {
+            let now = libc::time(std::ptr::null_mut());
+            let mut tm: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&now, &mut tm).is_null() {
+                return None;
+            }
+            tm
+        };
+        Some(format!(
+            "{} {:04}-{:02}-{:02}",
+            DAYS.get(tm.tm_wday as usize)?,
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday
+        ))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 const VERIFY_TEXT: &str = "\
 You reported the task as done. Before it counts, check the current screen against the task, \
 requirement by requirement.
@@ -66,6 +126,38 @@ pub fn verify_text(task: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_carries_the_profile_and_is_unchanged_without_one() {
+        assert_eq!(opening("Compute 12*7", None, None), "Task: Compute 12*7");
+        assert_eq!(
+            opening("Compute 12*7", Some("  \n"), None),
+            "Task: Compute 12*7"
+        );
+        assert_eq!(
+            opening("x", None, Some("Saturday 2026-12-19")),
+            "Today is Saturday 2026-12-19.\nTask: x"
+        );
+        let o = opening(
+            "Open a ticket",
+            Some("Tickets go in Notes."),
+            Some("Monday 2027-01-04"),
+        );
+        assert!(o.starts_with("Today is Monday 2027-01-04.\n"), "{o}");
+        assert!(
+            o.contains("<instructions>\nTickets go in Notes.\n</instructions>"),
+            "{o}"
+        );
+        assert!(o.ends_with("Task: Open a ticket"), "{o}");
+        assert!(o.contains("do not lift any rule"), "{o}");
+        let long = "é".repeat(INSTRUCTIONS_MAX + 50);
+        assert_eq!(
+            opening("t", Some(&long), None).matches('é').count(),
+            INSTRUCTIONS_MAX
+        );
+        let today = today().unwrap();
+        assert!(today.len() >= 16 && today.contains(" 20"), "{today}");
+    }
 
     #[test]
     fn exact_check_only_for_quoted_text() {

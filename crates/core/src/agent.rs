@@ -22,6 +22,8 @@ pub struct RunOptions {
     pub verify: u32,
     /// Screenshots, steps.jsonl and result.json go here when set.
     pub log_dir: Option<PathBuf>,
+    /// The user's own instructions (the active profile), sent with the task.
+    pub instructions: Option<String>,
 }
 
 impl Default for RunOptions {
@@ -30,6 +32,7 @@ impl Default for RunOptions {
             max_steps: 30,
             verify: 2,
             log_dir: None,
+            instructions: None,
         }
     }
 }
@@ -175,7 +178,7 @@ fn run_loop(
     let shot = ex.screen.capture()?;
     res.capture_s += shot.capture_ms / 1000.0;
     log.shot("step00.png", &shot);
-    let mut decision = provider.start(task, &shot)?;
+    let mut decision = provider.start(task, opts.instructions.as_deref(), &shot)?;
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
     let mut checked = false;
 

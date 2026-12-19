@@ -170,7 +170,7 @@ impl Provider for Script {
     fn label(&self) -> String {
         "script".into()
     }
-    fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+    fn start(&mut self, task: &str, _: Option<&str>, shot: &Shot) -> Result<Decision> {
         self.seen
             .lock()
             .unwrap()
@@ -233,6 +233,7 @@ fn run(
         max_steps: 10,
         verify,
         log_dir: None,
+        instructions: None,
     };
     let res = run_task("the task", &mut p, ex, &opts, &mut |_: Event| {});
     let seen = seen.lock().unwrap().clone();

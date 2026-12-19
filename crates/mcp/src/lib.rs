@@ -758,6 +758,7 @@ impl MydiveServer {
                 .log_dir
                 .as_ref()
                 .map(|root| root.join(run_dir_name())),
+            instructions: self.cfg.run.instructions.clone(),
         };
         let mut on_event = |e: Event| {
             // A batch that went through adds nothing the next step does not say.

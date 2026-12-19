@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod profiles;
+
 use anyhow::{Context, Result, bail};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
@@ -105,6 +107,9 @@ pub struct Settings {
     /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
     pub voice_locale: String,
     pub language: Language,
+    /// The active profile's file in the profiles folder ([`profiles::Profiles`]); none: no
+    /// instructions.
+    pub profile: Option<String>,
 }
 
 impl Default for Settings {
@@ -127,6 +132,7 @@ impl Default for Settings {
             voice: Voice::Off,
             voice_locale: String::new(),
             language: Language::Auto,
+            profile: None,
         }
     }
 }
