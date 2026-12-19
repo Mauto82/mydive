@@ -37,7 +37,7 @@ def label(args) -> str:
     return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}")
 
 
-def run_external(args, prompt: str, log_dir: Path) -> ExternalResult:
+def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) -> ExternalResult:
     cmd = [args.agent_bin, "run", prompt, "--json", "--log-dir", str(log_dir),
            "--provider", args.provider, "--model", args.model, "--verify", str(args.verify),
            "--max-steps", str(args.max_steps), "--confirm", args.confirm, "--takeover", args.takeover,
@@ -48,6 +48,8 @@ def run_external(args, prompt: str, log_dir: Path) -> ExternalResult:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:
         cmd.append("--allow-terminal")
+    if profile:
+        cmd += ["--profile", str(profile)]
     t0 = time.perf_counter()
     out = subprocess.run(cmd, capture_output=True, text=True)
     print(out.stderr, end="", flush=True)  # the agent's progress lines
