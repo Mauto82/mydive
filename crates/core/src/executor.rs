@@ -1,5 +1,5 @@
 //! Runs planned actions on the desktop through a [`Platform`], with mydive's safety rules:
-//! no keystrokes into the app running mydive, no terminals, confirmation for risky combos, and
+//! no keystrokes into the app running myDive, no terminals, confirmation for risky combos, and
 //! a stop when the user takes the mouse.
 
 use std::sync::Arc;
@@ -20,6 +20,10 @@ pub const SCROLL_LINES_PER_STEP: i32 = 3;
 pub const TAKEOVER_PX: f64 = 15.0;
 /// Longest text one type action may carry.
 pub const MAX_TYPE_CHARS: usize = 5000;
+/// Pause after a click on a menu item. A cmd+s right after Edit > Transformations > Make Upper
+/// Case hung TextEdit in 4 of 8 tries (AppKit's save waits on the document's previous activity
+/// forever); with 1 s in between, 0 of 8 (experiments section 31).
+pub const MENU_ITEM_SETTLE: Duration = Duration::from_secs(1);
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -46,7 +50,7 @@ const TERMINAL_APPS: [&str; 16] = [
     "tabby.app",
     "rio.app",
 ];
-const TERMINAL_BLOCKED: &str = "Blocked: mydive does not open or type into terminal apps. Do the task \
+const TERMINAL_BLOCKED: &str = "Blocked: myDive does not open or type into terminal apps. Do the task \
 with the apps it names, through their own windows and menus.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,9 +220,21 @@ impl Executor {
         if let Action::Type { text } = &pa.action {
             return self.type_checked(&pa.id, text);
         }
+        // Asked before the click: the menu is gone after it.
+        let on_menu_item = match &pa.action {
+            Action::Click { at: Some(p), .. } => {
+                let (x, y) = self.screen.to_logical(*p);
+                self.platform.menu_item_at(x, y)
+            }
+            _ => false,
+        };
         let res = self
             .dispatch(pa)
             .unwrap_or_else(|e| ActionResult::error(&pa.id, format!("{e:#}")));
+        // A menu command still running when the next shortcut arrives can hang the app.
+        if on_menu_item && res.ok {
+            sleep(MENU_ITEM_SETTLE);
+        }
         // Expect the mouse where the action put it, not where it is now: a move the user makes
         // while an action runs must still count as taking over.
         let target = match &pa.action {
@@ -280,7 +296,7 @@ impl Executor {
         if whole_name {
             return Ok(ActionResult::text(
                 id,
-                "OK (the field had only the name before the extension selected: mydive selected \
+                "OK (the field had only the name before the extension selected: myDive selected \
                  the whole name first, so the extension is not doubled)",
             ));
         }
@@ -309,7 +325,7 @@ impl Executor {
                 .ends_with(&format!(".{}", ext.to_lowercase()))
     }
 
-    /// Refuse a click or drag that would land in the app running mydive or in a terminal (a window,
+    /// Refuse a click or drag that would land in the app running myDive or in a terminal (a window,
     /// or its menu bar). When the platform cannot tell who gets the point, the frontmost app
     /// decides; when it cannot tell that either, the click is refused.
     fn guard_point(&self, lx: f64, ly: f64) -> Result<(), String> {
@@ -319,7 +335,7 @@ impl Executor {
         // launches or selects it, and a file dropped on it opens there.
         if let Some(app) = self.platform.opens_at(lx, ly).filter(|a| protected(a)) {
             return Err(format!(
-                "Blocked: the item at that point opens in {}, the app running mydive or a terminal. \
+                "Blocked: the item at that point opens in {}, the app running myDive or a terminal. \
                  Leave it alone and do the task with other apps.",
                 bundle_name(&app)
             ));
@@ -331,7 +347,7 @@ impl Executor {
         if owner.is_none() && front.is_none() {
             // The hit test failed and no window is in front: nothing says whose point it is.
             return Err(
-                "Blocked: mydive cannot tell which app is at that point. Take a screenshot \
+                "Blocked: myDive cannot tell which app is at that point. Take a screenshot \
                  and try again, or use open_app to bring the target app to the front."
                     .into(),
             );
@@ -348,7 +364,7 @@ impl Executor {
             .map(|p| bundle_name(&p))
             .unwrap_or_else(|| "an unknown app".into());
         Err(format!(
-            "Blocked: that point is on {app}, the app running mydive or a terminal. Use open_app to \
+            "Blocked: that point is on {app}, the app running myDive or a terminal. Use open_app to \
              bring the target app to the front, then take a screenshot."
         ))
     }
@@ -392,7 +408,7 @@ impl Executor {
             && path.is_some_and(|p| TERMINAL_APPS.contains(&bundle_name(p).as_str()))
     }
 
-    /// Refuse keystrokes that would land in the app running mydive (a stray Return there runs a
+    /// Refuse keystrokes that would land in the app running myDive (a stray Return there runs a
     /// command or sends a chat message) or in a terminal. Cmd shortcuts without Return pass, so
     /// the agent can still cmd+tab away; open_app is the reliable way out.
     fn guard_host(&self, a: &Action) -> Result<(), String> {
@@ -491,7 +507,7 @@ impl Executor {
         }
         if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {
             return Err(format!(
-                "Blocked: the keyboard belongs to {}, the app running mydive. Use open_app to bring \
+                "Blocked: the keyboard belongs to {}, the app running myDive. Use open_app to bring \
                  the target app to the front, then take a screenshot.",
                 bundle_name(&a)
             ));
@@ -499,7 +515,7 @@ impl Executor {
         match front {
             Some(f) if !self.hosts.contains(&bundle_name(&f)) => Ok(()),
             other => Err(format!(
-                "Blocked: the frontmost window belongs to {}, the app running mydive. Use open_app to \
+                "Blocked: the frontmost window belongs to {}, the app running myDive. Use open_app to \
                  bring the target app to the front, then take a screenshot.",
                 other
                     .map(|f| bundle_name(&f))

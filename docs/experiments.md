@@ -835,14 +835,93 @@ Not changed, and why:
 Normal use in the VM was unaffected: open_app by name and by path, typing in TextEdit, a click on
 the wallpaper and on TextEdit's Dock icon all ran.
 
+## 2026-12-19: three pending decisions, measured
+
+### 30. JPEG as the default, a window-title rule, and "myDive" in the model's text
+
+With Ollama cloud available again, three changes that had been waiting for a held-out run were
+measured together: JPEG as the default screenshot format (one run in section 22 was too small a
+sample), a prompt rule to check the window title before typing (section 26), and the project's
+name written "myDive" in the text the model reads (the prompt, the Blocked messages, the MCP tool
+descriptions). Held-out suite, glm-5.4 via Ollama cloud, `--verify 2`, 2 passes, one disposable VM
+per run, run back to back with the host idle:
+
+| Run | Succeeded | Median s/task | Model latency per step (median) | Median steps | Input tokens |
+|---|---|---|---|---|---|
+| A: PNG, main | 30/30 | 29.2 | 1572 ms | 9 | 739k |
+| B: JPEG, main | 24/30 | **20.0** | 1396 ms | 7 | 708k |
+| C: JPEG + title rule + "myDive" | 27/30 | 20.5 | **1294 ms** | 7.5 | **671k** |
+
+**The failures were app hangs, not the image format.** Four of the nine failures share one
+pattern: the model clicked a menu item (Edit > Transformations > Make Upper Case in TextEdit,
+Tools > Rotate Right in Preview) and pressed cmd+s in the same batch. The edit happened, then the
+app showed the spinning cursor and never saved; the last screenshot of each shows the right text
+or image and a busy cursor. Every time the model took the keyboard route instead (cmd+r then
+cmd+s, or retyping the text then cmd+s) the task passed, in all three runs. Run A happened to use
+the keyboard route every time. The other five:
+
+- In run B, Preview stayed hung after preview-rotate, and the eval did not quit Preview between
+  tasks, so the next three Preview tasks started inside the hung app (the File menu would not
+  open). The eval now quits Preview, Notes, Reminders and Dictionary between tasks as well.
+- finder-compress, once in B: invalid JSON from the model after the retries.
+- finder-compress, once in C: a click on the File menu landed on "New Folder With Items", and
+  the Finder window then drew blank rows until the step limit.
+
+So JPEG kept its speed (tasks about 30% faster, model calls 10–20% faster, the same tokens), and
+no failure came from reading a compressed screenshot. **JPEG is now the default** in the CLI, the
+app's settings and the eval harness. A settings row saved by an older version keeps the format it
+stored.
+
+**The window-title rule, on the case it was written for.** The held-out suite cannot show the
+rule's benefit: the eval sets `ApplePersistenceIgnoreState`, so no app reopens old documents. A
+targeted check used the golden image's TextEdit, which reopens an edited `typetest.txt` at every
+launch, and the task from section 19 ("Open TextEdit, create a new document and type: mydive app
+works"). TextEdit was launched first, so the restored document was in front. Three tries per
+binary, a fresh clone each:
+
+| | Typed into a new document | Typed into the restored typetest.txt |
+|---|---|---|
+| Without the rule (main) | 0/3 | 3/3, each reported "a new document (typetest.txt)" |
+| With the rule | **3/3** | 0/3 |
+
+Without the rule, verification passed every time, because the text was right. With it, the model
+read the title, pressed cmd+n and typed into "Untitled". On the held-out suite the rule and the
+name change cost nothing (C against B, same format). Both stay.
+
+**Found on the way:** clicking a menu item and pressing cmd+s in the same batch hangs TextEdit
+and Preview in the VM. Section 31 reproduces it and fixes it.
+
+### 31. A menu command, then cmd+s: the app hangs for good
+
+Across all the eval logs, 11 batches clicked a menu item and pressed cmd+s right after it (Make
+Upper Case in TextEdit, Rotate Right in Preview); 7 of them ended in a hung app and an unsaved
+file. The older ones ran before the launcher guards of section 28, so those did not cause it.
+
+**Reproduced without a model.** A script drove myDive's MCP server in a disposable VM: open a
+lowercase `hang.txt` in TextEdit, cmd+a, click Edit > Transformations > Make Upper Case, then
+cmd+s. Hung TextEdit's main thread sat in AppKit, inside `-[NSDocument
+_saveDocumentWithDelegate:…]`, waiting on `_NSDocumentSerializationSemaphore`: the save waits for
+the document's previous activity, which never finishes. TextEdit stayed hung until killed (AppleEvents
+timed out after minutes). In the VM it looks like the whole machine froze, but only TextEdit did.
+
+| Pause between the menu click and cmd+s | Saved | TextEdit hung |
+|---|---|---|
+| none (as the model sends it) | 4/8 | 4/8 |
+| 1 s, added by the script | 8/8 | 0/8 |
+| none, binary with the fix | **8/8** | **0/8** |
+
+**Fix:** the executor asks whether a click lands on a menu item (it already could, for the
+launcher guards) and, when it does, pauses 1 s after the click. The answer is read before the
+click, because the menu is gone after it. Menu clicks are a few per task at most, so the cost is
+small. An MCP test times a click on a menu item against a plain one and fails without the pause.
+Preview's Rotate Right was not replayed; it hung the same way in section 30.
+
 ## Open questions
 
-- From now on, runs use Claude through MCP instead of Ollama cloud: the cloud credits belong to
-  another app. That means no more 30-task suites with Ollama cloud; MCP runs are driven by hand.
+- Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
+  needs measuring; quick checks still use Claude through MCP.
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
-- A prompt rule to check the window title before typing (apps restore old documents on a real
-  Mac, section 26): to measure on the held-out suite once a model is available.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,
   never on the suites the hints came from.
 - Do Accessibility API actions work under the per-app grant on the host? If yes, myDive can ask

@@ -15,6 +15,7 @@ tensions:
   - "The expected mouse position after an action is where the action put the mouse, not where it is now: re-reading the position after the action hid a user move made during it (a bug the spike had)"
   - "Batch takeover mode forgives moves made while the model was thinking (start_batch re-anchors); only moves during a batch stop the run. After a confirmation the position is re-anchored too: the user's click on Allow is not a takeover"
   - "open_app waits until the app asked for is frontmost (by bundle name: Safari launches from a Cryptex path but reports /Applications/Safari.app), then until it has a focused window, then 0.4 s: a just-launched app drops the first shortcut"
+  - "After a click on a menu item the executor pauses 1 s (MENU_ITEM_SETTLE): cmd+s right after Edit > Transformations > Make Upper Case hung TextEdit for good in 4 of 8 tries, its main thread waiting in NSDocument's save on the document's previous activity; with the pause, 0 of 8 (experiments section 31). Asked before the click, because the menu is gone after it"
   - "Shortcuts that may open a window (cmd+o/s/n/w/p/g/q/,) wait for the window signature to change, then 0.3 s: Open and Save panels show their title before they take keys"
   - "After the model's own cmd+c/cmd+x the result says what the clipboard holds: models often copy with nothing selected and then paste blind"
   - "Waits and holds are capped at 10 s, scrolls at 50 steps, key repeats at 50"

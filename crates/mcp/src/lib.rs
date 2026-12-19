@@ -436,7 +436,7 @@ impl MydiveServer {
     }
 
     #[tool(
-        description = "Hand a whole task to mydive's own agent and wait until it finishes (often 20-60 s). It works from screenshots with its own model, checks its result twice and returns the outcome and its final message. Use it for tasks you do not need to watch step by step; give every detail in `task`."
+        description = "Hand a whole task to myDive's own agent and wait until it finishes (often 20-60 s). It works from screenshots with its own model, checks its result twice and returns the outcome and its final message. Use it for tasks you do not need to watch step by step; give every detail in `task`."
     )]
     async fn do_task(
         &self,
@@ -586,7 +586,7 @@ impl MydiveServer {
         if d.refused {
             return Err(error_result(
                 "Paused: the user did not allow the agent to continue. Stop and ask the user; they \
-                 can restart the mydive MCP server to let it work again.",
+                 can restart the myDive MCP server to let it work again.",
             ));
         }
         let Some(pause) = d.paused.clone() else {
@@ -824,7 +824,7 @@ then stop and ask the user.",
         );
         if let Some(d) = &self.cfg.delegate {
             text.push_str(&format!(
-                " For a whole task you do not need to watch, call `do_task`: it runs mydive's own agent with {} (screenshots go to {}).",
+                " For a whole task you do not need to watch, call `do_task`: it runs myDive's own agent with {} (screenshots go to {}).",
                 d.label, d.data_location
             ));
         }

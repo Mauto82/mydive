@@ -91,7 +91,7 @@ impl Default for Settings {
             confirm: Confirm::Risky,
             keep_run_logs: false,
             max_edge: 1280,
-            image_format: ImageFormat::Png,
+            image_format: ImageFormat::Jpeg,
         }
     }
 }

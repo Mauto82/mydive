@@ -93,8 +93,9 @@ struct RunArgs {
     /// Long edge of the screenshots sent to the model.
     #[arg(long, default_value_t = 1280)]
     max_edge: u32,
-    /// Screenshot encoding: png, or jpeg (about a third of the bytes, same tokens).
-    #[arg(long, default_value = "png")]
+    /// Screenshot encoding: jpeg (the default: a fifth of the bytes of png, same tokens, faster
+    /// model calls) or png.
+    #[arg(long, default_value = "jpeg")]
     image_format: ImageFormat,
     /// Save screenshots, steps.jsonl and result.json here.
     #[arg(long)]
