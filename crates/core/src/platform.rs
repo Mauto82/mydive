@@ -39,6 +39,11 @@ pub trait Platform: Send + Sync {
 
     /// Launch or activate an app by name; returns at once.
     fn open_app(&self, name: &str) -> Result<()>;
+    /// Open a System Settings pane by its name in [`crate::action::SETTINGS_PANES`]; returns at
+    /// once.
+    fn open_settings(&self, pane: &str) -> Result<()> {
+        anyhow::bail!("opening the settings pane {pane:?} is not supported on this platform")
+    }
     /// The bundle (or executable) path an app name resolves to, when it can be told.
     fn app_path(&self, name: &str) -> Option<String>;
     /// Path of the app owning the frontmost normal window. Panels such as Spotlight are skipped.

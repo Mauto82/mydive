@@ -1,6 +1,7 @@
 purpose: "The rules every model gets, and the verification prompt sent when the model says done"
 
 tensions:
+  - "The open_settings rule (use it, not the settings search) came from an Italian Mac: searching for schermo landed in Accessibility's display options, not in the displays pane (Schermi on macOS 26) (2026-12-19)"
   - "Every change here is measured on the held-out suite in a disposable VM before it stays (project.ctx); the prompts are the ones the spike measured at 29/30 held-out runs with glm-5.4"
   - "The rule to check the window title before typing stays although the held-out suite cannot show its benefit (the eval stops apps from reopening documents): with TextEdit reopening an old document, the model typed into it 3/3 times without the rule and into a new document 3/3 with it, and the held-out suite did not change (experiments section 30)"
   - "No app-specific hints: in the spike they cost +44% tokens and did not help on unseen tasks"

@@ -101,6 +101,12 @@ impl Platform for Fake {
         self.log(format!("open {name}"));
         Ok(())
     }
+    fn open_settings(&self, pane: &str) -> Result<()> {
+        *self.front.lock().unwrap() = Some("/Applications/System Settings.app".into());
+        *self.active.lock().unwrap() = None;
+        self.log(format!("settings {pane}"));
+        Ok(())
+    }
     fn app_path(&self, name: &str) -> Option<String> {
         Some(format!("/Applications/{name}.app"))
     }
@@ -716,4 +722,26 @@ fn the_mydive_app_is_guarded_from_every_interface() {
     assert!(seen[1].contains("Blocked"), "{}", seen[1]);
     assert!(seen[2].contains("Blocked"), "{}", seen[2]);
     assert_eq!(count(&fake, "key enter"), 0);
+}
+
+#[test]
+fn open_settings_takes_a_known_pane_by_name() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::Risky, false);
+    let pane = |p: &str| decide(vec![Action::OpenSettings { pane: p.into() }], false, "");
+    let (_, seen) = run(
+        vec![pane("Displays"), pane("monitor"), decide(vec![], true, "x")],
+        &mut ex,
+        0,
+    );
+    // The name is normalized, and System Settings is waited for.
+    assert_eq!(count(&fake, "settings displays"), 1, "{:?}", fake.calls());
+    assert!(
+        seen[1].contains("system settings.app is now frontmost"),
+        "{}",
+        seen[1]
+    );
+    // A pane outside the list fails with the list, so the model can pick again.
+    assert!(seen[2].contains("unknown settings pane"), "{}", seen[2]);
+    assert!(seen[2].contains("displays, sound"), "{}", seen[2]);
+    assert!(!fake.calls().iter().any(|c| c == "settings monitor"));
 }

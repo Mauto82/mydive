@@ -1166,6 +1166,59 @@ stop, none while the user spoke, so the bubble shows the words only at the end.
 
 **Caveats.** One Mac, one voice, a quiet room; the tasks were the user's, not a fixed suite.
 
+## 2026-12-19 (evening): settings panes by name
+
+### 37. open_settings: a System Settings pane by name, whatever the Mac's language
+
+On the developer's Mac (macOS 27, Italian) the task "connect the iPad as a second display, below"
+searched the settings instead of clicking, and the search for "schermo" kept landing in
+Accessibility's display options. The fix is an action, not advice: `open_settings` takes one of 29
+fixed pane names (displays, sound, keyboard, desktop_dock...) and opens the pane through its
+`x-apple.systempreferences:` URL, plus one prompt line telling the model to use it instead of the
+settings search. Every pane id was first opened one by one in a disposable VM (macOS 26.6),
+reading the window title: General has no id that shows a title and was left out, Control Center
+is Menu Bar since macOS 26, and trackpad could not be checked (the VM has no trackpad).
+
+A new suite, `spike/tasks-settings.toml`: four settings tasks with prompts in Italian (open the
+display settings and read the resolution, dark mode, Dock autohide, turn off autocorrect).
+glm-5.4 via Ollama cloud, `--verify 2`, 3 passes each, one disposable VM per run, main against
+the branch:
+
+| Settings suite, 12 runs | Succeeded | Median s/task | Runs at the 30-step cap | Input tokens |
+|---|---|---|---|---|
+| VM in English, main | 8/12 (displays check wrong, see below) | 13.8 | 4 | 526k |
+| VM in English, open_settings | 9/12 (same) | 20.4 | 2 | **356k** |
+| **VM in Italian**, main | 12/12 | 24.0 | 4 | 651k |
+| **VM in Italian**, open_settings | 12/12 | **21.4** | **2** | **424k (-35%)** |
+
+- **The model used it every time**: 24 of 24 runs on the branch started with open_settings on the
+  right pane, and the held-out settings tasks did too.
+- **The VM did not reproduce the search.** With the sidebar in view, main clicked its way to the
+  right pane every time, in English and in Italian. So the success rate could not move; what moved
+  is the path: the display task in 3 steps instead of 5, the Dock in 4 instead of 6, a third fewer
+  tokens, half the runs that hit the step cap.
+- **The first suite run measured nothing in Italian**: System Settings' own `AppleLanguages`
+  had no effect, the app stayed in English and the display check looked for an Italian title.
+  The suite now switches the whole Mac (`defaults write -g AppleLanguages`), which works; the
+  displays pane is "Schermi" on macOS 26.
+- Dark mode and autocorrect still hit the cap now and then on both binaries: the model clicks
+  the right control over and over (dark mode) or wanders inside Keyboard > Text Input (autocorrect).
+  Not caused by how the pane was reached.
+
+Held-out suite, same setup, 2 passes:
+
+| Held-out, 30 runs | Succeeded | Median s/task | Model latency per step (median) | Input tokens |
+|---|---|---|---|---|
+| main | 30/30 | 15.4 | 994 ms | 538k |
+| open_settings | 27/30 | 18.8 | 1434 ms | 636k |
+
+The three failures are in Finder, TextEdit and Notes, which never reach the settings: a duplicate
+whose check failed, both lines made bold instead of the first, and a Notes check that timed out
+after 120 s. Ollama cloud was slower during the second run (latency +44%, one 502 error). Held-out
+runs of the same binary have ranged from 24 to 30 of 30 (section 30), so this is within the noise,
+but it is not proof of no cost: the prompt is 70 tokens longer. The two held-out settings tasks
+passed in fewer steps (5 and 5 against 7 and 6). **open_settings stays.**
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

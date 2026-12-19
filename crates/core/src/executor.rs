@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::action::{Action, ActionResult, Direction, PlannedAction, truncate};
+use crate::action::{Action, ActionResult, Direction, PlannedAction, SETTINGS_PANES, truncate};
 use crate::keys::{self, has, parse_combo};
 use crate::platform::{Platform, WindowSig, bundle_name};
 use crate::screen::Screen;
@@ -32,6 +32,8 @@ const REPEAT_SETTLE: Duration = Duration::from_millis(120);
 /// myDive's own app, guarded from every interface: the CLI and the MCP server must not drive its
 /// HUD and settings (a model there could point the provider at another server).
 pub const MYDIVE_APP: &str = "mydive.app";
+/// The app open_settings brings to the front.
+const SETTINGS_APP: &str = "System Settings";
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -638,6 +640,7 @@ impl Executor {
                 Ok(ActionResult::ok(id))
             }
             Action::OpenApp { app } => self.open_app(id, app),
+            Action::OpenSettings { pane } => self.open_settings(id, pane),
             Action::Invalid { reason } => bail!("{reason}"),
         }
     }
@@ -785,6 +788,30 @@ impl Executor {
         self.platform
             .open_app(name)
             .with_context(|| format!("cannot open app {name:?}"))?;
+        self.wait_front(id, name)
+    }
+
+    /// A pane by its fixed name, whatever the Mac's language: the model searching the settings
+    /// for a translated word landed on the wrong pane.
+    fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
+        let pane = pane.trim().to_lowercase().replace([' ', '-'], "_");
+        if !SETTINGS_PANES.contains(&pane.as_str()) {
+            bail!(
+                "unknown settings pane {pane:?}; open_settings takes one of: {}",
+                SETTINGS_PANES.join(", ")
+            );
+        }
+        self.platform
+            .open_settings(&pane)
+            .with_context(|| format!("cannot open the settings pane {pane:?}"))?;
+        // Already in front on another pane, System Settings is "ready" at once: give the pane
+        // time to load.
+        sleep(Duration::from_millis(600));
+        self.wait_front(id, SETTINGS_APP)
+    }
+
+    /// Wait until the app asked for is frontmost, then until it is ready for keys.
+    fn wait_front(&self, id: &str, name: &str) -> Result<ActionResult> {
         let target = self.platform.app_path(name).map(|t| bundle_name(&t));
         // Safari and System Settings take ~4 s cold.
         let deadline = Instant::now() + Duration::from_secs(8);

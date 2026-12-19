@@ -13,7 +13,9 @@ use std::time::Instant;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
+use crate::action::{
+    Action, ActionResult, Button, Direction, PlannedAction, Point, SETTINGS_PANES,
+};
 use crate::prompts::{COMMON_RULES, verify_text};
 use crate::provider::{Decision, Stop, Usage};
 use crate::screen::Shot;
@@ -23,8 +25,9 @@ pub const JSON_RETRIES: u32 = 2;
 const JSON_FIX: &str = "Your last reply was not valid JSON ({error}). Reply again with exactly one \
 JSON object that matches the schema. Inside strings, escape double quotes as \\\" or use single quotes.";
 
-const ACTION_NAMES: [&str; 12] = [
+const ACTION_NAMES: [&str; 13] = [
     "open_app",
+    "open_settings",
     "left_click",
     "right_click",
     "double_click",
@@ -54,6 +57,7 @@ pub fn schema() -> Value {
                         "region": {"type": "array", "items": {"type": "integer"}},
                         "text": {"type": "string"},
                         "app": {"type": "string"},
+                        "pane": {"type": "string", "enum": SETTINGS_PANES},
                         "scroll_direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                         "scroll_amount": {"type": "integer"},
                         "duration": {"type": "number"}
@@ -78,6 +82,7 @@ You see one screenshot per turn and answer ONLY with JSON:
 
 Actions (only these fields):
 - {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
+- {{"name": "open_settings", "pane": "displays"}} (opens that System Settings pane; panes: {panes})
 - {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
 - {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
 - {{"name": "mouse_move", "coordinate": [x, y]}}
@@ -90,7 +95,8 @@ Coordinates are pixels of the screenshot: x from 0 to {}, y from 0 to {}.
 After your actions run you get a new screenshot. Click the center of the element you target.
 "#,
         width - 1,
-        height - 1
+        height - 1,
+        panes = SETTINGS_PANES.join(", ")
     )
 }
 
@@ -347,6 +353,10 @@ fn to_action(raw: &Value) -> Action {
             .or_else(|| s("text"))
             .map(|app| Action::OpenApp { app })
             .ok_or("open_app needs app".to_string()),
+        "open_settings" => s("pane")
+            .or_else(|| s("text"))
+            .map(|pane| Action::OpenSettings { pane })
+            .ok_or("open_settings needs pane".to_string()),
         "left_click" | "right_click" | "double_click" | "triple_click" | "middle_click" => {
             let button = match name.as_str() {
                 "right_click" => Button::Right,
@@ -428,6 +438,25 @@ mod tests {
     fn parse(s: &str) -> Parsed {
         let mut id = 0;
         parse_reply(s, &mut id).unwrap()
+    }
+
+    #[test]
+    fn open_settings_reads_the_pane_and_the_prompt_lists_the_panes() {
+        let p = parse(
+            r#"{"observation":"x","actions":[{"name":"open_settings","pane":"displays"},
+            {"name":"open_settings"}],"done":false,"message":""}"#,
+        );
+        assert_eq!(
+            p.actions[0].action,
+            Action::OpenSettings {
+                pane: "displays".into()
+            }
+        );
+        assert!(matches!(p.actions[1].action, Action::Invalid { .. }));
+        let prompt = system_prompt(1280, 800);
+        assert!(prompt.contains("open_settings"));
+        assert!(prompt.contains("displays, sound, bluetooth"));
+        assert!(prompt.contains("not the settings' search field"));
     }
 
     #[test]
