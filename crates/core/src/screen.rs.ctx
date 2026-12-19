@@ -1,0 +1,21 @@
+purpose: "Screenshots in model space and the conversion between model space and logical points, for the main display or for the whole desktop when there are several displays"
+
+tensions:
+  - "With several displays (DisplayMode::All, the default) the screenshot is one image of the whole desktop: every display where macOS says it is, black where there is none. One image, not one per display, so a point still names one place and no action, prompt or provider had to learn display numbers; the price is detail, the same long edge (1280) now covering more points (zoom gives it back). Added after the iPad as main display hid every window on the Mac's own screen from the model (2026-12-19)"
+  - "The origin of the conversion is the desktop's top-left corner, negative when a display sits above or left of the main one: logical = origin + model * logical size / model size. Every click, drag and the takeover anchor go through it, so they land on any display"
+  - "The displays are read again before every screenshot and the geometry of the last screenshot is the one coordinates are converted with: a display can be added, removed or moved during a run (the iPad task does exactly that), and the model answers about the image it saw"
+  - "With several displays the shot carries a note: the display list in the image's coordinates, each one placed next to the main display (above, below, left, right), and where the mouse is, with every screenshot: System Settings shows the displays as a list, and the model took that list for the arrangement and redid a finished task (2026-12-19); about 100 tokens a step, several displays only. Names come from Core Graphics (built-in display, external display N): NSScreen names need the main thread. With one display there is no note and nothing changes: earlier measurements hold"
+  - "The agent looks with capture_still: frames 150 ms apart until two in a row differ in under 0.1% of their pixels, at most 1.5 s. A fixed 400 ms was not enough for a Finder duplicate: the copy's icon was still flying over the original, and the model renamed the original (tasks-real, 2026-12-19). A caret blinks in far fewer pixels; a still screen costs one extra frame and 150 ms a step"
+  - "DisplayMode::Main is the old behaviour, the main display alone: a setting for those who want it"
+
+conceptualTests:
+  - name: "The user's desk: an iPad as the main display, the Mac's screen above it"
+    steps:
+      - action: "two displays, the built-in one at (-352,-1329) 2056x1329 above the main one at (0,0) 1389x970, long edge 1280"
+        expect: "one 1145x1280 screenshot; its (0,0) is (-352,-1329); the main display starts at (196,740); the note places the built-in display above the main one"
+      - action: "the model clicks in the upper part of the screenshot"
+        expect: "the click lands at negative y, on the display above"
+  - name: "Main only"
+    steps:
+      - action: "two displays, displays set to main"
+        expect: "the main display alone, as before, no note"

@@ -18,6 +18,7 @@ export interface Settings {
   keep_run_logs: boolean;
   max_edge: number;
   image_format: "png" | "jpeg";
+  displays: "all" | "main";
   hidden_apps: string[];
   voice: "off" | "hold" | "always";
   voice_locale: string;

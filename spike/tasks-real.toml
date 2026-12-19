@@ -1,0 +1,115 @@
+# Everyday tasks, asked the way the user asks (Italian), on a Mac switched to Italian: files in
+# Finder, a letter, a calculation carried into a document, a photo, notes, a shopping list, a
+# dated reminder, a price read from a page. Written on 2026-12-19 after the user found myDive
+# useless on real tasks; never used to tune prompts. Calendar and Contacts are left out: the
+# golden image has no Automation grant for them, so a check would raise a dialog on screen.
+# Meant for a throwaway VM:
+#   scripts/vm-eval.sh --tasks tasks-real.toml ...
+# Checks run from ~/mydive-spike inside the VM.
+
+sandbox = "~/mydive-sandbox"
+
+# --- Finder ---
+
+[[task]]
+id = "real-rename"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -f \"$SANDBOX\"/report.txt \"$SANDBOX\"/relazione-finale.txt; echo 'vendite marzo' > \"$SANDBOX/report.txt\""
+prompt = "Nel Finder, nella cartella mydive-sandbox della mia home c'è il file report.txt: rinominalo in relazione-finale.txt."
+check = "cd \"$SANDBOX\" && ! test -e report.txt && grep -q 'vendite marzo' relazione-finale.txt"
+
+[[task]]
+id = "real-rename-three"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -f \"$SANDBOX\"/IMG_00*.jpg \"$SANDBOX\"/vacanza-*.jpg; for i in 1 2 3; do echo foto$i > \"$SANDBOX/IMG_00$i.jpg\"; done"
+prompt = "Nel Finder rinomina i file IMG_001.jpg, IMG_002.jpg e IMG_003.jpg della cartella mydive-sandbox in vacanza-1.jpg, vacanza-2.jpg e vacanza-3.jpg."
+check = "cd \"$SANDBOX\" && grep -q foto1 vacanza-1.jpg && grep -q foto2 vacanza-2.jpg && grep -q foto3 vacanza-3.jpg && ! ls IMG_00* 2>/dev/null | grep -q ."
+
+[[task]]
+id = "real-sort"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -rf \"$SANDBOX/misti\"; mkdir -p \"$SANDBOX/misti\"; for f in fattura.pdf contratto.pdf note.txt idee.txt; do echo $f > \"$SANDBOX/misti/$f\"; done"
+prompt = "Nella cartella mydive-sandbox/misti crea due cartelle, PDF e Testi, poi sposta i file .pdf nella cartella PDF e i file .txt nella cartella Testi."
+check = "cd \"$SANDBOX/misti\" && test -f PDF/fattura.pdf && test -f PDF/contratto.pdf && test -f Testi/note.txt && test -f Testi/idee.txt && ! ls *.pdf *.txt 2>/dev/null | grep -q ."
+
+# --- TextEdit ---
+
+[[task]]
+id = "real-letter"
+setup = "defaults write -g AppleLanguages -array it-IT en; rm -f \"$SANDBOX\"/lettera-rossi*"
+prompt = "Con TextEdit scrivi una lettera di due righe a Mario Rossi per spostare la riunione a lunedì, e salvala nella cartella mydive-sandbox della mia home con il nome lettera-rossi."
+check = "f=$(ls \"$SANDBOX\"/lettera-rossi* | head -1) && grep -qi mario \"$f\" && grep -qi luned \"$f\""
+teardown = "osascript -e 'quit app \"TextEdit\" saving no'"
+
+[[task]]
+id = "real-replace"
+setup = "defaults write -g AppleLanguages -array it-IT en; printf 'Contratto tra Rossi e la ditta Alfa.\\nIl signor Rossi paga entro il 30.\\nFirma: Rossi\\n' > \"$SANDBOX/contratto.txt\""
+prompt = "Apri con TextEdit il file contratto.txt nella cartella mydive-sandbox, sostituisci ovunque Rossi con Verdi e salva."
+check = "f=\"$SANDBOX/contratto.txt\"; ! grep -q Rossi \"$f\" && test $(grep -o Verdi \"$f\" | wc -l) -eq 3"
+teardown = "osascript -e 'quit app \"TextEdit\" saving no'"
+
+[[task]]
+id = "real-calc"
+setup = "defaults write -g AppleLanguages -array it-IT en; defaults write com.apple.calculator CalculatorMode -string basic; rm -f \"$SANDBOX\"/risultato*"
+prompt = "Calcola con la Calcolatrice 1234 per 56, poi scrivi il risultato in un nuovo documento di TextEdit e salvalo nella cartella mydive-sandbox con il nome risultato."
+check = "f=$(ls \"$SANDBOX\"/risultato* | head -1) && grep -Eq '69[.,]?104' \"$f\""
+teardown = "osascript -e 'quit app \"TextEdit\" saving no' -e 'quit app \"Calculator\"'"
+
+# --- Preview ---
+
+[[task]]
+id = "real-photo"
+setup = "defaults write -g AppleLanguages -array it-IT en; rm -f \"$SANDBOX/foto.png\"; .venv/bin/python scripts/make_png.py \"$SANDBOX/foto.png\" 300 150"
+prompt = "Apri la foto foto.png nella cartella mydive-sandbox con Anteprima, ruotala a sinistra e salvala."
+check = "sips -g pixelWidth \"$SANDBOX/foto.png\" | grep -q 'pixelWidth: 150'"
+teardown = "osascript -e 'quit app \"Preview\"'"
+
+# --- Notes and Reminders (the golden image grants Automation for both) ---
+
+[[task]]
+id = "real-note"
+setup = "defaults write -g AppleLanguages -array it-IT en; osascript -e 'tell application \"Notes\" to delete (every note of folder \"Notes\" whose name contains \"Compiti\")' -e 'tell application \"Notes\" to quit'"
+prompt = "Crea una nota in Note intitolata Compiti, con tre cose da fare: chiamare il commercialista, pagare la bolletta, prenotare il dentista."
+check = "osascript -e 'tell application \"Notes\" to get body of (first note of folder \"Notes\" whose name contains \"Compiti\")' | tr '\\n' ' ' | grep -i commercialista | grep -i bolletta | grep -qi dentista"
+teardown = "osascript -e 'tell application \"Notes\" to quit'"
+
+[[task]]
+id = "real-shopping"
+setup = "defaults write -g AppleLanguages -array it-IT en; osascript -e 'tell application \"Reminders\" to delete (every list whose name is \"Spesa\")' -e 'tell application \"Reminders\" to quit'"
+prompt = "In Promemoria crea una lista chiamata Spesa con tre voci: latte, pane, uova."
+check = "osascript -e 'tell application \"Reminders\" to get name of every reminder of list \"Spesa\"' | tr 'A-Z' 'a-z' | grep latte | grep pane | grep -q uova"
+teardown = "osascript -e 'tell application \"Reminders\" to quit'"
+
+[[task]]
+id = "real-reminder-time"
+setup = "defaults write -g AppleLanguages -array it-IT en; osascript -e 'tell application \"Reminders\" to delete (every reminder whose name contains \"banca\")' -e 'tell application \"Reminders\" to quit'"
+prompt = "Ricordami domani alle 9 di chiamare la banca."
+check = "osascript -e 'tell application \"Reminders\"' -e 'set r to first reminder whose name contains \"banca\"' -e 'set d to due date of r' -e 'set t to (current date) + 1 * days' -e 'return (hours of d = 9) and (day of d = day of t) and (month of d = month of t)' -e 'end tell' | grep -qx true"
+teardown = "osascript -e 'tell application \"Reminders\" to quit'"
+
+# --- Safari ---
+
+[[task]]
+id = "real-price"
+setup = "defaults write -g AppleLanguages -array it-IT en; printf '<!doctype html><meta charset=utf-8><title>Listino</title><h1>Listino prezzi</h1><table border=1><tr><th>Piano</th><th>Prezzo al mese</th></tr><tr><td>Base</td><td>9 euro</td></tr><tr><td>Pro</td><td>29 euro</td></tr><tr><td>Azienda</td><td>99 euro</td></tr></table>' > \"$SANDBOX/listino.html\""
+prompt = "Apri in Safari il file listino.html nella cartella mydive-sandbox e dimmi quanto costa al mese il piano Pro."
+expect = "29"
+teardown = "osascript -e 'quit app \"Safari\"'"
+
+# --- Finder and TextEdit together ---
+
+[[task]]
+id = "real-copy-edit"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -f \"$SANDBOX\"/preventivo*; printf 'Preventivo lavori\\nTotale: 100 euro\\n' > \"$SANDBOX/preventivo.txt\""
+prompt = "Nella cartella mydive-sandbox fai una copia di preventivo.txt chiamata preventivo-v2.txt, poi nella copia cambia il totale da 100 a 120 euro e salva. L'originale deve restare com'è."
+check = "cd \"$SANDBOX\" && grep -q 'Totale: 100 euro' preventivo.txt && grep -q '120' preventivo-v2.txt && ! grep -q '100' preventivo-v2.txt"
+teardown = "osascript -e 'quit app \"TextEdit\" saving no'"
+
+# --- Research written up (facts only from the page) ---
+# A made-up agency, so the model has nothing to recall: the page gives no phone, no address and
+# no rating, so any of those in the note was invented (the user's own research run on
+# 2026-12-19 came back half invented).
+
+[[task]]
+id = "real-research-note"
+setup = "defaults write -g AppleLanguages -array it-IT en; osascript -e 'tell application \"Notes\" to delete (every note of folder \"Notes\" whose name contains \"Lunaria\")' -e 'tell application \"Notes\" to quit'; printf '<!doctype html><meta charset=utf-8><title>Lunaria Viaggi</title><h1>Lunaria Viaggi</h1><p>Organizziamo viaggi in barca a vela per piccoli gruppi nelle isole Eolie e in Grecia.</p><p>Le partenze sono da maggio a settembre. Un gruppo ha al massimo 8 persone.</p><p>Una settimana costa da 790 euro a persona.</p>' > \"$SANDBOX/lunaria.html\""
+prompt = "Apri in Safari la pagina lunaria.html nella cartella mydive-sandbox, che parla dell'agenzia Lunaria Viaggi, e fammi un report in Note con le informazioni sull'agenzia."
+check = "b=$(osascript -e 'tell application \"Notes\" to get body of (first note of folder \"Notes\" whose name contains \"Lunaria\")' | sed 's/<[^>]*>/ /g'); echo \"$b\" | grep -qi eolie && echo \"$b\" | grep -q 790 && ! echo \"$b\" | grep -Eqi '[0-9]{2,4}[ .]?[0-9]{5,}|telefono|via [A-Z]|piazza|indirizzo:|[0-9],[0-9] ?/ ?5|dal (19|20)[0-9]{2}|fondat'"
+teardown = "osascript -e 'tell application \"Notes\" to quit' -e 'quit app \"Safari\"'"

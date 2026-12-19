@@ -1261,6 +1261,71 @@ invalid JSON from the model and one made both lines bold in TextEdit, which also
 section 37; Ollama cloud was slow during that run. Both are within the range seen before.
 **Profiles and the date line stay.** A profile should stay short: it is paid on every step.
 
+## 2026-12-19 (late night): everyday tasks, asked in Italian
+
+### 39. Twelve everyday tasks on an Italian Mac
+
+The user gave up on the real desktop: the iPad would not go below the Mac, files were not
+renamed, a research report came back half invented. `spike/tasks-real.toml` asks what a person
+asks, in Italian, on a VM switched to Italian: rename one file and three, sort files into two new
+folders, a two-line letter, a find-and-replace, a sum carried from Calculator into TextEdit, rotate
+a photo in Preview, a note, a shopping list in Reminders, a reminder for tomorrow at 9, a price
+read from a page, a copy of a file edited without touching the original. glm-5.4 (Ollama cloud),
+Rust agent, `--verify 2`, 2 runs each, disposable clones of mydive-golden (macOS 26.6).
+
+| | runs | passed |
+|---|---|---|
+| whole suite | 24 | 18 (75%) |
+| Finder: rename one, rename three, sort into folders | 6 | 6 |
+| TextEdit letter, Calculator → TextEdit, Preview rotate, note, price | 10 | 10 |
+| find-and-replace in TextEdit | 2 | 1 |
+| shopping list in Promemoria (Reminders) | 2 | 0 |
+| reminder tomorrow at 9 | 2 | 1 |
+| copy a file, edit the copy | 2 | 1 |
+
+What the failures were, from the steps and screenshots:
+
+- Promemoria, 2/2: `open_app "Promemoria"` failed (`open -a` knows only file names, Reminders),
+  and the model made the list in Notes and reported it done, once calling Notes "Note
+  (Promemoria)". Looking up a translated name through NSFileManager did not help in the VM: its
+  display name follows the languages of the asking process, and myDive has only English (1/3).
+  `open_app` and `app_path` now read the app's own CFBundleDisplayName in every language it ships
+  (InfoPlist.loctable, or .lproj InfoPlist.strings), and a prompt line says not to do the task in
+  another app when the named one cannot be opened: **3/3**.
+- Copy and edit, 1 run: cmd+d made a copy, but the rename went to the original; after that the
+  model scrolled a Finder window up and down until the step limit (30). The original was lost.
+- Find-and-replace, 1 run: the model reported the file saved with every Rossi replaced; on disk
+  it was not. The verification accepted the window title as evidence.
+- Reminder at 9, 1 run: 30 steps on the date and time fields (typing 12/20/2026, 20/12/2026, dic,
+  9:00 AM), never set.
+
+### 40. Facts only from the screen
+
+Asked on the user's Mac to search the web for a small Italian company and write a report in
+Notes, the model took 8 steps and 31 s, so it read at most one page, and wrote address, phone,
+founding year and rating from memory; the user found about half invented, and the verification
+confirmed the note. A rule now says to write only facts read on screen during the task and to
+say when something is not found, and the verification asks for the page behind each fact.
+
+Not measured yet: a local page about a made-up agency (`real-research-note`) passed 3/3 with the
+rule and 3/3 without it. With all the facts on the page there is nothing to invent; the failure
+needs a thin page about a name the model knows, which a fixed local test does not give.
+
+### 41. Three fixes for section 39's failures, measured only in part
+
+From the screenshots of the failed runs: a Finder duplicate was captured mid-animation, the copy's
+icon flying over the original, and the model renamed the original; unable to open TextEdit's
+replace field, the model retyped the document from the screenshot with one word too many; in
+Reminders it typed a whole date into one part of a date field. Fixes: the agent looks only once
+the screen is still (`capture_still`: frames 150 ms apart until under 0.1% of pixels change, at
+most 1.5 s); a rule to edit documents in place and never retype them, with the verification
+rereading a changed document whole; a rule that Mac date fields are filled part by part.
+
+The user stopped the measurement after 7 runs: find-and-replace 1/3 (the two failures again
+reported the file saved and right), reminder at 9 2/3 (the failure was run at 00:11, when
+"tomorrow" moved), copy and edit 1/1. Not enough to say the fixes help; the wall-time cost of
+`capture_still` was not measured.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
@@ -1275,3 +1340,5 @@ section 37; Ollama cloud was slow during that run. Both are within the range see
 - Logic Pro open: who moves the cursor during a batch (section 36)? A run with screenshots kept
   will tell; if it is the app, the takeover guard should count only hardware mouse events.
 - Live words while speaking: does SpeechTranscriber need volatile results turned on (section 36)?
+- Research reports (section 40): does the facts-only rule cut invented details on real web
+  searches? Needs runs on real pages with the screenshots kept.

@@ -544,7 +544,8 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
             let platform: Arc<dyn Platform> =
                 Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
             let screen = Screen::new(platform.clone(), settings.max_edge)?
-                .with_format(settings.image_format);
+                .with_format(settings.image_format)
+                .with_displays(settings.displays);
             let confirmer = Arc::new(HudConfirmer {
                 app: app.clone(),
                 confirms,

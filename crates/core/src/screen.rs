@@ -5,10 +5,16 @@
 //!   logical points  (e.g. 1728x1117)         -> what the platform clicks
 //!   model space     (e.g. 1280x827)          -> what the model sees and answers in
 //! Everything outside this module and the platform talks in model space.
+//!
+//! With several displays (DisplayMode::All) the screenshot is the whole desktop, every display
+//! where it really is and black where there is none, so one model-space point still names one
+//! place: logical = origin + model * scale, the origin being the desktop's top-left corner,
+//! negative when a display sits above or left of the main one.
 
 use std::io::Cursor;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use image::codecs::jpeg::JpegEncoder;
@@ -17,7 +23,28 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageEncoder, RgbImage};
 
 use crate::action::Point;
-use crate::platform::Platform;
+use crate::platform::{Display, Platform};
+
+/// Which displays the model sees: all of them as arranged, or only the main one (the one with
+/// the menu bar, the only one before). The same with a single display.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DisplayMode {
+    #[default]
+    All,
+    Main,
+}
+
+impl std::str::FromStr for DisplayMode {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "all" => Ok(Self::All),
+            "main" => Ok(Self::Main),
+            other => Err(format!("unknown displays {other:?}: use all or main")),
+        }
+    }
+}
 
 /// How screenshots are encoded for the model. Vision models bill an image by its pixels, so the
 /// format does not change the tokens; JPEG makes the request about a third of the PNG's size,
@@ -69,6 +96,9 @@ pub struct Shot {
     pub width: u32,
     pub height: u32,
     pub capture_ms: f64,
+    /// Text to read with the image: which displays it shows and where the mouse is (several
+    /// displays only).
+    pub note: Option<String>,
 }
 
 impl std::fmt::Debug for Shot {
@@ -84,22 +114,34 @@ impl std::fmt::Debug for Shot {
     }
 }
 
+/// What the last screenshot covers: the main display, or the whole desktop.
+#[derive(Debug, Clone, PartialEq)]
+struct Geometry {
+    origin: (f64, f64),
+    logical: (f64, f64),
+    model: (u32, u32),
+    /// Empty when the screenshot is the main display alone.
+    displays: Vec<Display>,
+}
+
 pub struct Screen {
     platform: Arc<dyn Platform>,
-    pub logical: (f64, f64),
-    pub model: (u32, u32),
+    max_long_edge: u32,
+    mode: DisplayMode,
     pub format: ImageFormat,
+    geo: Mutex<Geometry>,
 }
 
 impl Screen {
     /// `max_long_edge` 1280 worked best in the spike: smaller images lose small text.
     pub fn new(platform: Arc<dyn Platform>, max_long_edge: u32) -> Result<Self> {
-        let logical = platform.screen_size()?;
+        let geo = geometry(&*platform, max_long_edge, DisplayMode::All)?;
         Ok(Self {
             platform,
-            logical,
-            model: model_size(logical, max_long_edge),
+            max_long_edge,
+            mode: DisplayMode::All,
             format: ImageFormat::Png,
+            geo: Mutex::new(geo),
         })
     }
 
@@ -108,43 +150,122 @@ impl Screen {
         self
     }
 
+    pub fn with_displays(mut self, mode: DisplayMode) -> Self {
+        self.mode = mode;
+        if let Ok(geo) = geometry(&*self.platform, self.max_long_edge, mode) {
+            *self.geo.lock().unwrap() = geo;
+        }
+        self
+    }
+
+    /// The size, in logical points, of what the last screenshot shows.
+    pub fn logical(&self) -> (f64, f64) {
+        self.geo.lock().unwrap().logical
+    }
+
+    /// The size of the last screenshot: the model's coordinate frame.
+    pub fn model(&self) -> (u32, u32) {
+        self.geo.lock().unwrap().model
+    }
+
     pub fn to_logical(&self, p: Point) -> (f64, f64) {
-        let x = (p.x.clamp(0, self.model.0 as i32 - 1)) as f64;
-        let y = (p.y.clamp(0, self.model.1 as i32 - 1)) as f64;
-        (
-            (x * self.logical.0 / self.model.0 as f64).round(),
-            (y * self.logical.1 / self.model.1 as f64).round(),
-        )
+        to_logical(&self.geo.lock().unwrap(), p)
     }
 
     pub fn to_model(&self, lx: f64, ly: f64) -> Point {
-        Point::new(
-            (lx * self.model.0 as f64 / self.logical.0).round() as i32,
-            (ly * self.model.1 as f64 / self.logical.1).round() as i32,
-        )
+        to_model(&self.geo.lock().unwrap(), lx, ly)
     }
 
+    /// The displays are read again before every screenshot: one can be added, removed or
+    /// moved during a run, and the model's next coordinates refer to the image it got.
     pub fn capture(&self) -> Result<Shot> {
         let t0 = Instant::now();
-        let img = DynamicImage::ImageRgba8(self.platform.capture()?).to_rgb8();
-        let img = image::imageops::resize(&img, self.model.0, self.model.1, FilterType::Triangle);
+        let (geo, img) = self.frame()?;
+        self.finish(geo, img, t0)
+    }
+
+    /// A screenshot of a screen that has stopped moving: frames are taken until two in a row
+    /// look the same (less than STILL_SHARE of the pixels changed), or until `max` has passed.
+    /// Taken mid-animation, a Finder duplicate showed the copy's icon still flying over the
+    /// original, and the model renamed the original (tasks-real, 2026-12-19). A blinking caret
+    /// or a small spinner stays under the share; a playing video ends at `max`.
+    pub fn capture_still(&self, max: Duration) -> Result<Shot> {
+        let t0 = Instant::now();
+        let (mut geo, mut img) = self.frame()?;
+        while t0.elapsed() < max {
+            sleep(STILL_GAP);
+            let (g, next) = self.frame()?;
+            let still = g.model == geo.model && changed_share(&img, &next) < STILL_SHARE;
+            (geo, img) = (g, next);
+            if still {
+                break;
+            }
+        }
+        self.finish(geo, img, t0)
+    }
+
+    /// The desktop grabbed and scaled to model space, with the geometry it was taken with.
+    fn frame(&self) -> Result<(Geometry, RgbImage)> {
+        let geo = geometry(&*self.platform, self.max_long_edge, self.mode)
+            .unwrap_or_else(|_| self.geo.lock().unwrap().clone());
+        let img = DynamicImage::ImageRgba8(self.grab(&geo)?).to_rgb8();
+        let img = image::imageops::resize(&img, geo.model.0, geo.model.1, FilterType::Triangle);
+        Ok((geo, img))
+    }
+
+    fn finish(&self, geo: Geometry, img: RgbImage, t0: Instant) -> Result<Shot> {
+        let note = self.note(&geo);
+        let (width, height) = geo.model;
+        *self.geo.lock().unwrap() = geo;
         Ok(Shot {
             data: Arc::new(encode(&img, self.format)?),
             format: self.format,
-            width: self.model.0,
-            height: self.model.1,
+            width,
+            height,
             capture_ms: ms(t0),
+            note,
         })
+    }
+
+    fn grab(&self, geo: &Geometry) -> Result<image::RgbaImage> {
+        if geo.displays.is_empty() {
+            return self.platform.capture();
+        }
+        let (x, y) = geo.origin;
+        let (w, h) = geo.logical;
+        self.platform.capture_area(x, y, w, h)
+    }
+
+    /// With several displays: the arrangement as macOS has it, with every screenshot (System
+    /// Settings shows the displays as a list the model took for the arrangement), and where the
+    /// mouse is, so the model knows which display it is working on.
+    fn note(&self, geo: &Geometry) -> Option<String> {
+        if geo.displays.is_empty() {
+            return None;
+        }
+        let mut out = vec![describe(geo)];
+        if let Ok((mx, my)) = self.platform.mouse_position() {
+            let p = to_model(geo, mx, my);
+            let on = geo
+                .displays
+                .iter()
+                .find(|d| mx >= d.x && mx < d.x + d.width && my >= d.y && my < d.y + d.height)
+                .map_or("no display".to_string(), |d| d.name.clone());
+            out.push(format!("The mouse is on the {on}, at ({}, {}).", p.x, p.y));
+        }
+        Some(out.join("\n"))
     }
 
     /// `[x0, y0, x1, y1]` in model space, returned at full resolution and scaled down to fit
     /// the model-space frame (the computer-use toolset's zoom contract).
     pub fn zoom(&self, region: [i32; 4]) -> Result<Shot> {
         let t0 = Instant::now();
-        let img = DynamicImage::ImageRgba8(self.platform.capture()?).to_rgb8();
+        let geo = self.geo.lock().unwrap().clone();
+        let model = geo.model;
+        let img = DynamicImage::ImageRgba8(self.grab(&geo)?).to_rgb8();
         let (sx, sy) = (
-            img.width() as f64 / self.model.0 as f64,
-            img.height() as f64 / self.model.1 as f64,
+            img.width() as f64 / model.0 as f64,
+            img.height() as f64 / model.1 as f64,
         );
         let [x0, y0, x1, y1] = region;
         let left = (x0.min(x1).max(0) as f64 * sx).round() as u32;
@@ -156,8 +277,8 @@ impl Screen {
         }
         let crop =
             image::imageops::crop_imm(&img, left, top, right - left, bottom - top).to_image();
-        let scale = (self.model.0 as f64 / crop.width() as f64)
-            .min(self.model.1 as f64 / crop.height() as f64)
+        let scale = (model.0 as f64 / crop.width() as f64)
+            .min(model.1 as f64 / crop.height() as f64)
             .min(1.0);
         let crop = if scale < 1.0 {
             let (w, h) = (
@@ -175,7 +296,111 @@ impl Screen {
             width: w,
             height: h,
             capture_ms: ms(t0),
+            note: None,
         })
+    }
+}
+
+/// The main display alone, or with several displays in `All` the box around all of them.
+fn geometry(platform: &dyn Platform, max_long_edge: u32, mode: DisplayMode) -> Result<Geometry> {
+    let displays = match mode {
+        DisplayMode::All => platform.displays(),
+        DisplayMode::Main => Vec::new(),
+    };
+    if let Some(geo) = desktop(displays, max_long_edge) {
+        return Ok(geo);
+    }
+    let logical = platform.screen_size()?;
+    Ok(Geometry {
+        origin: (0.0, 0.0),
+        logical,
+        model: model_size(logical, max_long_edge),
+        displays: Vec::new(),
+    })
+}
+
+/// The box around several displays; `None` for one display or none.
+fn desktop(displays: Vec<Display>, max_long_edge: u32) -> Option<Geometry> {
+    if displays.len() < 2 {
+        return None;
+    }
+    let x0 = displays.iter().map(|d| d.x).fold(f64::INFINITY, f64::min);
+    let y0 = displays.iter().map(|d| d.y).fold(f64::INFINITY, f64::min);
+    let x1 = displays
+        .iter()
+        .map(|d| d.x + d.width)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let y1 = displays
+        .iter()
+        .map(|d| d.y + d.height)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let logical = (x1 - x0, y1 - y0);
+    Some(Geometry {
+        origin: (x0, y0),
+        logical,
+        model: model_size(logical, max_long_edge),
+        displays,
+    })
+}
+
+fn to_logical(geo: &Geometry, p: Point) -> (f64, f64) {
+    let x = (p.x.clamp(0, geo.model.0 as i32 - 1)) as f64;
+    let y = (p.y.clamp(0, geo.model.1 as i32 - 1)) as f64;
+    (
+        (geo.origin.0 + x * geo.logical.0 / geo.model.0 as f64).round(),
+        (geo.origin.1 + y * geo.logical.1 / geo.model.1 as f64).round(),
+    )
+}
+
+fn to_model(geo: &Geometry, lx: f64, ly: f64) -> Point {
+    Point::new(
+        ((lx - geo.origin.0) * geo.model.0 as f64 / geo.logical.0).round() as i32,
+        ((ly - geo.origin.1) * geo.model.1 as f64 / geo.logical.1).round() as i32,
+    )
+}
+
+/// The displays in the screenshot, in its coordinates, and where each sits next to the main one.
+fn describe(geo: &Geometry) -> String {
+    let main = geo.displays.iter().find(|d| d.main);
+    let mut lines = vec![format!(
+        "This screenshot ({}x{}) shows {} displays as they are arranged; black is outside every \
+         display. Clicks work on any of them. This is the real arrangement, read from macOS:",
+        geo.model.0,
+        geo.model.1,
+        geo.displays.len()
+    )];
+    for d in &geo.displays {
+        let a = to_model(geo, d.x, d.y);
+        let b = to_model(geo, d.x + d.width, d.y + d.height);
+        let place = match main {
+            _ if d.main => "the main display, with the menu bar".to_string(),
+            Some(m) => side(d, m).to_string(),
+            None => "a display".to_string(),
+        };
+        lines.push(format!(
+            "- {} ({place}): x {} to {}, y {} to {}",
+            d.name,
+            a.x,
+            b.x - 1,
+            a.y,
+            b.y - 1
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Where `d` sits next to the main display `m`.
+fn side(d: &Display, m: &Display) -> &'static str {
+    if d.y + d.height <= m.y {
+        "above the main display"
+    } else if d.y >= m.y + m.height {
+        "below the main display"
+    } else if d.x + d.width <= m.x {
+        "left of the main display"
+    } else if d.x >= m.x + m.width {
+        "right of the main display"
+    } else {
+        "overlapping the main display"
     }
 }
 
@@ -185,6 +410,24 @@ pub fn model_size(logical: (f64, f64), max_long_edge: u32) -> (u32, u32) {
         (logical.0 * scale).round() as u32,
         (logical.1 * scale).round() as u32,
     )
+}
+
+/// Two frames 150 ms apart are compared to tell a still screen from a moving one.
+const STILL_GAP: Duration = Duration::from_millis(150);
+/// The share of pixels that may change between two frames of a still screen: a caret is about
+/// 40 pixels of a 1280x800 image (0.005%), a Finder icon in flight about 2500 (0.25%).
+const STILL_SHARE: f64 = 0.001;
+
+/// The share of pixels whose colour moved by more than a little (24 on any channel, above JPEG
+/// noise) between two images of the same size.
+fn changed_share(a: &RgbImage, b: &RgbImage) -> f64 {
+    let n = a.pixels().len().max(1);
+    let changed = a
+        .pixels()
+        .zip(b.pixels())
+        .filter(|(p, q)| p.0.iter().zip(q.0.iter()).any(|(x, y)| x.abs_diff(*y) > 24))
+        .count();
+    changed as f64 / n as f64
 }
 
 fn encode(img: &RgbImage, format: ImageFormat) -> Result<Vec<u8>> {
@@ -217,9 +460,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_caret_is_still_a_flying_icon_is_not() {
+        let base = RgbImage::from_pixel(1280, 800, image::Rgb([240, 240, 240]));
+        assert_eq!(changed_share(&base, &base), 0.0);
+        let mut caret = base.clone();
+        for y in 300..318 {
+            for x in 400..402 {
+                caret.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        assert!(changed_share(&base, &caret) < STILL_SHARE);
+        let mut icon = base.clone();
+        for y in 300..350 {
+            for x in 400..450 {
+                icon.put_pixel(x, y, image::Rgb([30, 120, 220]));
+            }
+        }
+        assert!(changed_share(&base, &icon) > STILL_SHARE);
+    }
+
+    #[test]
     fn model_size_keeps_aspect() {
         assert_eq!(model_size((1728.0, 1117.0), 1280), (1280, 827));
         assert_eq!(model_size((1024.0, 768.0), 1280), (1024, 768));
+    }
+
+    /// The user's desk on 2026-12-19: an iPad (Sidecar) as the main display, the Mac's own
+    /// screen above it.
+    fn mac_above_ipad() -> Vec<Display> {
+        let d = |name: &str, x, y, width, height, main| Display {
+            name: name.into(),
+            x,
+            y,
+            width,
+            height,
+            main,
+        };
+        vec![
+            d("built-in display", -352.0, -1329.0, 2056.0, 1329.0, false),
+            d("external display 1", 0.0, 0.0, 1389.0, 970.0, true),
+        ]
+    }
+
+    #[test]
+    fn several_displays_make_one_desktop_with_one_coordinate_space() {
+        let geo = desktop(mac_above_ipad(), 1280).unwrap();
+        assert_eq!(geo.origin, (-352.0, -1329.0));
+        assert_eq!(geo.logical, (2056.0, 2299.0));
+        assert_eq!(geo.model, (1145, 1280));
+        // The screenshot's corner is the Mac's top-left corner, above the main display.
+        assert_eq!(to_logical(&geo, Point::new(0, 0)), (-352.0, -1329.0));
+        // The main display's corner, and back.
+        let p = to_model(&geo, 0.0, 0.0);
+        assert_eq!(p, Point::new(196, 740));
+        let (x, y) = to_logical(&geo, p);
+        assert!(x.abs() <= 2.0 && y.abs() <= 2.0, "{x} {y}");
+        // One display: no desktop, the main display as before.
+        assert!(desktop(mac_above_ipad()[1..].to_vec(), 1280).is_none());
+    }
+
+    #[test]
+    fn the_model_is_told_where_each_display_sits() {
+        let geo = desktop(mac_above_ipad(), 1280).unwrap();
+        let text = describe(&geo);
+        assert!(text.contains("shows 2 displays"), "{text}");
+        assert!(
+            text.contains("- built-in display (above the main display): x 0 to 1144, y 0 to 739"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- external display 1 (the main display, with the menu bar): x 196 to"),
+            "{text}"
+        );
+        let mut ds = mac_above_ipad();
+        ds[0].y = 970.0;
+        let geo = desktop(ds, 1280).unwrap();
+        assert!(describe(&geo).contains("built-in display (below the main display)"));
     }
 
     #[test]

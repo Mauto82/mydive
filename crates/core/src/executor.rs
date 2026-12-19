@@ -844,7 +844,11 @@ impl Executor {
         // Already in front on another pane, System Settings is "ready" at once: give the pane
         // time to load.
         sleep(Duration::from_millis(600));
-        self.wait_front(id, SETTINGS_APP)
+        let mut res = self.wait_front(id, SETTINGS_APP)?;
+        if let (true, Some(note)) = (res.ok, settings_note(&pane)) {
+            res.text.push_str(note);
+        }
+        Ok(res)
     }
 
     /// Wait until the app asked for is frontmost, then until it is ready for keys.
@@ -940,4 +944,24 @@ fn type_pieces(text: &str) -> Vec<String> {
         pieces.push(cur);
     }
     pieces
+}
+
+/// What a pane shows that misleads: told with the result of open_settings, so every model gets it
+/// and only when it is there.
+fn settings_note(pane: &str) -> Option<&'static str> {
+    match pane {
+        // Asked to put an iPad below the Mac, the model clicked the pictures of the displays at
+        // the top of the pane again and again, until the user stopped it (2026-12-19, twice).
+        "displays" => Some(
+            "\nNote: the pictures of the displays at the top of Displays are a list, not the \
+             arrangement: their order says nothing about where a display sits, and clicking one \
+             only chooses which display the settings below apply to. Never judge the arrangement \
+             from them. To place a display above, \
+             below or beside another, click the Arrange… button in this pane (Disponi… on an \
+             Italian Mac; it shows only with two or more displays), drag the display's rectangle \
+             there in the sheet that opens, and close the sheet. Then check the arrangement in the \
+             display list that comes with the next screenshot.",
+        ),
+        _ => None,
+    }
 }

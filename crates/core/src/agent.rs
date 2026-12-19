@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
@@ -13,6 +13,10 @@ use crate::action::ActionResult;
 use crate::executor::{Abort, Executor};
 use crate::provider::{Decision, Provider, Stop, Usage};
 use crate::screen::Shot;
+
+/// The longest wait for the screen to stop moving before the model looks at it (after the
+/// fixed settle): a playing video or a progress bar never stops, and the step goes on anyway.
+const STILL_MAX: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone)]
 pub struct RunOptions {
@@ -218,7 +222,7 @@ fn run_loop(
         if decision.done && res.verify_rounds < opts.verify && !checked {
             res.verify_rounds += 1;
             ex.settle();
-            let vshot = ex.screen.capture()?;
+            let vshot = ex.screen.capture_still(STILL_MAX)?;
             res.capture_s += vshot.capture_ms / 1000.0;
             log.shot(&format!("step{step:02}.verify.png"), &vshot);
             log.step(json!({"step": step, "model_ms": decision.model_ms.round(), "usage": decision.usage,
@@ -299,7 +303,7 @@ fn run_loop(
         // Always hand the model a fresh view: if the batch did not end with an image, take one.
         let obs = if results.last().is_none_or(|r| r.image.is_none()) {
             ex.settle();
-            let s = ex.screen.capture()?;
+            let s = ex.screen.capture_still(STILL_MAX)?;
             res.capture_s += s.capture_ms / 1000.0;
             Some(s)
         } else {
