@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window and the HUD: events and the mydive commands, nothing else",
-  "windows": ["main", "hud"],
-  "permissions": ["core:default"]
+  "description": "The main window and the HUD: events, the mydive commands, and dragging the settings window by its top",
+  "windows": [
+    "main",
+    "hud"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging"
+  ]
 }

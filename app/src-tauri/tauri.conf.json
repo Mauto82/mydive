@@ -17,10 +17,13 @@
         "title": "myDive settings",
         "visible": false,
         "url": "index.html",
-        "width": 600,
-        "height": 720,
-        "minWidth": 480,
-        "minHeight": 520
+        "width": 780,
+        "height": 560,
+        "minWidth": 660,
+        "minHeight": 440,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 20, "y": 26 }
       },
       {
         "label": "hud",

@@ -1,0 +1,133 @@
+/* The settings window, after macOS System Settings: a translucent-looking sidebar, a title over
+   the pane, rows in rounded groups (label left, control right), switches, and the system's light
+   and dark colours. The window's title bar is hidden under the content (tauri.conf.json). */
+:root {
+  color-scheme: light dark;
+  --side: #e8e6e8;
+  --bg: #f2f1f3;
+  --group: #ffffff;
+  --text: #1d1d1f;
+  --muted: #86868b;
+  --line: #e4e4e6;
+  --field: #ffffff;
+  --field-line: #d2d2d6;
+  --accent: #007aff;
+  --on: #34c759;
+  --bad: #ff3b30;
+  --hover: rgba(0, 0, 0, 0.05);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --side: #262427;
+    --bg: #1e1e1e;
+    --group: #2a2a2b;
+    --text: #f5f5f7;
+    --muted: #98989d;
+    --line: #3a3a3c;
+    --field: #3a3a3c;
+    --field-line: #48484a;
+    --accent: #0a84ff;
+    --on: #30d158;
+    --bad: #ff453a;
+    --hover: rgba(255, 255, 255, 0.06);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden; user-select: none; cursor: default; }
+[hidden] { display: none !important; }
+
+.window { display: grid; grid-template-columns: 210px 1fr; height: 100vh; }
+
+/* Sidebar: room for the window buttons at the top, then the panes. */
+.sidebar { background: var(--side); border-right: 1px solid var(--line); padding: 0 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.sidebar .drag { height: 52px; flex: none; }
+.pane-link {
+  display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px;
+  color: var(--text); text-decoration: none; font-size: 13px;
+}
+.pane-link:hover { background: var(--hover); }
+.pane-link.on { background: var(--accent); color: #fff; }
+.ico { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; flex: none; }
+.ico svg { width: 14px; height: 14px; fill: #fff; }
+.ico.gray { background: #8e8e93; } .ico.purple { background: #af52de; } .ico.red { background: #ff375f; }
+.ico.blue { background: #007aff; } .ico.teal { background: #30b0c7; }
+.badge {
+  margin-left: auto; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px;
+  background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center;
+}
+
+/* Content: the pane's title where the title bar would be, then its groups. */
+.content { overflow-y: auto; padding: 0 28px 28px; position: relative; }
+.pane-title { position: sticky; top: 0; z-index: 2; height: 52px; display: flex; align-items: center; background: var(--bg); margin: 0 -28px; padding: 0 28px; }
+.pane-title h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.pane { max-width: 620px; margin: 4px auto 0; }
+h2 { margin: 22px 0 7px 10px; font-size: 13px; font-weight: 600; }
+.pane > .group:first-child, .pane > fieldset:first-child > .group { margin-top: 6px; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+.group { background: var(--group); border-radius: 10px; border: 1px solid var(--line); overflow: hidden; }
+.row {
+  display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 7px 12px;
+  border-top: 1px solid var(--line);
+}
+.group > .row:first-child, .group > fieldset:first-child > .row:first-child { border-top: 0; }
+.group > fieldset > .row { border-top: 1px solid var(--line); }
+.label { flex: 1; display: grid; gap: 2px; }
+.label small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.row.text .label { color: var(--text); line-height: 1.45; }
+.row.buttons { justify-content: flex-end; }
+
+/* Controls on the right. */
+input, select, button { font: inherit; color: var(--text); }
+input:not([type="checkbox"]), select {
+  width: 240px; flex: none; height: 24px; padding: 2px 8px; border-radius: 6px;
+  border: 1px solid var(--field-line); background: var(--field); user-select: text;
+}
+input.narrow { width: 72px; text-align: right; }
+select { -webkit-appearance: none; appearance: none; padding-right: 24px;
+  background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%2386868b' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
+}
+input:focus, select:focus { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; border-color: var(--accent); }
+button {
+  height: 24px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--field-line);
+  background: var(--field); flex: none; cursor: default;
+}
+button:active:not(:disabled) { filter: brightness(0.92); }
+button:disabled { opacity: 0.45; }
+button.plain { border-color: transparent; background: transparent; color: var(--accent); }
+#key-save { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* A switch, like macOS's. */
+input.switch {
+  -webkit-appearance: none; appearance: none; width: 32px; height: 19px; flex: none; margin: 0;
+  border-radius: 10px; background: var(--field-line); position: relative; transition: background 0.15s;
+}
+input.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transition: transform 0.15s;
+}
+input.switch:checked { background: var(--on); }
+input.switch:checked::after { transform: translateX(13px); }
+
+/* Permissions: a green tick when granted, the button to grant it otherwise. */
+.perms .state { font-size: 12px; color: var(--muted); }
+.perms .state.ok { color: var(--on); }
+.perms .state.no { color: var(--bad); }
+
+.foot { margin: 8px 10px 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.saved { position: fixed; right: 18px; bottom: 12px; margin: 0; color: var(--muted); font-size: 11.5px; }
+
+/* History. */
+.history { list-style: none; margin: 0; padding: 0; }
+.history li { display: grid; gap: 2px; padding: 8px 12px 8px 26px; border-top: 1px solid var(--line); position: relative; user-select: text; }
+.history li:first-child { border-top: 0; }
+.history li::before { content: ""; position: absolute; left: 11px; top: 13px; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.history li.ok::before { background: var(--on); }
+.history li.bad::before { background: var(--bad); }
+.history li .muted { color: var(--muted); font-size: 11.5px; }
+.history li.empty { padding-left: 12px; color: var(--muted); }
+.history li.empty::before { display: none; }

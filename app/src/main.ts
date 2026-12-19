@@ -2,22 +2,39 @@ import { api, onFinished, STATUS_LABEL, type ProviderKind, type Settings } from 
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const settingsForm = $<HTMLFormElement>("settings");
-const where = $<HTMLParagraphElement>("where");
 
 let settings: Settings;
 
+// --- panes -------------------------------------------------------------------
+// One pane at a time, like System Settings; the address keeps it (#voice).
+const PANES = ["general", "model", "voice", "privacy", "history"];
+function showPane(name: string) {
+  const pane = PANES.includes(name) ? name : "general";
+  document.querySelectorAll<HTMLElement>("section.pane").forEach((s) => (s.hidden = s.dataset.pane !== pane));
+  document.querySelectorAll<HTMLElement>(".pane-link").forEach((a) => a.classList.toggle("on", a.dataset.pane === pane));
+  const link = document.querySelector<HTMLElement>(`.pane-link[data-pane="${pane}"]`);
+  $("pane-title").textContent = link?.textContent?.replace("!", "").trim() ?? "";
+  if (pane === "history") loadHistory();
+}
+window.addEventListener("hashchange", () => showPane(location.hash.slice(1)));
+
 // --- permissions -------------------------------------------------------------
+function permRow(id: string, granted: boolean) {
+  const state = $(`${id}-state`);
+  state.textContent = granted ? "✓ Allowed" : "Not allowed";
+  state.className = `state ${granted ? "ok" : "no"}`;
+  $(id).hidden = granted;
+}
 async function checkPermissions() {
   const p = await api.permissions();
-  $("perms").hidden = p.accessibility && p.screen_recording;
-  $<HTMLButtonElement>("perm-screen").disabled = p.screen_recording;
-  $<HTMLButtonElement>("perm-ax").disabled = p.accessibility;
+  permRow("perm-screen", p.screen_recording);
+  permRow("perm-ax", p.accessibility);
+  $("perm-badge").hidden = p.accessibility && p.screen_recording;
 }
 $("perm-screen").onclick = async () => {
   if (!(await api.requestScreenCapture())) await api.openPrivacy("screen_recording");
 };
 $("perm-ax").onclick = () => api.openPrivacy("accessibility");
-$("perm-recheck").onclick = checkPermissions;
 window.addEventListener("focus", checkPermissions);
 
 // --- settings ----------------------------------------------------------------
@@ -72,17 +89,20 @@ async function refreshKeyState() {
   if (provider === "ollama") return;
   const status = await api.keyStatus();
   const account = provider === "openrouter" ? "openrouter" : "openai-compat";
-  $("key-state").textContent = status[account] ? "· saved in the Keychain" : "· not set";
+  $("key-state").textContent = status[account] ? "Saved in the Keychain" : "Not set";
 }
 
 async function showWhere(s: Settings) {
   const model =
     s.provider === "ollama" ? s.ollama_model : s.provider === "openrouter" ? s.openrouter_model : s.openai_model;
-  where.textContent = `${model || "no model"} · screenshots go to ${await api.dataLocation(s)}`;
+  const text = `${model || "No model set"}. Screenshots go to ${await api.dataLocation(s)}.`;
+  $("where").textContent = text;
+  $("where-privacy").textContent = text;
 }
 
-settingsForm.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
+// Saved as it changes, like System Settings: no Save button.
+let savedNote: number | undefined;
+async function save() {
   const state = $("settings-state");
   try {
     settings = readSettings();
@@ -92,8 +112,14 @@ settingsForm.addEventListener("submit", async (ev) => {
   } catch (e) {
     state.textContent = String(e);
   }
-  setTimeout(() => (state.textContent = ""), 2500);
+  window.clearTimeout(savedNote);
+  savedNote = window.setTimeout(() => (state.textContent = ""), 1500);
+}
+settingsForm.addEventListener("change", (ev) => {
+  if ((ev.target as HTMLElement).id === "api-key") return;
+  save();
 });
+settingsForm.addEventListener("submit", (ev) => ev.preventDefault());
 
 $("key-save").onclick = async () => {
   const input = $<HTMLInputElement>("api-key");
@@ -101,7 +127,7 @@ $("key-save").onclick = async () => {
     await api.setApiKey(field("provider").value as ProviderKind, input.value);
     input.value = "";
   } catch (e) {
-    $("key-state").textContent = `· ${e}`;
+    $("key-state").textContent = String(e);
     return;
   }
   refreshKeyState();
@@ -130,14 +156,15 @@ async function loadHistory() {
     li.append(task, meta);
     list.append(li);
   }
-  if (!list.children.length) list.innerHTML = '<li class="muted">No runs yet.</li>';
+  if (!list.children.length) list.innerHTML = '<li class="empty">No runs yet.</li>';
 }
 
 async function init() {
   settings = await api.getSettings();
   fillSettings(settings);
   showWhere(settings);
-  checkPermissions();
-  loadHistory();
+  await checkPermissions();
+  // A missing permission opens on General, where it is.
+  showPane($("perm-badge").hidden ? location.hash.slice(1) : "general");
 }
 init();
