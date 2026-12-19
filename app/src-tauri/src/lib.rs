@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::{Event, Platform, RunOptions, RunResult, Screen, run_task};
-use mydive_macos::{MacPlatform, deactivate_app, permissions as mac_permissions};
+use mydive_macos::{MacPlatform, give_keys_to_front_app, permissions as mac_permissions};
 use mydive_store::{Confirm, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -339,7 +339,7 @@ fn show_hud(app: &AppHandle) {
     if let Some(hud) = app.get_webview_window("hud") {
         let _ = hud.show();
     }
-    let _ = app.run_on_main_thread(deactivate_app);
+    let _ = app.run_on_main_thread(give_keys_to_front_app);
 }
 
 fn open_settings(app: &AppHandle) {
