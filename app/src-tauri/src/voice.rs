@@ -39,6 +39,8 @@ pub const MIN_MACOS: u32 = 26;
 pub const STOP_GRACE: Duration = Duration::from_secs(4);
 /// How long the microphone may take to open, a speech model download aside.
 pub const OPEN_LIMIT: Duration = Duration::from_secs(10);
+/// Level lines (about 12 a second) a listening must have had before silence counts as "no sound".
+const SILENT_LEVELS: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -109,16 +111,33 @@ pub struct Ears {
     quick_ends: AtomicU32,
 }
 
-/// The voice log (Logs/org.mydive.desktop/voice.log): what the helper said, minus the levels, so
-/// "it does not hear me" can be told apart from "it hears and does not understand".
+/// The voice log (Logs/org.mydive.desktop/voice.log): what the helper did, so "it does not hear
+/// me" can be told apart from "it hears and does not understand". Not the words: in always mode
+/// the microphone hears every conversation in the room. Past VOICE_LOG_MAX it starts over, the
+/// previous one kept as voice.old.log.
 fn voice_log(app: &AppHandle) -> Option<std::fs::File> {
     let dir = app.path().app_log_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("voice.log"))
-        .ok()
+    let path = dir.join("voice.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > VOICE_LOG_MAX) {
+        let _ = std::fs::rename(&path, dir.join("voice.old.log"));
+    }
+    OpenOptions::new().create(true).append(true).open(path).ok()
+}
+
+const VOICE_LOG_MAX: u64 = 512 * 1024;
+
+/// A helper line as the voice log keeps it: the levels left out (about 12 a second), and of what
+/// was heard only how long it was.
+fn loggable(line: &str, parsed: Option<&Line>) -> Option<String> {
+    match parsed.map(|l| l.kind.as_str()) {
+        Some("level") => None,
+        Some(kind @ ("partial" | "final")) => Some(format!(
+            "{kind}: {} characters",
+            parsed.map_or(0, |l| l.text.chars().count())
+        )),
+        _ => Some(line.to_string()),
+    }
 }
 
 fn log_line(log: &mut Option<std::fs::File>, started: Instant, line: &str) {
@@ -430,12 +449,14 @@ impl Ears {
             let mut ready = false;
             let mut done = false;
             let mut loudest: f32 = 0.0;
+            let mut levels = 0u32;
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if !line.contains("\"level\"") {
-                    log_line(&mut log, started, &line);
+                let parsed = serde_json::from_str::<Line>(&line).ok();
+                if let Some(kept) = loggable(&line, parsed.as_ref()) {
+                    log_line(&mut log, started, &kept);
                 }
-                let Ok(l) = serde_json::from_str::<Line>(&line) else {
+                let Some(l) = parsed else {
                     continue;
                 };
                 match (l.kind.as_str(), purpose) {
@@ -497,6 +518,7 @@ impl Ears {
                     }
                     ("level", _) => {
                         if let Ok(level) = l.text.parse::<f32>() {
+                            levels += 1;
                             loudest = loudest.max(level);
                             let _ = app.emit("voice", Heard::Level { level });
                         }
@@ -518,7 +540,13 @@ impl Ears {
                      Privacy & Security, Microphone?"
                         .to_string()
                 });
-            } else if ready && loudest == 0.0 && error.is_none() && !from_file {
+            } else if ready
+                && levels >= SILENT_LEVELS
+                && loudest == 0.0
+                && error.is_none()
+                && !from_file
+            {
+                // Only after enough of it: a quick click-click can end before the first level.
                 error = Some(
                     "no sound came from the microphone: check the input in System \
                               Settings, Sound"
@@ -528,7 +556,9 @@ impl Ears {
             log_line(
                 &mut log,
                 started,
-                &format!("end: done {done}, loudest {loudest:.2}, error {error:?}"),
+                &format!(
+                    "end: done {done}, {levels} levels, loudest {loudest:.2}, error {error:?}"
+                ),
             );
             let mut now = ears.now.lock().unwrap();
             if now.as_ref().map(|l| l.id) != Some(id) {

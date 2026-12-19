@@ -79,9 +79,9 @@ The app keeps keys in the macOS Keychain.
   so keep an eye on the bubble or use hold to talk.
 
 Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
-the microphone the first time. What the recognizer said goes to
-`~/Library/Logs/org.mydive.desktop/voice.log` (the words, not the audio), to tell "it does not
-hear me" from "it does not understand me".
+the microphone the first time. What the recognizer did goes to
+`~/Library/Logs/org.mydive.desktop/voice.log` (how loud and how many characters, never the words
+or the audio), to tell "it does not hear me" from "it does not understand me".
 
 **The orb** stays on every desktop and over full-screen apps. Drag it by the grip that shows
 when the mouse is over it; it remembers where it was put, on which display, and comes back

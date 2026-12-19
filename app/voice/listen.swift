@@ -261,6 +261,11 @@ if let file {
     await commands.waitForStop()
 } else {
     emit("stage", "asking for the microphone")
+    // macOS asks the user now: a status, so the app waits for them (its OPEN_LIMIT does not run
+    // while the helper is busy) and the HUD says what to do.
+    if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        emit("status", "Allow myDive to use the microphone")
+    }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
         fail("myDive may not use the microphone: allow it in System Settings > Privacy & Security > Microphone.")
     }
