@@ -1,4 +1,7 @@
-import { api, onFinished, STATUS_LABEL, type ProviderKind, type Settings } from "./api";
+import "./dev-mock";
+import { api, onFinished, type ProviderKind, type Settings } from "./api";
+
+import { loadLanguage, said, statusLabel, t, when } from "./i18n";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const settingsForm = $<HTMLFormElement>("settings");
@@ -23,7 +26,7 @@ window.addEventListener("hashchange", () => showPane(location.hash.slice(1)));
 // --- permissions -------------------------------------------------------------
 function permRow(id: string, granted: boolean) {
   const state = $(`${id}-state`);
-  state.textContent = granted ? "✓ Allowed" : "Not allowed";
+  state.textContent = granted ? t("set.allowed") : t("set.notAllowed");
   state.className = `state ${granted ? "ok" : "no"}`;
   $(id).hidden = granted;
 }
@@ -70,6 +73,7 @@ function readSettings(): Settings {
   s.image_format = str("image_format") as Settings["image_format"];
   s.voice = str("voice") as Settings["voice"];
   s.voice_locale = str("voice_locale");
+  s.language = str("language") as Settings["language"];
   s.hidden_apps = str("hidden_apps")
     .split(",")
     .map((a) => a.trim())
@@ -91,13 +95,13 @@ async function refreshKeyState() {
   if (provider === "ollama") return;
   const status = await api.keyStatus();
   const account = provider === "openrouter" ? "openrouter" : "openai-compat";
-  $("key-state").textContent = status[account] ? "Saved in the Keychain" : "Not set";
+  $("key-state").textContent = status[account] ? t("set.keySaved") : t("set.keyNone");
 }
 
 async function showWhere(s: Settings) {
   const model =
     s.provider === "ollama" ? s.ollama_model : s.provider === "openrouter" ? s.openrouter_model : s.openai_model;
-  const text = `${model || "No model set"}. Screenshots go to ${await api.dataLocation(s)}.`;
+  const text = t("set.where", { model: model || t("set.noModel"), where: said(await api.dataLocation(s)) });
   $("where").textContent = text;
   $("where-privacy").textContent = text;
 }
@@ -118,16 +122,18 @@ function save() {
     try {
       const next = readSettings();
       await api.saveSettings(next);
+      const relabel = next.language !== settings.language;
       settings = next;
+      if (relabel) await relanguage();
       // The value kept, where the field was rounded or clamped (step limit).
       field("max_steps").value = String(next.max_steps);
-      state.textContent = "Saved";
+      state.textContent = t("set.saved");
       state.classList.remove("error");
       savedNote = window.setTimeout(() => (state.textContent = ""), 1500);
       showWhere(next);
     } catch (e) {
       // Stays until a save goes through: nothing is saved meanwhile.
-      state.textContent = `Not saved: ${e}`;
+      state.textContent = t("set.notSaved", { e: said(String(e)) });
       state.classList.add("error");
     }
   });
@@ -158,7 +164,7 @@ $("key-save").onclick = async () => {
     await api.setApiKey(field("provider").value as ProviderKind, input.value);
     input.value = "";
   } catch (e) {
-    $("key-state").textContent = String(e);
+    $("key-state").textContent = said(String(e));
     return;
   }
   refreshKeyState();
@@ -182,15 +188,29 @@ async function loadHistory() {
     task.textContent = r.task;
     const meta = document.createElement("span");
     meta.className = "muted";
-    meta.textContent = `${STATUS_LABEL[r.status] ?? r.status} · ${r.steps} steps · ${r.wall_s.toFixed(0)} s · ${r.started_at}`;
+    meta.textContent = `${statusLabel(r.status)} · ${t("set.steps_n", { n: r.steps })} · ${r.wall_s.toFixed(0)} s · ${when(r.started_at)}`;
     li.title = r.message;
     li.append(task, meta);
     list.append(li);
   }
-  if (!list.children.length) list.innerHTML = '<li class="empty">No runs yet.</li>';
+  if (!list.children.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = t("set.noRuns");
+    list.append(empty);
+  }
+}
+
+/** The language changed: the marked text was redone by loadLanguage, the rest is redone here. */
+async function relanguage() {
+  await loadLanguage();
+  showPane(location.hash.slice(1));
+  checkPermissions();
+  refreshKeyState();
 }
 
 async function init() {
+  await loadLanguage();
   settings = await api.getSettings();
   fillSettings(settings);
   loaded = true;

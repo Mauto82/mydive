@@ -21,6 +21,7 @@ export interface Settings {
   hidden_apps: string[];
   voice: "off" | "hold" | "always";
   voice_locale: string;
+  language: "auto" | "it" | "en";
 }
 
 /** What the HUD hears from voice.rs. */
@@ -132,15 +133,3 @@ export function describeEvent(e: AgentEvent): string {
       return e.text;
   }
 }
-
-export const STATUS_LABEL: Record<string, string> = {
-  done: "Done",
-  max_steps: "Gave up (step limit)",
-  takeover: "Stopped: you moved the mouse",
-  denied: "Stopped: not allowed",
-  stopped: "Stopped",
-  refusal: "The model declined",
-  parse_error: "The model's reply was unreadable",
-  max_tokens: "The model's reply was cut off",
-  error: "Error",
-};

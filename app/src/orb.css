@@ -53,9 +53,25 @@
 .orb.s-done .draw { stroke-dasharray: 160; animation: orb-draw 0.7s ease-out both; }
 
 .orb { transition: --a 0.7s ease, --b 0.7s ease, transform 0.18s ease; }
-.orb .ripple { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--a); opacity: 0; }
+/* Waves out of the orb: it breathes at rest, slowly, and the waves quicken in the state's colours
+   while it works. They stay inside the orb's slot (88 pt), the window ends there on two sides. */
+.orb .ripple { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--a); opacity: 0; pointer-events: none; }
+.orb .ripple.r2 { border-color: var(--b); }
+.orb.s-idle .ripple { animation: orb-wave 7.5s ease-out infinite; }
+.orb.s-idle .ripple.r2 { animation-delay: 2.5s; }
+.orb.s-idle .ripple.r3 { animation-delay: 5s; }
+.orb.s-think .ripple, .orb.s-act .ripple, .orb.s-ask .ripple { animation: orb-wave-busy 2.4s ease-out infinite; }
+.orb.s-think .ripple.r2, .orb.s-act .ripple.r2, .orb.s-ask .ripple.r2 { animation-delay: 0.8s; }
+.orb.s-think .ripple.r3, .orb.s-act .ripple.r3, .orb.s-ask .ripple.r3 { animation-delay: 1.6s; }
+.orb.s-act .ripple { animation-duration: 1.5s; }
+.orb.s-act .ripple.r2 { animation-delay: 0.5s; }
+.orb.s-act .ripple.r3 { animation-delay: 1s; }
 .orb.s-listen .ripple { animation: orb-ripple 1.5s ease-out infinite; }
-.orb.s-listen .ripple.r2 { animation-delay: 0.75s; }
+.orb.s-listen .ripple.r2 { animation-delay: 0.5s; }
+.orb.s-listen .ripple.r3 { animation-delay: 1s; }
+/* At rest the whole orb breathes with its waves, and its core glows in and out. */
+.orb.s-idle { animation: orb-breath 7.5s ease-in-out infinite; }
+.orb.s-idle .core { animation: orb-core-glow 7.5s ease-in-out infinite; }
 .orb .bar { transform-box: fill-box; transform-origin: center; animation: orb-eq 0.9s ease-in-out infinite; }
 .orb .bar:nth-child(2) { animation-delay: 0.15s; }
 /* Once the microphone's level comes in, the bars follow it instead of a canned beat. */
@@ -67,7 +83,14 @@
 [data-voice="off"] .orb .l-idle .i-office, [data-voice="hold"] .orb .l-idle .i-hold,
 [data-voice="always"] .orb .l-idle .i-always { display: block; }
 
-@keyframes orb-ripple { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(1.4); } }
+@keyframes orb-ripple { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(1.36); } }
+@keyframes orb-wave { 0% { opacity: 0; transform: scale(0.94); } 18% { opacity: 0.42; } 100% { opacity: 0; transform: scale(1.34); } }
+@keyframes orb-wave-busy { 0% { opacity: 0; transform: scale(0.96); } 12% { opacity: 0.75; } 100% { opacity: 0; transform: scale(1.34); } }
+@keyframes orb-breath { 0%, 100% { transform: scale(0.985); } 50% { transform: scale(1.025); } }
+@keyframes orb-core-glow {
+  0%, 100% { box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.65), inset 0 0 6px color-mix(in srgb, var(--a) 10%, transparent); }
+  50% { box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.65), inset 0 0 16px color-mix(in srgb, var(--a) 45%, transparent); }
+}
 @keyframes orb-eq { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
 @keyframes orb-live { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @keyframes orb-spin { to { transform: rotate(360deg); } }

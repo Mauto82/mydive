@@ -54,6 +54,17 @@ pub enum Confirm {
     All,
 }
 
+/// The language of the app's own words (the orb, its bubbles, the settings, the menu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    /// The Mac's first preferred language if myDive speaks it, English otherwise.
+    #[default]
+    Auto,
+    It,
+    En,
+}
+
 /// How the app hears tasks besides the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -93,6 +104,7 @@ pub struct Settings {
     pub voice: Voice,
     /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
     pub voice_locale: String,
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -114,6 +126,7 @@ impl Default for Settings {
             hidden_apps: Vec::new(),
             voice: Voice::Off,
             voice_locale: String::new(),
+            language: Language::Auto,
         }
     }
 }
