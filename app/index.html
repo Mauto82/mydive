@@ -62,6 +62,22 @@
             </div>
           </fieldset>
 
+          <label>Voice
+            <select name="voice">
+              <option value="off">Off: type in the orb</option>
+              <option value="hold">Hold to talk: right ⌥ or the orb</option>
+              <option value="always">Always listening: start with "myDive, …"</option>
+            </select>
+            <span class="muted">Heard on this Mac by macOS (version 26 or later); nothing is recorded.</span>
+          </label>
+          <label>Voice language
+            <select name="voice_locale">
+              <option value="">The system's</option>
+              <option value="it_IT">Italiano</option>
+              <option value="en_US">English (US)</option>
+              <option value="en_GB">English (UK)</option>
+            </select>
+          </label>
           <label>Check the result before finishing
             <select name="verify">
               <option value="0">No</option>

@@ -1,0 +1,25 @@
+purpose: "Voice mode: runs the mydive-listen Swift helper (Apple's on-device speech recognition) and turns what it hears into tasks, by holding right Option or the orb, or always listening for myDive"
+
+tensions:
+  - "The recognizer is a separate Swift process, not a crate: SpeechAnalyzer has no Objective-C API. It talks JSON lines on stdout and takes 'stop' and 'flush' on stdin; Tauri ships it as the mydive-listen sidecar"
+  - "The helper uses SpeechTranscriber where the Mac has it and DictationTranscriber where it does not: SpeechTranscriber.isAvailable is false in the Tart VMs, and the dictation model is what the VM tests run on"
+  - "Always mode never looks for the wake word in partial results alone: Italian dictation heard 'ma Dive apri…' as 'Dive apri…' until the phrase settled. After SILENCE without new words the app sends 'flush', and only a settled phrase with myDive and words after it runs. Anything else is forgotten, so the words heard never pile up"
+  - "The wake word takes the forms the recognizers gave in the tests ('My Dive', 'ma Dive', 'ma i dive', 'mai daiv', 'mydive'), as whole words: 'ma dove' and 'le dive' are not it"
+  - "Hold mode runs whatever was said on release, right away; risky actions still ask in the orb's bubble like typed tasks"
+  - "The microphone closes while a task runs (begin_task cancels listening) and always mode reopens it when the run ends: myDive must not hear its own run"
+  - "A cancelled listening drops what it heard: every listening has an id, and a reader whose id is no longer the current one returns without running anything"
+  - "MYDIVE_VOICE_FILE plays an audio file instead of the microphone, for VM tests (the VMs have no microphone)"
+
+conceptualTests:
+  - name: "Hold to talk"
+    steps:
+      - action: "voice set to hold; hold right Option, say 'apri la calcolatrice e calcola 1234 per 56', release"
+        expect: "the orb turns red and shows the words while they are spoken; on release the task runs and Calculator shows 69104"
+  - name: "Always listening ignores other talk"
+    steps:
+      - action: "voice set to always; say 'che bella giornata oggi', pause, then 'myDive, apri la calcolatrice e calcola 12 per 7'"
+        expect: "nothing runs after the first phrase; after the second, the command without myDive runs and Calculator shows 84"
+  - name: "A typed task closes the microphone"
+    steps:
+      - action: "voice set to always; type a task in the orb while myDive is listening"
+        expect: "listening stops without running what it heard; it starts again when the task ends"

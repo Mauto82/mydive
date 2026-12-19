@@ -54,6 +54,19 @@ pub enum Confirm {
     All,
 }
 
+/// How the app hears tasks besides the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Voice {
+    /// Keyboard only.
+    #[default]
+    Off,
+    /// Listens while the right Option key or the orb is held; the task runs on release.
+    Hold,
+    /// Always listening; a phrase that starts with "myDive" runs.
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -77,6 +90,9 @@ pub struct Settings {
     /// Apps kept out of every screenshot, as well as the app running myDive ("1Password",
     /// "Messages"). The app, the CLI and the MCP server all apply them.
     pub hidden_apps: Vec<String>,
+    pub voice: Voice,
+    /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
+    pub voice_locale: String,
 }
 
 impl Default for Settings {
@@ -96,6 +112,8 @@ impl Default for Settings {
             max_edge: 1280,
             image_format: ImageFormat::Jpeg,
             hidden_apps: Vec::new(),
+            voice: Voice::Off,
+            voice_locale: String::new(),
         }
     }
 }

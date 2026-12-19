@@ -116,6 +116,41 @@ pub fn give_keys_to_front_app() {
     app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
 }
 
+/// Calls `on` with true when the right Option key goes down and false when it comes up, in any
+/// app: the hold-to-talk key. Right Option only (key code 61): myDive's own synthetic keys use the
+/// left one (58), so a run never presses it. Needs Accessibility, like the rest of myDive. Main
+/// thread only; the watch lasts as long as the app.
+pub fn watch_right_option(on: impl Fn(bool) + 'static) {
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
+    use std::ptr::NonNull;
+    const RIGHT_OPTION: u16 = 61;
+    let on = std::rc::Rc::new(on);
+    let changed = {
+        let on = on.clone();
+        move |e: &NSEvent| {
+            if e.keyCode() == RIGHT_OPTION {
+                on(e.modifierFlags().contains(NSEventModifierFlags::Option));
+            }
+        }
+    };
+    let changed = std::rc::Rc::new(changed);
+    // Global: other apps are active. Local: myDive itself is (the user clicked the orb).
+    let global = {
+        let changed = changed.clone();
+        block2::RcBlock::new(move |e: NonNull<NSEvent>| changed(unsafe { e.as_ref() }))
+    };
+    let local = block2::RcBlock::new(move |e: NonNull<NSEvent>| -> *mut NSEvent {
+        changed(unsafe { e.as_ref() });
+        e.as_ptr()
+    });
+    let g =
+        NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::FlagsChanged, &global);
+    let l = unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::FlagsChanged, &local)
+    };
+    std::mem::forget((g, l, global));
+}
+
 /// The process that owns the frontmost normal window (layer 0: not a menu, the Dock or a floating
 /// panel), leaving out `skip`'s windows.
 fn front_window_pid(skip: i32) -> Option<i32> {

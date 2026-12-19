@@ -19,7 +19,18 @@ export interface Settings {
   max_edge: number;
   image_format: "png" | "jpeg";
   hidden_apps: string[];
+  voice: "off" | "hold" | "always";
+  voice_locale: string;
 }
+
+/** What the HUD hears from voice.rs. */
+export type Heard =
+  | { kind: "listening"; purpose: "hold" | "always" }
+  | { kind: "words"; text: string }
+  | { kind: "run"; text: string }
+  | { kind: "status"; text: string }
+  | { kind: "off" }
+  | { kind: "error"; text: string };
 
 export interface Permissions {
   accessibility: boolean;
@@ -76,6 +87,7 @@ export const api = {
   startTask: (task: string) => invoke<void>("start_task", { task }),
   stopTask: () => invoke<void>("stop_task"),
   showSettings: () => invoke<void>("show_settings"),
+  voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),
   hudSize: (width: number, height: number, focus = false) => invoke<void>("hud_size", { width, height, focus }),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
 };
@@ -86,6 +98,10 @@ export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
   listen<Finished>("agent-finished", (e) => f(e.payload));
 export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
   listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
+export const onHeard = (f: (h: Heard) => void): Promise<UnlistenFn> =>
+  listen<Heard>("voice", (e) => f(e.payload));
+export const onSettingsSaved = (f: (s: Settings) => void): Promise<UnlistenFn> =>
+  listen<Settings>("settings-saved", (e) => f(e.payload));
 export const onConfirmDone = (f: (r: { allow: boolean }) => void): Promise<UnlistenFn> =>
   listen<{ allow: boolean }>("confirm-done", (e) => f(e.payload));
 

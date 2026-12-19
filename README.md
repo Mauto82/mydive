@@ -60,6 +60,14 @@ make check                    # fmt, clippy, tests, frontend, ContextDoc
 
 The app keeps keys in the macOS Keychain.
 
+**Voice** (macOS 26 or later, off by default). In the app's settings, pick one:
+
+- **Hold to talk:** hold right ⌥ (or the orb), say the task, and let go. It runs right away.
+- **Always listening:** start with "myDive", as in "myDive, open Calculator".
+
+Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
+the microphone the first time.
+
 ## Use it from Claude Code or the Claude app (MCP)
 
 `mydive mcp` serves myDive over MCP on stdio. There are two ways to use it:

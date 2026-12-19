@@ -1,16 +1,29 @@
-import { api, onAgentEvent, onConfirmDone, onConfirmRequest, onFinished, STATUS_LABEL } from "./api";
+import {
+  api,
+  onAgentEvent,
+  onConfirmDone,
+  onConfirmRequest,
+  onFinished,
+  onHeard,
+  onSettingsSaved,
+  type Settings,
+  STATUS_LABEL,
+} from "./api";
 
-// The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows a keyboard;
-// a click opens a bubble to type a task, Enter runs it. While the model thinks a thought cloud
+// The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
+// it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (hold right
+// Option or the orb and speak; release runs it) or a red mic (always listening for "myDive, …").
+// The words heard show live in a red bubble (voice.rs). While the model thinks a thought cloud
 // says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
 // answer, comes out as a bubble that stays until clicked. The window is sized to what shows
 // (fit): it is transparent but takes clicks over its whole area. While actions run there is only
 // the orb (lib.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
 // during a run stops it. Colours and icons live in orb.css and hud.html.
-type OrbState = "idle" | "think" | "act" | "ask" | "pause" | "block" | "done";
+type OrbState = "idle" | "listen" | "think" | "act" | "ask" | "pause" | "block" | "done";
 
 const TITLE: Record<OrbState, string> = {
   idle: "Ready",
+  listen: "Listening",
   think: "Thinking",
   act: "Working",
   ask: "Needs you",
@@ -28,6 +41,12 @@ const say = $<HTMLDivElement>("say");
 const ask = $<HTMLFormElement>("ask");
 const task = $<HTMLTextAreaElement>("task");
 let running = false;
+let voice: Settings["voice"] = "off";
+const IDLE_HINT: Record<Settings["voice"], string> = {
+  off: "click to type a task",
+  hold: "hold right ⌥ or the orb and say what to do; a click types it",
+  always: "say “myDive, …” and what to do; a click types it",
+};
 let pending: number | null = null;
 /** What the model said it was doing with its last batch. */
 let intent = "";
@@ -73,8 +92,16 @@ function only(el: HTMLElement | null) {
 
 function idle() {
   only(null);
-  show("idle", "click to type a task");
+  show("idle", IDLE_HINT[voice]);
 }
+
+function setVoice(v: Settings["voice"]) {
+  voice = v;
+  document.body.dataset.voice = v;
+  if (orb.classList.contains("s-idle")) show("idle", IDLE_HINT[voice]);
+}
+api.getSettings().then((s) => setVoice(s.voice));
+onSettingsSaved((s) => setVoice(s.voice));
 
 function think(text: string, sub = "") {
   $("cloud-text").textContent = text;
@@ -140,6 +167,61 @@ say.onclick = () => {
   if (!running) idle();
 };
 
+// --- voice ------------------------------------------------------------------------
+/** The words heard so far, in a red bubble while the orb listens. */
+function hearing(text: string) {
+  $("say-text").textContent = text;
+  $("say-settings").hidden = true;
+  say.className = "bubble say s-listen";
+  only(say);
+  show("listen", text || "listening");
+}
+
+onHeard((h) => {
+  if (running) return;
+  switch (h.kind) {
+    case "listening":
+      // Always mode keeps its red mic until someone says "myDive".
+      if (h.purpose === "hold") hearing("");
+      return;
+    case "words":
+      return hearing(h.text);
+    case "status":
+      return think(h.text, "voice");
+    case "run":
+      return think(h.text, "on it");
+    case "off":
+      if (orb.classList.contains("s-listen")) idle();
+      return;
+    case "error":
+      return speak("block", h.text, /microphone|Microphone/.test(h.text));
+  }
+});
+
+// Hold the orb to talk: a press longer than HOLD_MS listens until release; a shorter one is a
+// click. The pointer is captured so the release counts wherever it happens.
+const HOLD_MS = 250;
+let holdTimer: number | undefined;
+let holding = false;
+let swallowClick = false;
+orb.addEventListener("pointerdown", (ev) => {
+  if (voice !== "hold" || running || ev.button !== 0) return;
+  orb.setPointerCapture(ev.pointerId);
+  holdTimer = window.setTimeout(() => {
+    holding = true;
+    api.voiceHold(true);
+  }, HOLD_MS);
+});
+const release = () => {
+  window.clearTimeout(holdTimer);
+  if (!holding) return;
+  holding = false;
+  swallowClick = true;
+  api.voiceHold(false);
+};
+orb.addEventListener("pointerup", release);
+orb.addEventListener("pointercancel", release);
+
 // --- the run ---------------------------------------------------------------------
 onAgentEvent((e) => {
   switch (e.kind) {
@@ -192,6 +274,10 @@ onFinished((r) => {
 });
 
 orb.onclick = () => {
+  if (swallowClick) {
+    swallowClick = false;
+    return;
+  }
   if (running) {
     answer(false);
     api.stopTask();

@@ -16,4 +16,5 @@ core-foundation = "0.10"
 xcap = "0.10"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSPasteboard", "NSRunningApplication", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSEvent", "NSResponder", "NSPasteboard", "NSRunningApplication", "NSWorkspace", "block2"] }
+block2 = "0.6"

@@ -1,4 +1,4 @@
-.PHONY: app-icon help check fmt clippy test front ctx-lint ctx-drift cli app app-dev hooks
+.PHONY: app-icon voice-helper help check fmt clippy test front ctx-lint ctx-drift cli app app-dev hooks
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -8,10 +8,10 @@ check: fmt clippy test front ctx-lint ctx-drift ## Everything the pre-push hook 
 fmt: ## Rust formatting
 	cargo fmt --all --check
 
-clippy: ## Rust lints, warnings are errors
+clippy: voice-helper ## Rust lints, warnings are errors
 	cargo clippy --workspace --all-targets -- -D warnings
 
-test: ## Rust tests
+test: voice-helper ## Rust tests
 	cargo test --workspace
 
 front: ## Frontend type check and build
@@ -30,7 +30,7 @@ cli: ## Release build of the myDive command line (target/release/mydive)
 
 # The bundle builds in its own target dir: Tauri sets MACOSX_DEPLOYMENT_TARGET, which changes the
 # release artifacts the CLI shares (see project.ctx on the macOS 27 linker).
-app: app-icon ## myDive.app (target/bundle/release/bundle/macos/myDive.app)
+app: app-icon voice-helper ## myDive.app (target/bundle/release/bundle/macos/myDive.app)
 	cd app && CARGO_TARGET_DIR=$(CURDIR)/target/bundle npx tauri build --bundles app
 
 # The Dock icon: Icon Composer document -> asset catalog (needs Xcode 26+ for actool). macOS 26+
@@ -45,7 +45,15 @@ app-icon: ## Compile app/src-tauri/icons/AppIcon.icon into icons/build/Assets.ca
 		$(ICONS)/AppIcon.icon >/dev/null
 	@test -s $(ICONS)/build/Assets.car
 
-app-dev: ## Run the app with hot reload
+# The ears: a Swift helper, because Apple's SpeechAnalyzer has no Objective-C API (experiments
+# section 33). Tauri ships it as a sidecar; its build script wants the file even for clippy.
+VOICE_BIN := $(CURDIR)/app/src-tauri/bin/mydive-listen-aarch64-apple-darwin
+voice-helper: $(VOICE_BIN) ## Build the speech helper (app/voice/listen.swift)
+$(VOICE_BIN): app/voice/listen.swift
+	@mkdir -p $(dir $@)
+	xcrun swiftc -O -swift-version 5 -target arm64-apple-macos26.0 -o $@ $<
+
+app-dev: voice-helper ## Run the app with hot reload
 	cd app && npx tauri dev
 
 hooks: ## Install the git hooks (.githooks)

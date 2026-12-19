@@ -9,5 +9,5 @@ mod imp;
 #[cfg(target_os = "macos")]
 pub use imp::{
     DialogConfirmer, MacPlatform, Permissions, give_keys_to_front_app, permissions,
-    request_screen_capture,
+    request_screen_capture, watch_right_option,
 };

@@ -1,4 +1,5 @@
-//! mydive app: the HUD (an orb always on screen, bottom right) takes a task and shows the run; a
+//! mydive app: the HUD (an orb always on screen, bottom right) takes a task, typed or spoken
+//! (voice.rs), and shows the run; a
 //! settings window opens from the menu bar icon or the Dock; a global kill switch
 //! (Cmd+Shift+Escape) stops a run. The agent runs on its own thread; progress reaches the windows
 //! as `agent-event`, the end as `agent-finished`.
@@ -12,8 +13,10 @@ use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::{Event, Platform, RunOptions, RunResult, Screen, run_task};
-use mydive_macos::{MacPlatform, give_keys_to_front_app, permissions as mac_permissions};
-use mydive_store::{Confirm, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store};
+use mydive_macos::{
+    MacPlatform, give_keys_to_front_app, permissions as mac_permissions, watch_right_option,
+};
+use mydive_store::{Confirm, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store, Voice};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -21,6 +24,8 @@ use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WindowEvent,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+mod voice;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -34,6 +39,7 @@ struct AppState {
     stop: Arc<AtomicBool>,
     running: AtomicBool,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
+    ears: Arc<voice::Ears>,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -81,13 +87,64 @@ fn get_settings(state: State<AppState>) -> CmdResult<Settings> {
 }
 
 #[tauri::command]
-fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<()> {
     state
         .store
         .lock()
         .unwrap()
         .save_settings(&settings)
-        .map_err(err)
+        .map_err(err)?;
+    // The microphone follows the voice setting at once.
+    if settings.voice != Voice::Always && state.ears.purpose() == Some(voice::Purpose::Always) {
+        state.ears.cancel();
+    }
+    listen_always(&app);
+    let _ = app.emit("settings-saved", &settings);
+    Ok(())
+}
+
+// --- voice ---------------------------------------------------------------------------------
+
+/// What listening ends with: words to run, or (always mode, nothing for myDive) nothing.
+fn on_heard(app: &AppHandle, text: String) {
+    if text.is_empty() {
+        listen_always(app);
+    } else if let Err(e) = begin_task(app, text) {
+        let _ = app.emit("voice", voice::Heard::Error { text: e });
+    }
+}
+
+/// In always mode, opens the microphone whenever no task runs and it is not open already.
+fn listen_always(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (mode, locale) = voice::mode(app);
+    if mode == Voice::Always && !state.running.load(Ordering::SeqCst) {
+        state
+            .ears
+            .listen(app, voice::Purpose::Always, &locale, on_heard);
+    }
+}
+
+/// Hold to talk: the right Option key or the orb went down (true) or up (false).
+fn hold_to_talk(app: &AppHandle, down: bool) {
+    let state = app.state::<AppState>();
+    if !down {
+        if state.ears.purpose() == Some(voice::Purpose::Hold) {
+            state.ears.stop();
+        }
+        return;
+    }
+    let (mode, locale) = voice::mode(app);
+    if mode == Voice::Hold && !state.running.load(Ordering::SeqCst) {
+        state
+            .ears
+            .listen(app, voice::Purpose::Hold, &locale, on_heard);
+    }
+}
+
+#[tauri::command]
+fn voice_hold(app: AppHandle, down: bool) {
+    hold_to_talk(&app, down);
 }
 
 /// Which providers have a key, never the keys themselves.
@@ -202,7 +259,13 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
 }
 
 #[tauri::command]
-fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult<()> {
+fn start_task(app: AppHandle, task: String) -> CmdResult<()> {
+    begin_task(&app, task)
+}
+
+fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
+    let app = app.clone();
+    let state = app.state::<AppState>();
     let task = task.trim().to_string();
     if task.is_empty() {
         return Err("type a task first".into());
@@ -210,6 +273,8 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("a task is already running".into());
     }
+    // The microphone closes while a task runs: an always-listening myDive must not hear the run.
+    state.ears.cancel();
     let prepared = (|| -> anyhow::Result<_> {
         let settings = state.store.lock().unwrap().settings()?;
         // Fail here, not on the agent thread, when a key is missing.
@@ -220,6 +285,7 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
         Ok(p) => p,
         Err(e) => {
             state.running.store(false, Ordering::SeqCst);
+            listen_always(&app);
             return Err(e.to_string());
         }
     };
@@ -297,6 +363,7 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
         state.running.store(false, Ordering::SeqCst);
         // The HUD stays, with how it ended in a bubble it sizes itself to.
         let _ = app.emit("agent-finished", finished);
+        listen_always(&app);
     });
     Ok(())
 }
@@ -431,6 +498,7 @@ pub fn run() {
                 stop: Arc::new(AtomicBool::new(false)),
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
+                ears: Arc::new(voice::Ears::default()),
             });
             app.global_shortcut().register(kill)?;
 
@@ -464,6 +532,9 @@ pub fn run() {
             if !(p.screen_recording && p.accessibility) {
                 open_settings(handle);
             }
+            let keys = handle.clone();
+            watch_right_option(move |down| hold_to_talk(&keys, down));
+            listen_always(handle);
             Ok(())
         })
         // Closing the settings window hides it: myDive lives on in the HUD and the menu bar.
@@ -491,6 +562,7 @@ pub fn run() {
             confirm_response,
             show_settings,
             hud_size,
+            voice_hold,
         ])
         .build(tauri::generate_context!())
         .expect("error while building myDive")
