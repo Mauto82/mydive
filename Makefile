@@ -30,8 +30,13 @@ cli: ## Release build of the myDive command line (target/release/mydive)
 
 # The bundle builds in its own target dir: Tauri sets MACOSX_DEPLOYMENT_TARGET, which changes the
 # release artifacts the CLI shares (see project.ctx on the macOS 27 linker).
-app: app-icon voice-helper ## myDive.app (target/bundle/release/bundle/macos/myDive.app)
-	cd app && CARGO_TARGET_DIR=$(CURDIR)/target/bundle npx tauri build --bundles app
+# The identity myDive.app is signed with. Ad hoc ("-") by default: macOS then sees every build as
+# a new app and asks for its permissions again. Sign with one that lasts (`security find-identity
+# -v -p codesigning` lists them): make app SIGN="My Dev Cert", or export MYDIVE_SIGN.
+SIGN ?= $(or $(MYDIVE_SIGN),-)
+
+app: app-icon voice-helper ## myDive.app (target/bundle/release/bundle/macos/myDive.app); SIGN= identity
+	cd app && APPLE_SIGNING_IDENTITY="$(SIGN)" CARGO_TARGET_DIR=$(CURDIR)/target/bundle npx tauri build --bundles app
 
 # The Dock icon: Icon Composer document -> asset catalog (needs Xcode 26+ for actool). macOS 26+
 # shows a plain .icns on a grey plate; from the catalog it gets the system's own base.
