@@ -398,6 +398,34 @@ mod tests {
     }
 
     #[test]
+    fn voice_is_off_until_the_user_picks_it() {
+        assert_eq!(Settings::default().voice, Voice::Off);
+        // A database from before voice existed: the microphone stays closed.
+        let store = Store::in_memory().unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO settings VALUES ('settings', '{\"verify\": 0}')",
+                [],
+            )
+            .unwrap();
+        let s = store.settings().unwrap();
+        assert_eq!(s.voice, Voice::Off);
+        assert_eq!(s.voice_locale, "");
+        // Saved and read back under the names the settings page sends.
+        let s = Settings {
+            voice: Voice::Always,
+            voice_locale: "it_IT".into(),
+            ..Settings::default()
+        };
+        store.save_settings(&s).unwrap();
+        assert_eq!(store.settings().unwrap(), s);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["voice"], "always");
+        assert_eq!(serde_json::to_value(Voice::Hold).unwrap(), "hold");
+    }
+
+    #[test]
     fn keys_never_reach_the_database() {
         let store = Store::in_memory().unwrap();
         let keys = MemKeys::default();

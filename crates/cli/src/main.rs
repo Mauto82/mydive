@@ -245,6 +245,10 @@ fn run(a: RunArgs) -> Result<bool> {
         allow_terminal: a.allow_terminal,
         ..ExecutorOptions::default()
     };
+    // One run on the desktop at a time: the app or the MCP server may be running one.
+    let _desktop = mydive_core::RunLock::take()
+        .context("cannot check for other myDive runs")?
+        .context(mydive_core::run_lock::BUSY)?;
     let mut executor = Executor::new(platform, screen, opts, confirmer, stop)?;
     let run_opts = RunOptions {
         max_steps: a.max_steps,
@@ -398,6 +402,7 @@ fn mcp(a: McpArgs) -> Result<()> {
             label,
             data_location,
             build: Box::new(move || s.build_provider(&Keychain)),
+            run_lock: mydive_core::run_lock::default_path(),
         }
     });
     let confirm = match a.confirm {

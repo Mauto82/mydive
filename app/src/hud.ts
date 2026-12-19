@@ -13,7 +13,8 @@ import {
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
 // it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (hold right
 // Option or the orb and speak; release runs it) or a red mic (always listening for "myDive, …").
-// The words heard show live in a red bubble (voice.rs). While the model thinks a thought cloud
+// The words heard show live in a red bubble (voice.rs); a command heard in always mode counts
+// down there first, and a click on the orb or the bubble, or Esc, cancels it. While the model thinks a thought cloud
 // says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
 // answer, comes out as a bubble that stays until clicked. The window is sized to what shows
 // (fit): it is transparent but takes clicks over its whole area. While actions run there is only
@@ -112,7 +113,9 @@ function think(text: string, sub = "") {
 
 /** The final word, or an error; it stays until clicked. */
 function speak(state: OrbState, text: string, settingsLink = false) {
+  stopCountdown();
   $("say-text").textContent = text;
+  $("say-sub").textContent = "";
   $("say-settings").hidden = !settingsLink;
   say.className = `bubble say s-${state}`;
   only(say);
@@ -164,21 +167,51 @@ $("say-settings").onclick = (ev) => {
   api.showSettings();
 };
 say.onclick = () => {
-  if (!running) idle();
+  if (counting !== undefined) api.voiceCancel();
+  else if (!running) idle();
 };
 
 // --- voice ------------------------------------------------------------------------
 /** The words heard so far, in a red bubble while the orb listens. */
 function hearing(text: string) {
-  $("say-text").textContent = text;
+  stopCountdown();
+  $("say-text").textContent = text || "Listening…";
+  $("say-sub").textContent = "";
   $("say-settings").hidden = true;
   say.className = "bubble say s-listen";
   only(say);
   show("listen", text || "listening");
 }
 
+/** A spoken command waiting to run: it shows, with the seconds left to cancel it. */
+let counting: number | undefined;
+function countdown(text: string, ms: number) {
+  hearing(text);
+  const end = Date.now() + ms;
+  const tick = () => {
+    const s = Math.max(1, Math.ceil((end - Date.now()) / 1000));
+    $("say-sub").textContent = `runs in ${s} s · click or Esc to cancel`;
+    show("listen", `${text} (runs in ${s} s, click or Esc to cancel)`);
+  };
+  tick();
+  counting = window.setInterval(tick, 250);
+}
+function stopCountdown() {
+  window.clearInterval(counting);
+  counting = undefined;
+}
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && counting !== undefined) api.voiceCancel();
+});
+
+/** The cloud shows a voice status (the speech model downloading) until listening starts. */
+let voiceStatus = false;
 onHeard((h) => {
   if (running) return;
+  if (h.kind !== "status" && voiceStatus) {
+    voiceStatus = false;
+    if (orb.classList.contains("s-think")) idle();
+  }
   switch (h.kind) {
     case "listening":
       // Always mode keeps its red mic until someone says "myDive".
@@ -186,11 +219,16 @@ onHeard((h) => {
       return;
     case "words":
       return hearing(h.text);
+    case "countdown":
+      return countdown(h.text, h.ms);
     case "status":
+      voiceStatus = true;
       return think(h.text, "voice");
     case "run":
+      stopCountdown();
       return think(h.text, "on it");
     case "off":
+      stopCountdown();
       if (orb.classList.contains("s-listen")) idle();
       return;
     case "error":
@@ -226,6 +264,7 @@ orb.addEventListener("pointercancel", release);
 onAgentEvent((e) => {
   switch (e.kind) {
     case "started":
+      stopCountdown();
       running = true;
       intent = "";
       return think("Let me look at the screen");
@@ -243,7 +282,10 @@ onAgentEvent((e) => {
       }
       return e.ok ? think("What changed?", intent) : think("That didn't work", "trying another way");
     case "note":
-      if (e.text.startsWith("kill switch")) show("pause", "stopping after the current action");
+      // With no run going on (it cancelled voice) the orb goes back to rest.
+      if (!e.text.startsWith("kill switch")) return;
+      if (running) show("pause", "stopping after the current action");
+      else idle();
   }
 });
 
@@ -278,7 +320,9 @@ orb.onclick = () => {
     swallowClick = false;
     return;
   }
-  if (running) {
+  if (counting !== undefined) {
+    api.voiceCancel();
+  } else if (running) {
     answer(false);
     api.stopTask();
     show("pause", "stopping after the current action");

@@ -62,8 +62,12 @@ The app keeps keys in the macOS Keychain.
 
 **Voice** (macOS 26 or later, off by default). In the app's settings, pick one:
 
-- **Hold to talk:** hold right ⌥ (or the orb), say the task, and let go. It runs right away.
-- **Always listening:** start with "myDive", as in "myDive, open Calculator".
+- **Hold to talk:** hold right ⌥ alone (or the orb), say the task, and let go. It runs right
+  away. Pressing another key while ⌥ is down (typing @ or #) drops what was heard.
+- **Always listening:** pause, then start with "myDive", as in "myDive, open Calculator". The
+  command shows in the orb's bubble for 3 seconds before it runs: click the orb, press Esc or
+  ⌘⇧⎋ to cancel it. Anyone the microphone hears can say "myDive", including a call or a video,
+  so keep an eye on the bubble or use hold to talk.
 
 Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
 the microphone the first time.

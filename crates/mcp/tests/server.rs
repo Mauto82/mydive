@@ -246,6 +246,8 @@ struct Setup {
     client: RunningService<RoleClient, ()>,
 }
 
+static NEXT_LOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 async fn setup(
     fake: Fake,
     confirm: ConfirmMode,
@@ -277,6 +279,12 @@ async fn setup(
             label: "delegate-label".into(),
             data_location: "this test".into(),
             build,
+            // Tests run side by side: each server has its own desktop.
+            run_lock: std::env::temp_dir().join(format!(
+                "mydive-test-{}-{}.lock",
+                std::process::id(),
+                NEXT_LOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )),
         }),
     };
     let server = MydiveServer::new(fake.clone(), answer.clone(), cfg).unwrap();

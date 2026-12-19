@@ -12,9 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
-use mydive_core::{Event, Platform, RunOptions, RunResult, Screen, run_task};
+use mydive_core::{Event, Platform, RunLock, RunOptions, RunResult, Screen, run_task};
 use mydive_macos::{
-    MacPlatform, give_keys_to_front_app, permissions as mac_permissions, watch_right_option,
+    MacPlatform, OptionKey, give_keys_to_front_app, permissions as mac_permissions,
+    watch_right_option,
 };
 use mydive_store::{Confirm, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store, Voice};
 use serde::Serialize;
@@ -40,6 +41,7 @@ struct AppState {
     running: AtomicBool,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
     ears: Arc<voice::Ears>,
+    hold_key: Mutex<voice::HoldKey>,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -105,11 +107,43 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
 
 // --- voice ---------------------------------------------------------------------------------
 
+/// How long a spoken command (always mode) shows before it runs: time to cancel it with a click
+/// on the orb, Esc or the kill switch. Anyone near the microphone, or a video or a call, can say
+/// "myDive, …".
+const COUNTDOWN: Duration = Duration::from_secs(3);
+
+/// Escape, registered only while a spoken command counts down.
+fn escape() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
 /// What listening ends with: words to run, or (always mode, nothing for myDive) nothing.
-fn on_heard(app: &AppHandle, text: String) {
+fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
+    let state = app.state::<AppState>();
     if text.is_empty() {
         listen_always(app);
-    } else if let Err(e) = begin_task(app, text) {
+        return;
+    }
+    if purpose == voice::Purpose::Always {
+        let ms = COUNTDOWN.as_millis() as u64;
+        let _ = app.emit(
+            "voice",
+            voice::Heard::Countdown {
+                text: text.clone(),
+                ms,
+            },
+        );
+        let _ = app.global_shortcut().register(escape());
+        let go = state.ears.countdown(COUNTDOWN);
+        let _ = app.global_shortcut().unregister(escape());
+        if !go {
+            let _ = app.emit("voice", voice::Heard::Off);
+            listen_always(app);
+            return;
+        }
+    }
+    let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
+    if let Err(e) = begin_task(app, text) {
         let _ = app.emit("voice", voice::Heard::Error { text: e });
     }
 }
@@ -118,10 +152,11 @@ fn on_heard(app: &AppHandle, text: String) {
 fn listen_always(app: &AppHandle) {
     let state = app.state::<AppState>();
     let (mode, locale) = voice::mode(app);
-    if mode == Voice::Always && !state.running.load(Ordering::SeqCst) {
+    if mode == Voice::Always {
+        let may = || !state.running.load(Ordering::SeqCst);
         state
             .ears
-            .listen(app, voice::Purpose::Always, &locale, on_heard);
+            .listen(app, voice::Purpose::Always, &locale, may, on_heard);
     }
 }
 
@@ -135,16 +170,65 @@ fn hold_to_talk(app: &AppHandle, down: bool) {
         return;
     }
     let (mode, locale) = voice::mode(app);
-    if mode == Voice::Hold && !state.running.load(Ordering::SeqCst) {
+    if mode == Voice::Hold {
+        let may = || !state.running.load(Ordering::SeqCst);
         state
             .ears
-            .listen(app, voice::Purpose::Hold, &locale, on_heard);
+            .listen(app, voice::Purpose::Hold, &locale, may, on_heard);
+    }
+}
+
+/// The right Option key: held alone for HOLD_DELAY it listens, released it runs, used with
+/// another key (⌥ò is @) it drops what was heard (voice::HoldKey).
+fn on_right_option(app: &AppHandle, key: OptionKey) {
+    let state = app.state::<AppState>();
+    let drop_hold = || {
+        if state.ears.purpose() == Some(voice::Purpose::Hold) {
+            state.ears.cancel();
+            let _ = app.emit("voice", voice::Heard::Off);
+        }
+    };
+    // The key's state stays locked while listening opens or closes, so a release can never come
+    // between the check and the opening and leave the microphone on.
+    let mut held = state.hold_key.lock().unwrap();
+    match key {
+        OptionKey::Down => {
+            if let Some(press) = held.down() {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(voice::HOLD_DELAY);
+                    let state = app.state::<AppState>();
+                    let held = state.hold_key.lock().unwrap();
+                    if held.due(press) {
+                        hold_to_talk(&app, true);
+                    }
+                });
+            }
+        }
+        OptionKey::Other => {
+            if held.other() {
+                drop_hold();
+            }
+        }
+        OptionKey::Up => {
+            if held.up() {
+                hold_to_talk(app, false);
+            } else {
+                drop_hold();
+            }
+        }
     }
 }
 
 #[tauri::command]
 fn voice_hold(app: AppHandle, down: bool) {
     hold_to_talk(&app, down);
+}
+
+/// The HUD cancels a spoken command counting down (a click on the orb, Esc).
+#[tauri::command]
+fn voice_cancel(state: State<AppState>) {
+    state.ears.cancel_countdown();
 }
 
 /// Which providers have a key, never the keys themselves.
@@ -275,6 +359,18 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
     }
     // The microphone closes while a task runs: an always-listening myDive must not hear the run.
     state.ears.cancel();
+    // One run on the desktop at a time, also against the CLI and the MCP server.
+    let desktop = match RunLock::take() {
+        Ok(Some(lock)) => lock,
+        refused => {
+            state.running.store(false, Ordering::SeqCst);
+            listen_always(&app);
+            return Err(match refused {
+                Err(e) => format!("cannot check for other myDive runs: {e}"),
+                _ => mydive_core::run_lock::BUSY.into(),
+            });
+        }
+    };
     let prepared = (|| -> anyhow::Result<_> {
         let settings = state.store.lock().unwrap().settings()?;
         // Fail here, not on the agent thread, when a key is missing.
@@ -302,6 +398,7 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
 
     show_hud(&app);
     std::thread::spawn(move || {
+        let _desktop = desktop;
         let result = (|| -> anyhow::Result<RunResult> {
             let platform: Arc<dyn Platform> =
                 Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
@@ -360,6 +457,7 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
                 ..Finished::default()
             },
         };
+        drop(_desktop);
         state.running.store(false, Ordering::SeqCst);
         // The HUD stays, with how it ended in a bubble it sizes itself to.
         let _ = app.emit("agent-finished", finished);
@@ -472,9 +570,21 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
-                    if shortcut == &kill && event.state() == ShortcutState::Pressed {
-                        let state = app.state::<AppState>();
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let state = app.state::<AppState>();
+                    if shortcut == &escape() {
+                        state.ears.cancel_countdown();
+                    }
+                    if shortcut == &kill {
                         state.stop.store(true, Ordering::Relaxed);
+                        // Voice too: what is being heard, and a spoken command not started yet
+                        // (begin_task would clear the stop flag).
+                        state.ears.cancel();
+                        let _ = app.emit("voice", voice::Heard::Off);
+                        // Always mode listens again, from scratch (not while a run goes on).
+                        listen_always(app);
                         // A question that is up is answered no: the run stops either way.
                         for (_, tx) in state.confirms.lock().unwrap().drain() {
                             let _ = tx.send(false);
@@ -499,6 +609,7 @@ pub fn run() {
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
+                hold_key: Mutex::new(voice::HoldKey::default()),
             });
             app.global_shortcut().register(kill)?;
 
@@ -533,7 +644,7 @@ pub fn run() {
                 open_settings(handle);
             }
             let keys = handle.clone();
-            watch_right_option(move |down| hold_to_talk(&keys, down));
+            watch_right_option(move |key| on_right_option(&keys, key));
             listen_always(handle);
             Ok(())
         })
@@ -563,6 +674,7 @@ pub fn run() {
             show_settings,
             hud_size,
             voice_hold,
+            voice_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while building myDive")

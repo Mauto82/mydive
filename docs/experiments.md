@@ -1061,6 +1061,49 @@ speak, or speak to an always-listening myDive?
 - Synthetic voice, dictation model, no real microphone.
 - A real voice on a real Mac (SpeechTranscriber, the microphone permission) is still to try.
 
+### 35. Voice after the review: wake word at the start, a countdown, one run at a time
+
+**Question.** The review of section 34 found that in always mode any voice could start a task: a
+call, a video, or a phrase with "myDive" anywhere in it ("Stocks may dive…"). In hold mode, typing
+@ with right Option ran what the microphone heard. Do the fixes hold end to end?
+
+**What changed.**
+- The wake word counts only at the start of a settled phrase. "may" is no longer a form of "my".
+- A bare "myDive" waits 6 s for the command, then is forgotten.
+- A spoken command shows for 3 s with a countdown. A click on the orb, Esc or ⌘⇧⎋ cancels it.
+- Right Option opens the microphone only after 300 ms held alone. Another key or a click while
+  it is down drops what was heard. Down and up come from the key's own device bit.
+- The kill switch cancels listening and a command counting down.
+- The app, the CLI and the MCP server share a run lock: one run on the desktop at a time.
+- A test clip (`MYDIVE_VOICE_FILE`) stops playing once it has given a command.
+
+**Setup.** As in section 34: a disposable clone of `mydive-golden`, glm-5.4 through Ollama,
+dictation for Italian, clips in the synthetic voice Alice. The always clip is now "Che bella
+giornata oggi, ma dive come lei non ce ne sono più", a 2.5 s pause, then "myDive, apri la
+calcolatrice e calcola 12 per 7".
+
+**Results.**
+
+| Test | Result |
+|---|---|
+| Hold right ⌥, speak, release | Ran: Calculator 1,234×56 = 69,104 |
+| Hold right ⌥, press ò (@), release | Nothing ran |
+| Always: "ma dive" in the middle of a phrase | Ignored, the orb stayed at rest |
+| Always: "myDive, …" after a pause | Countdown "runs in 3 s", then ran: 12×7 = 84 |
+| Always: ⌘⇧⎋ during the countdown | Nothing ran; the orb went back to rest |
+| Always: Esc during the countdown | Nothing ran |
+| Always: a task typed while listening | Microphone closed during the run (no helper process), the task ran (3×3 = 9), listening started again about 8 s later |
+
+**Finding: the wake word is fragile with dictation.** A shorter clip, "myDive, apri la
+calcolatrice e calcola 5 per 5" with no lead-in, settled as "My time, apri la calcolatrice…".
+Nothing ran, which is the safe failure. "my time" is not added as a form: it is everyday speech.
+
+**Not verified.** Whether Esc reaches other apps again after the countdown. Synthetic Esc under
+`tart exec` did not close a dialog even without myDive running, so the VM cannot show it.
+The code unregisters it when the countdown ends.
+
+**Caveats.** As in section 34: synthetic voice, dictation model, no real microphone.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

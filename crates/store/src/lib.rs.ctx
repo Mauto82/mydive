@@ -6,5 +6,5 @@ tensions:
   - "Defaults are the spike's best measured setup: Ollama glm-5.4:cloud, verify 2, 30 steps, confirmation on risky combos, run logs off (screenshots show whatever was on screen)"
   - "image_format defaults to jpeg: a fifth of the bytes, the same tokens, model calls 10-30% faster and tasks about 30% faster (docs/experiments.md §22 and §30). Its failures came from app hangs, not from reading the screen. A settings row saved by an older version keeps the format it stored"
   - "hidden_apps are names as the user typed them; MacPlatform::hiding matches them by bundle name. The CLI and the MCP server add them to their --hide-app flags, so an app hidden in the app stays hidden whichever way myDive runs"
-  - "voice defaults to off: the microphone opens only when the user picks hold or always in the settings. voice_locale empty means the system language"
+  - "voice defaults to off: the microphone opens only when the user picks hold or always in the settings. voice_locale empty means the system language. A database from before voice existed reads as off"
   - "api_key looks in the keychain first, then OPENROUTER_API_KEY / OPENAI_API_KEY for development and evals"
