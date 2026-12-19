@@ -9,10 +9,11 @@
   </head>
   <body class="hud" data-voice="off">
     <div id="cloud" class="cloud" aria-live="polite" hidden>
+      <svg class="cloud-shape" aria-hidden="true"><defs><linearGradient id="cloud-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#30224b" /><stop offset="1" stop-color="#221735" /></linearGradient></defs><path id="cloud-path" /></svg>
       <p id="cloud-text"></p>
       <p id="cloud-sub" class="sub"></p>
       <span class="think-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <i class="puff p1"></i><i class="puff p2"></i>
+      <i class="puff p1"></i><i class="puff p2"></i><i class="puff p3"></i>
     </div>
     <div id="say" class="bubble say" role="status" title="Click to close" data-i18n-title="say.close" hidden>
       <p id="say-text"></p>
@@ -47,6 +48,7 @@
         <div class="halo"></div>
         <div class="ripple"></div>
         <div class="ripple r2"></div>
+        <div class="ripple r3"></div>
         <div class="ring"></div>
         <div class="core">
           <div class="layer l-listen">

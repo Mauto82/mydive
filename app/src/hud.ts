@@ -88,6 +88,44 @@ function fit(focus = false) {
   api.hudShows(rects, focus);
 }
 
+/** The thought cloud's outline: puffs around the box the text takes, redrawn when it changes size.
+ * Each puff is an arc between two points of the box's edge, bulging out; the radii vary a little so
+ * it looks drawn rather than stamped. */
+const CLOUD_MARGIN = 14;
+function drawCloud() {
+  const w = cloud.offsetWidth;
+  const h = cloud.offsetHeight;
+  if (!w || !h) return;
+  const m = CLOUD_MARGIN;
+  const svg = cloud.querySelector("svg") as SVGSVGElement;
+  svg.setAttribute("width", String(w + 2 * m));
+  svg.setAttribute("height", String(h + 2 * m));
+  svg.setAttribute("viewBox", `0 0 ${w + 2 * m} ${h + 2 * m}`);
+  // The edge the puffs sit on: a little inside the box, so the bumps end near its border.
+  const [x0, y0, x1, y1] = [m + 9, m + 9, m + w - 9, m + h - 9];
+  const k = 12; // corners are cut, then rounded by the puff across them
+  const along = (a: number, b: number, n: number) =>
+    Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
+  const count = (len: number) => Math.max(1, Math.round(len / 46));
+  const pts: [number, number][] = [
+    ...along(x0 + k, x1 - k, count(x1 - x0)).map((x) => [x, y0] as [number, number]),
+    ...along(y0 + k, y1 - k, count(y1 - y0)).map((y) => [x1, y] as [number, number]),
+    ...along(x1 - k, x0 + k, count(x1 - x0)).map((x) => [x, y1] as [number, number]),
+    ...along(y1 - k, y0 + k, count(y1 - y0)).map((y) => [x0, y] as [number, number]),
+  ];
+  // Smaller radius, rounder puff: big and small ones in turn.
+  const roundness = [0.55, 0.7, 0.6, 0.76, 0.58];
+  let d = `M ${pts[0][0]} ${pts[0][1]}`;
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    const chord = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const r = chord * roundness[i % roundness.length];
+    d += ` A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+  });
+  $("cloud-path").setAttribute("d", `${d} Z`);
+}
+new ResizeObserver(drawCloud).observe(cloud);
+
 /** The bubbles come out on the side of the screen with room (lib.rs tells which). */
 function side(s: HudSide) {
   const b = document.body.classList;
