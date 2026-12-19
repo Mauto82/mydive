@@ -1,0 +1,30 @@
+# Tasks that only go right with the user's instructions (a profile, experiments section 38): where
+# to save, which app holds tickets, how to title a reminder. Run once with their profiles and once
+# with --no-profiles as the baseline. Prompts in Italian, like the user's. Meant for a throwaway VM:
+#   scripts/vm-eval.sh --tasks tasks-profile.toml ...
+# Checks run from ~/mydive-spike inside the VM.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "profile-ticket"
+profile = "profiles/helpdesk.md"
+setup = "osascript -e 'tell application \"Notes\" to delete (every note of folder \"Notes\" whose name contains \"TICKET\")' -e 'tell application \"Notes\" to quit'"
+prompt = "Apri un ticket per Rossi: la stampante non stampa."
+check = "osascript -e 'tell application \"Notes\" to get body of (first note of folder \"Notes\" whose name contains \"TICKET\" and name contains \"Rossi\")' | grep -qi stampa"
+teardown = "osascript -e 'tell application \"Notes\" to quit'"
+
+[[task]]
+id = "profile-save"
+profile = "profiles/ufficio.md"
+setup = "rm -rf \"$SANDBOX/archivio\"; mkdir -p \"$SANDBOX/archivio\""
+prompt = "Scrivi un promemoria con il testo 'riunione alle 10' e salvalo."
+check = "cd \"$SANDBOX/archivio\" && ls | grep -q \"^$(date +%F)-.*\\.txt$\" && cat ./*.txt | grep -qi 'riunione alle 10'"
+
+[[task]]
+id = "profile-reminder"
+profile = "profiles/casa.md"
+setup = "osascript -e 'tell application \"Reminders\" to delete (every reminder whose name contains \"Bianchi\")' -e 'tell application \"Reminders\" to quit'"
+prompt = "Ricordami di chiamare Bianchi."
+check = "osascript -e 'tell application \"Reminders\" to get name of every reminder' | grep -i bianchi | grep -qF '[myDive]'"
+teardown = "osascript -e 'tell application \"Reminders\" to quit'"

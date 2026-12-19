@@ -1219,6 +1219,48 @@ runs of the same binary have ranged from 24 to 30 of 30 (section 30), so this is
 but it is not proof of no cost: the prompt is 70 tokens longer. The two held-out settings tasks
 passed in fewer steps (5 and 5 against 7 and 6). **open_settings stays.**
 
+### 38. Profiles: the user's own instructions, and a model that does not know the year
+
+A profile is a Markdown file the user writes (never the model): how they work, which apps and
+folders they use, a company's procedures for one kind of operator. The active one goes in the
+first message, before the task, as the user's words; it can be exported and imported on another
+Mac. Sections 15 and 17 had shown that app hints and self-written lessons do not help; these are
+different, facts about the user that no screenshot shows.
+
+A new suite, `spike/tasks-profile.toml`: three tasks in Italian that only go right with the
+user's habits: open a ticket the helpdesk way (a note titled "TICKET - " and the customer's
+name), save a document in a dated archive folder as plain text, title a reminder with a prefix.
+glm-5.4 via Ollama cloud, `--verify 2`, 3 passes, a disposable VM per run:
+
+| Profile suite, 9 runs | Succeeded | Median s/task | Median steps | Input tokens |
+|---|---|---|---|---|
+| Without the profiles | 0/9 | 21.6 | 9 | 300k |
+| With the profiles | 6/9 | 13.7 | 4 | 173k |
+| With the profiles and today's date | **9/9** | 14.1 | 5 | 153k |
+
+- Without a profile the model did what it could: a reminder "Chiamare Bianchi" without the
+  prefix, a document in Documents, and for the ticket a search for a ticketing system that ended
+  with "there is no ticketing system on this Mac" (once at the 30-step cap).
+- **The model does not know the year.** With the profile, every save went to the right folder, as
+  plain text, named after the date: 2025-12-19, on 2026-12-19, three times out of three. The menu
+  bar shows the day, not the year. The first message now starts with the local date ("Today is
+  Saturday 2026-12-19."), which fixed it, and helps any task about dates.
+
+Held-out suite, 2 passes, to see what a profile and the date line cost on tasks they do not
+concern:
+
+| Held-out, 30 runs | Succeeded | Median s/task | Model latency per step (median) | Input tokens |
+|---|---|---|---|---|
+| main (section 37) | 30/30 | 15.4 | 994 ms | 538k |
+| An unrelated profile (helpdesk) on every task | 29/30 | 15.9 | 956 ms | 784k |
+| The date line, no profile | 28/30 | 18.0 | 1646 ms | 533k |
+
+The profile cost tokens (+46%: about 250 tokens resent with every step) but not success: the
+failure was a Finder duplicate that also failed without it. With the date line, one run ended on
+invalid JSON from the model and one made both lines bold in TextEdit, which also happened in
+section 37; Ollama cloud was slow during that run. Both are within the range seen before.
+**Profiles and the date line stay.** A profile should stay short: it is paid on every step.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

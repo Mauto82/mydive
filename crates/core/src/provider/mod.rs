@@ -83,7 +83,8 @@ impl Decision {
 pub trait Provider: Send {
     /// e.g. `ollama:glm-5.4:cloud`; goes into logs and results.
     fn label(&self) -> String;
-    fn start(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
+    /// The first request: the task, the user's instructions (a profile) if any, the screen.
+    fn start(&mut self, task: &str, instructions: Option<&str>, shot: &Shot) -> Result<Decision>;
     /// Report what the last batch did; `shot` is the screen after it, or `None` when the batch
     /// ended with an image of its own (screenshot or zoom) among the results.
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision>;

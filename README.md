@@ -85,6 +85,8 @@ or the audio), to tell "it does not hear me" from "it does not understand me".
 
 The app speaks English and Italian: it follows the Mac's language, or the one chosen in Settings, General.
 
+**Profiles** hold your own instructions for the model: how you work, which apps and folders you use, how your company does things. Write one in Settings, Profile; export it to carry it to another Mac or to hand it to colleagues, and import it there. A profile is advice, not a lock: rules that must hold are enforced by myDive itself, not by the profile. The CLI takes one with `--profile file.md`.
+
 **The orb** stays on every desktop and over full-screen apps. Drag it by the grip that shows
 when the mouse is over it; it remembers where it was put, on which display, and comes back
 inside the screen if that display goes. Its bubbles open toward the middle of the screen.

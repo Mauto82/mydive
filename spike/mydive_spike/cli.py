@@ -457,7 +457,10 @@ def cmd_eval(args) -> int:
                     print(f"setup failed: {r.stderr.strip()}")
             prompt = t["prompt"].replace("$SANDBOX", sandbox)
             if args.agent_bin:
-                res = run_external(args, prompt, out_dir / f"{t['id']}-{rep + 1}")
+                # A task's profile (the user's instructions), unless the run measures without them.
+                name = t.get("profile") or args.profile
+                profile = ROOT / name if name and not args.no_profiles else None
+                res = run_external(args, prompt, out_dir / f"{t['id']}-{rep + 1}", profile)
                 print(f"-> {res.status}: {res.message[:200]}")
                 store = None
                 learned = 0
@@ -580,6 +583,9 @@ def main() -> None:
     e.add_argument("--agent-bin", help="run each task with this agent binary (the Rust `mydive`) instead "
                    "of the Python loop; same setup, checks and CSV")
     e.add_argument("--repeat", type=int, default=1)
+    e.add_argument("--profile", help="a profile (path from spike/) for tasks that name none")
+    e.add_argument("--no-profiles", action="store_true",
+                   help="run tasks without their profile (the baseline for a profile suite)")
     e.add_argument("--no-manual", action="store_true", help="never ask; tasks without a check count as failed")
     e.add_argument("--reset-apps", action="store_true",
                    help="quit the suite's apps (unsaved work is lost) and close Finder windows before "
