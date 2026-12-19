@@ -961,6 +961,149 @@ Neither failure comes from the changes:
   not yet focused. A stray "color" line went into the document, the model saved it, and
   verification read the text as right.
 
+## 2026-12-19 (night): voice
+
+### 33. Speech to text for voice commands: whisper.cpp or Apple Speech
+
+**Question.** The feasibility study names two local engines for voice mode: whisper.cpp and
+Apple's speech recognition. Which one hears myDive's commands better and faster?
+
+**Setup.**
+- 16 voice commands like the tasks myDive runs: 10 in Italian, 6 in English. They include app
+  names (TextEdit, Finder, Mail), a file name (report.txt), numbers and a dictated sentence.
+- Each one spoken by two macOS voices (Alice and Luca for Italian, Samantha and Daniel for
+  English), with `say`, at 16 kHz mono.
+- Each clip also with pink noise mixed in. That makes 64 clips.
+- Engines:
+  - whisper.cpp 1.8 (`whisper-cli`, Metal) with `ggml-small` (466 MB), language given;
+  - Apple `SpeechTranscriber` (macOS 26+ SpeechAnalyzer, on the device), locale given.
+- Hardware: M3 Pro, macOS 27.3.
+- Times are warm, with the model loaded:
+  - for whisper, the total minus its 170 ms load;
+  - for Apple, one process for all the clips.
+
+**Results.** WER, word error rate after lowercasing and removing punctuation:
+
+| | WER it, clean | WER it, noise | WER en, clean | WER en, noise | Median time per command | Model on disk |
+|---|---|---|---|---|---|---|
+| whisper.cpp small | 4.3% | 9.1% | 3.5% | 5.3% | 251 ms (max 387) | 466 MB, shipped with the app |
+| Apple SpeechTranscriber | 2.2% | 4.8% | 2.6% | 10.5% | 100 ms (max 149) | 0, part of macOS |
+
+WER counts "1234 x 56" against "1234 per 56" as an error. What matters is whether the command
+still means the same. Counted by hand, the commands whose meaning changed:
+
+- **whisper: 12 of 64.**
+  - The first word of a short command got lost: "Chiudi" became "di", "Svuota il cestino"
+    became "svolta / sboata il cestino", and "Apri Mail e" became "Apri me le".
+  - "alle tre" became "elettre".
+  - Wrong names: "report.txt" became "riporti XT", "Bologna" became "Valona", and TextEdit
+    became "Tech Steady".
+- **Apple: 7 of 64.**
+  - "report.txt" became "riporti XT" (twice) and "record TXT".
+  - "Giulia" became "Giulietta".
+  - "Chiudi" became "Più di", once, with noise.
+  - The app name became "Apritexteady".
+  - "and type" became "in site".
+
+**Caveats.**
+- The voices are synthetic and clean apart from the added noise, and Apple's engine may have
+  an edge on Apple's own voices.
+- The clips need a check with real voices before the result is final.
+
+**Decision.** Apple's engine goes in first on the Mac:
+- it is more accurate in Italian and 2.5 times faster;
+- there is nothing to download or ship;
+- it gives partial results while the user is still speaking, so the orb can show the words
+  live.
+
+SpeechAnalyzer is a Swift-only API, so the app talks to it through a small Swift helper.
+whisper.cpp stays as the option for other systems.
+
+### 34. Voice mode end to end in a VM
+
+**Question.** Does a spoken task run from start to end in myDive.app: hold right Option and
+speak, or speak to an always-listening myDive?
+
+**Setup.**
+- A disposable clone of `mydive-golden`, with glm-5.4 through Ollama.
+- The VM has no microphone, so `MYDIVE_VOICE_FILE` plays a clip as if spoken.
+- Right Option is a synthetic flagsChanged event for key code 61.
+- The clips are the synthetic Italian voice Alice:
+  - hold: "Apri la calcolatrice e calcola 1234 per 56";
+  - always: "Che bella giornata oggi", a 1.2 s pause, then "myDive, apri la calcolatrice e
+    calcola 12 per 7".
+
+**Finding 1: the VM has no SpeechTranscriber.**
+- `SpeechTranscriber.isAvailable` is false there.
+- The model download fails with "org.mydive.desktop is not subscribed to transcription.it",
+  even after `AssetInventory.reserve`.
+- `DictationTranscriber`, the older dictation model, works there: its Italian model downloaded
+  in the VM.
+- The helper now uses SpeechTranscriber where the Mac has it and DictationTranscriber where it
+  does not. On the host it still picks SpeechTranscriber.
+
+**Finding 2: partial results lose the wake word.**
+- Dictation's partials read "Che bella giornata oggi, Dive apri la calcolatrice…".
+- The settled phrase read "…oggi, ma Dive apri la calcolatrice…".
+- SpeechTranscriber on the host heard the same clip as "ma i dive".
+- So a wake word searched in partials alone never fired. Now the app settles the phrase after
+  1.4 s without new words ("flush" to the helper, which keeps listening). It looks for myDive
+  only in settled phrases, and accepts the forms the recognizers gave.
+
+**Results.**
+
+| Mode | What the orb showed | Result |
+|---|---|---|
+| Hold | The words live in a red bubble: "…calcola 1000", then "…1234", then "…1234 × 56" | On release the task ran: Calculator, 69,104, correct |
+| Always | Nothing for "Che bella giornata oggi"; after "myDive", only the command: "apri la calcolatrice e calcola 12 × 7" | The command ran: Calculator, 84, correct |
+
+**Caveats.**
+- Synthetic voice, dictation model, no real microphone.
+- A real voice on a real Mac (SpeechTranscriber, the microphone permission) is still to try.
+
+### 35. Voice after the review: wake word at the start, a countdown, one run at a time
+
+**Question.** The review of section 34 found that in always mode any voice could start a task: a
+call, a video, or a phrase with "myDive" anywhere in it ("Stocks may dive…"). In hold mode, typing
+@ with right Option ran what the microphone heard. Do the fixes hold end to end?
+
+**What changed.**
+- The wake word counts only at the start of a settled phrase. "may" is no longer a form of "my".
+- A bare "myDive" waits 6 s for the command, then is forgotten.
+- A spoken command shows for 3 s with a countdown. A click on the orb, Esc or ⌘⇧⎋ cancels it.
+- Right Option opens the microphone only after 300 ms held alone. Another key or a click while
+  it is down drops what was heard. Down and up come from the key's own device bit.
+- The kill switch cancels listening and a command counting down.
+- The app, the CLI and the MCP server share a run lock: one run on the desktop at a time.
+- A test clip (`MYDIVE_VOICE_FILE`) stops playing once it has given a command.
+
+**Setup.** As in section 34: a disposable clone of `mydive-golden`, glm-5.4 through Ollama,
+dictation for Italian, clips in the synthetic voice Alice. The always clip is now "Che bella
+giornata oggi, ma dive come lei non ce ne sono più", a 2.5 s pause, then "myDive, apri la
+calcolatrice e calcola 12 per 7".
+
+**Results.**
+
+| Test | Result |
+|---|---|
+| Hold right ⌥, speak, release | Ran: Calculator 1,234×56 = 69,104 |
+| Hold right ⌥, press ò (@), release | Nothing ran |
+| Always: "ma dive" in the middle of a phrase | Ignored, the orb stayed at rest |
+| Always: "myDive, …" after a pause | Countdown "runs in 3 s", then ran: 12×7 = 84 |
+| Always: ⌘⇧⎋ during the countdown | Nothing ran; the orb went back to rest |
+| Always: Esc during the countdown | Nothing ran |
+| Always: a task typed while listening | Microphone closed during the run (no helper process), the task ran (3×3 = 9), listening started again about 8 s later |
+
+**Finding: the wake word is fragile with dictation.** A shorter clip, "myDive, apri la
+calcolatrice e calcola 5 per 5" with no lead-in, settled as "My time, apri la calcolatrice…".
+Nothing ran, which is the safe failure. "my time" is not added as a form: it is everyday speech.
+
+**Not verified.** Whether Esc reaches other apps again after the countdown. Synthetic Esc under
+`tart exec` did not close a dialog even without myDive running, so the VM cannot show it.
+The code unregisters it when the countdown ends.
+
+**Caveats.** As in section 34: synthetic voice, dictation model, no real microphone.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

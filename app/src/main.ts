@@ -49,6 +49,8 @@ function readSettings(): Settings {
   s.max_steps = Math.max(5, Math.min(100, Number(str("max_steps")) || 30));
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
+  s.voice = str("voice") as Settings["voice"];
+  s.voice_locale = str("voice_locale");
   s.hidden_apps = str("hidden_apps")
     .split(",")
     .map((a) => a.trim())

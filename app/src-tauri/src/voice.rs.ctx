@@ -1,0 +1,37 @@
+purpose: "Voice mode: turns what the mydive-listen helper hears into tasks, while right Option or the orb is held, or always for phrases that start with myDive"
+
+tensions:
+  - "The recognizer is a separate Swift process, not a crate: SpeechAnalyzer has no Objective-C API. It talks JSON lines on stdout and takes 'stop' and 'flush' on stdin; Tauri ships it as the mydive-listen sidecar. Before starting it the app checks for macOS 26 (MIN_MACOS) and says so: the app itself runs on 11.0, the helper does not, and it used to fail in silence"
+  - "The helper uses SpeechTranscriber where the Mac has it and DictationTranscriber where it does not: SpeechTranscriber.isAvailable is false in the Tart VMs, and the dictation model is what the VM tests run on"
+  - "Always mode decides only on settled phrases, never on partial results: Italian dictation heard 'ma Dive apri…' as 'Dive apri…' until the phrase settled. After SILENCE without new words the app sends 'flush'. Anything that is not a command is forgotten at once, so the words heard never pile up"
+  - "The wake word counts only at the start of a settled phrase (Wake): anywhere in it, 'Stocks may dive…', 'My dive computer…' or someone talking about myDive started tasks. Speak after a pause: chatter and the command in one breath settle as one phrase and nothing runs. A bare 'myDive' makes the next phrase the command for WAKE_WINDOW (6 s), then is forgotten"
+  - "The wake word takes only the forms the recognizers gave in the tests ('My Dive', 'ma Dive', 'ma i dive', 'mai daiv', 'mydive'), as whole words: each extra form is more everyday speech that wakes myDive ('may dive' was dropped for that). 'ma dove' and 'le dive' are not it"
+  - "A spoken command in always mode shows for COUNTDOWN (3 s, lib.rs) before it runs, and a click on the orb, Esc (a global shortcut registered only meanwhile) or the kill switch cancels it: anyone the microphone hears, a call or a video included, can say 'myDive, …', and the executor asks only for risky key combos"
+  - "Hold mode runs whatever was said on release, right away, as the user chose; risky actions still ask in the orb's bubble like typed tasks. The right Option key opens the microphone only after HOLD_DELAY held alone, and another key or click while it is down drops what was heard (HoldKey): Option also types @, # and accents. A hold longer than HOLD_LIMIT is dropped, not run: its release was missed. After a helper error nothing runs, not even the words already shown"
+  - "The kill switch also cancels voice: what is being heard and a command counting down. Without it a command said just before the switch still ran, because begin_task clears the stop flag"
+  - "The microphone closes while a task runs (begin_task cancels listening) and always mode reopens it when the run ends: myDive must not hear its own run. Listening opens only if the caller's check (no run going on) passes while the listening lock is held, so a task starting at the same moment wins. A run from the CLI or the MCP server holds the cross-process run lock, so a spoken command during it is refused"
+  - "A cancelled listening drops what it heard: every listening has an id, and a reader whose id is no longer the current one returns without running anything"
+  - "Always mode listens again after a listening that ended by itself, waiting longer (relisten_delay, up to a minute) while they keep ending within seconds; one that ended before the microphone opened is reported as an error and not retried"
+  - "MYDIVE_VOICE_FILE plays an audio file instead of the microphone, for VM tests (the VMs have no microphone), also in release builds, which is what the VMs run. Once the file has given a command it does not play again, or always mode would repeat that command forever"
+
+conceptualTests:
+  - name: "Hold to talk"
+    steps:
+      - action: "voice set to hold; hold right Option, say 'apri la calcolatrice e calcola 1234 per 56', release"
+        expect: "the orb turns red and shows the words while they are spoken; on release the task runs and Calculator shows 69104"
+      - action: "hold right Option and type ò (an @ on an Italian keyboard), then release"
+        expect: "@ is typed; nothing runs"
+  - name: "Always listening ignores other talk"
+    steps:
+      - action: "voice set to always; say 'che bella giornata oggi', pause, then 'myDive, apri la calcolatrice e calcola 12 per 7'"
+        expect: "nothing runs after the first phrase; after the second, the command without myDive shows with a countdown, then runs and Calculator shows 84"
+      - action: "say 'the stocks may dive today, my dive computer said so'"
+        expect: "nothing shows and nothing runs"
+  - name: "A spoken command can be cancelled"
+    steps:
+      - action: "voice set to always; say 'myDive, apri le note', then click the orb (or press Esc, or the kill switch) while the countdown shows"
+        expect: "nothing runs; the orb goes back to listening"
+  - name: "A typed task closes the microphone"
+    steps:
+      - action: "voice set to always; type a task in the orb while myDive is listening"
+        expect: "listening stops without running what it heard; it starts again when the task ends"

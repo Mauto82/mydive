@@ -61,6 +61,9 @@ pub struct Delegate {
     /// Where `do_task` screenshots are processed, for the server instructions.
     pub data_location: String,
     pub build: ProviderFactory,
+    /// The cross-process run lock's file (mydive_core::run_lock::default_path; tests use their
+    /// own).
+    pub run_lock: std::path::PathBuf,
 }
 
 struct Desktop {
@@ -702,6 +705,12 @@ impl MydiveServer {
                 Err(e) => return error_result(format!("cannot start the model: {e:#}")),
             }
         }
+        // One run on the desktop at a time: the app or a CLI run may have it.
+        let _desktop = match mydive_core::RunLock::take_at(&delegate.run_lock) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return error_result(mydive_core::run_lock::BUSY),
+            Err(e) => return error_result(format!("cannot check for other myDive runs: {e}")),
+        };
         let provider = d.provider.as_mut().expect("set above");
         let executor = Screen::new(self.platform.clone(), self.cfg.max_edge)
             .map(|s| s.with_format(self.cfg.image_format))

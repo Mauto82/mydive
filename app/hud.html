@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/src/orb.css" />
     <script type="module" src="/src/hud.ts"></script>
   </head>
-  <body class="hud">
+  <body class="hud" data-voice="off">
     <div id="cloud" class="cloud" aria-live="polite" hidden>
       <p id="cloud-text"></p>
       <p id="cloud-sub" class="sub"></p>
@@ -17,6 +17,7 @@
     </div>
     <div id="say" class="bubble say" role="status" title="Click to close" hidden>
       <p id="say-text"></p>
+      <p id="say-sub" class="sub"></p>
       <button type="button" class="link" id="say-settings" hidden>Open settings</button>
     </div>
     <form id="ask" class="bubble input" hidden>
@@ -37,10 +38,17 @@
     <div class="orb-slot">
     <button type="button" id="orb" class="orb s-idle" aria-label="myDive: click to type a task" title="Click to type a task">
         <div class="halo"></div>
+        <div class="ripple"></div>
+        <div class="ripple r2"></div>
         <div class="ring"></div>
         <div class="core">
+          <div class="layer l-listen">
+            <svg viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 12px #ff003c)"><rect x="76" y="32" width="48" height="86" rx="24" fill="#ff003c" /><g fill="none" stroke="#ff003c" stroke-width="11" stroke-linecap="round"><path d="M50 98 Q50 150 100 150 Q150 150 150 98" /><path d="M100 150 V172 M74 172 H126" /></g><g fill="#ffd0dc"><rect class="bar" x="92" y="52" width="6" height="46" rx="3" /><rect class="bar" x="102" y="46" width="6" height="58" rx="3" /></g></svg>
+          </div>
           <div class="layer l-idle">
-            <svg viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 8px #46c8d8)"><rect x="28" y="58" width="144" height="88" rx="16" fill="none" stroke="#d9ecec" stroke-width="12" /><g fill="#d9ecec"><rect x="48" y="78" width="16" height="16" rx="4" /><rect x="74" y="78" width="16" height="16" rx="4" /><rect x="100" y="78" width="16" height="16" rx="4" /><rect x="126" y="78" width="16" height="16" rx="4" /><rect x="60" y="110" width="80" height="14" rx="7" /></g></svg>
+            <svg class="i-office" viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 8px #46c8d8)"><rect x="28" y="58" width="144" height="88" rx="16" fill="none" stroke="#d9ecec" stroke-width="12" /><g fill="#d9ecec"><rect x="48" y="78" width="16" height="16" rx="4" /><rect x="74" y="78" width="16" height="16" rx="4" /><rect x="100" y="78" width="16" height="16" rx="4" /><rect x="126" y="78" width="16" height="16" rx="4" /><rect x="60" y="110" width="80" height="14" rx="7" /></g></svg>
+            <svg class="i-hold" viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 8px #46c8d8)"><g fill="none" stroke="#d9ecec" stroke-width="11" stroke-linecap="round"><rect x="76" y="32" width="48" height="86" rx="24" /><path d="M50 98 Q50 150 100 150 Q150 150 150 98" /><path d="M100 150 V172 M74 172 H126" /></g></svg>
+            <svg class="i-always" viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 10px #ff003c)"><rect x="76" y="32" width="48" height="86" rx="24" fill="#ff003c" /><g fill="none" stroke="#ff003c" stroke-width="11" stroke-linecap="round"><path d="M50 98 Q50 150 100 150 Q150 150 150 98" /><path d="M100 150 V172 M74 172 H126" /></g><circle class="live" cx="160" cy="40" r="12" fill="#ff003c" /></svg>
           </div>
           <div class="layer l-think">
             <svg viewBox="0 0 200 200" aria-hidden="true">

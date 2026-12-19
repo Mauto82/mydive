@@ -54,6 +54,19 @@ pub enum Confirm {
     All,
 }
 
+/// How the app hears tasks besides the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Voice {
+    /// Keyboard only.
+    #[default]
+    Off,
+    /// Listens while the right Option key or the orb is held; the task runs on release.
+    Hold,
+    /// Always listening; a phrase that starts with "myDive" runs.
+    Always,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -77,6 +90,9 @@ pub struct Settings {
     /// Apps kept out of every screenshot, as well as the app running myDive ("1Password",
     /// "Messages"). The app, the CLI and the MCP server all apply them.
     pub hidden_apps: Vec<String>,
+    pub voice: Voice,
+    /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
+    pub voice_locale: String,
 }
 
 impl Default for Settings {
@@ -96,6 +112,8 @@ impl Default for Settings {
             max_edge: 1280,
             image_format: ImageFormat::Jpeg,
             hidden_apps: Vec::new(),
+            voice: Voice::Off,
+            voice_locale: String::new(),
         }
     }
 }
@@ -377,6 +395,34 @@ mod tests {
         assert_eq!(s.verify, 0);
         assert_eq!(s.max_steps, Settings::default().max_steps);
         assert!(s.hidden_apps.is_empty());
+    }
+
+    #[test]
+    fn voice_is_off_until_the_user_picks_it() {
+        assert_eq!(Settings::default().voice, Voice::Off);
+        // A database from before voice existed: the microphone stays closed.
+        let store = Store::in_memory().unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO settings VALUES ('settings', '{\"verify\": 0}')",
+                [],
+            )
+            .unwrap();
+        let s = store.settings().unwrap();
+        assert_eq!(s.voice, Voice::Off);
+        assert_eq!(s.voice_locale, "");
+        // Saved and read back under the names the settings page sends.
+        let s = Settings {
+            voice: Voice::Always,
+            voice_locale: "it_IT".into(),
+            ..Settings::default()
+        };
+        store.save_settings(&s).unwrap();
+        assert_eq!(store.settings().unwrap(), s);
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["voice"], "always");
+        assert_eq!(serde_json::to_value(Voice::Hold).unwrap(), "hold");
     }
 
     #[test]

@@ -5,3 +5,4 @@ node_modules/
 .claude/settings.local.json
 .claude/worktrees/
 /app/src-tauri/icons/build/
+/app/src-tauri/bin/

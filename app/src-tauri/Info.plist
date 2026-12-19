@@ -6,5 +6,10 @@
 	     puts it on its own base like the system apps; older systems read icon.icns. -->
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
+	<!-- Voice mode (off by default): the mydive-listen helper hears tasks on this Mac. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>myDive listens for a task while you hold right Option or the orb, or always if you chose so in its settings.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>myDive turns what you say into a task on this Mac.</string>
 </dict>
 </plist>

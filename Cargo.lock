@@ -2735,6 +2735,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -2743,6 +2744,7 @@ name = "mydive-macos"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "block2",
  "core-foundation 0.10.1",
  "core-graphics",
  "image",
