@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>myDive</title>
+    <title>myDive settings</title>
     <link rel="stylesheet" href="/src/style.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -23,18 +23,10 @@
         </div>
       </section>
 
-      <form id="task-form" class="task">
-        <textarea id="task" rows="3" placeholder="What should myDive do? e.g. Open Calculator and compute 1234 × 56" autofocus></textarea>
-        <div class="row end">
-          <span class="hint">⌘↩ to run · ⌘⇧⎋ stops a running task</span>
-          <button type="submit" class="primary" id="run">Run</button>
-        </div>
-        <p class="error" id="task-error" hidden></p>
-      </form>
+      <p class="hint">Tasks go in the orb, bottom right: click it, type, press Enter. ⌘⇧⎋ stops a running task.
+        This window opens from the menu bar icon.</p>
 
-      <section class="result" id="result" hidden></section>
-
-      <details class="panel" id="settings-panel">
+      <details class="panel" id="settings-panel" open>
         <summary>Settings</summary>
         <form id="settings" class="grid">
           <label>Provider

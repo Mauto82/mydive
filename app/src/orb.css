@@ -1,0 +1,62 @@
+/* The orb: ring colour and speed say how the run is going, the icon inside says what it does.
+   Colours from the myDive blog's newwave theme. Size with --size on .orb. */
+@property --a { syntax: "<color>"; inherits: true; initial-value: #8a8af0; }
+@property --b { syntax: "<color>"; inherits: true; initial-value: #ff4f8b; }
+
+.orb {
+  --size: 64px; --ring: 3px; --a: #8a8af0; --b: #ff4f8b; --spd: 2.2s;
+  position: relative; width: var(--size); height: var(--size); flex: none;
+  transition: --a 0.7s ease, --b 0.7s ease;
+}
+.orb.s-idle { --a: #46c8d8; --b: #8a8af0; --spd: 14s; }
+.orb.s-think { --a: #8a8af0; --b: #ff4f8b; --spd: 2.2s; }
+.orb.s-act { --a: #46c8d8; --b: #ff4f8b; --spd: 1.3s; }
+.orb.s-ask { --a: #f7c948; --b: #f6894b; --spd: 9s; }
+.orb.s-pause { --a: #6f6488; --b: #3d3352; --spd: 40s; }
+.orb.s-block { --a: #ff003c; --b: #d6186a; --spd: 6s; animation: orb-shake 0.42s ease-in-out 2; }
+.orb.s-done { --a: #46c8d8; --b: #f7b5c8; --spd: 10s; }
+
+.orb .ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--a), var(--b), var(--a));
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - var(--ring) - 1px), #000 calc(100% - var(--ring)));
+  mask: radial-gradient(closest-side, transparent calc(100% - var(--ring) - 1px), #000 calc(100% - var(--ring)));
+  animation: orb-spin var(--spd) linear infinite;
+}
+.orb .halo {
+  position: absolute; inset: -7%; border-radius: 50%; opacity: 0.75;
+  background: radial-gradient(closest-side, transparent 74%, var(--a) 84%, transparent 100%);
+  filter: blur(5px); animation: orb-breathe 4.5s ease-in-out infinite;
+}
+.orb.s-think .halo { animation-duration: 2.2s; }
+.orb.s-ask .halo { animation-duration: 1.4s; }
+.orb.s-pause .halo { opacity: 0.25; animation: none; }
+.orb.s-done .halo { animation: orb-flash 1s ease-out 1, orb-breathe 4.5s 1s ease-in-out infinite; }
+.orb .core {
+  /* Proportions of the design canvas (300 px orb: 12 px ring, core inset 20 px, icons 160 px). */
+  position: absolute; inset: calc(var(--size) * 0.067); border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 50% 32%, #36254f 0%, #1c1230 62%, #120a1f 100%);
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.65);
+}
+.orb .layer {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  opacity: 0; transform: scale(0.5) rotate(-30deg); filter: blur(6px);
+  transition: opacity 0.45s ease, transform 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.15), filter 0.45s ease;
+}
+.orb .layer svg { width: 61%; height: 61%; }
+.orb.s-idle .l-idle, .orb.s-think .l-think, .orb.s-act .l-act, .orb.s-ask .l-ask, .orb.s-pause .l-pause,
+.orb.s-block .l-block, .orb.s-done .l-done { opacity: 1; transform: none; filter: none; }
+
+.orb .orbit { transform-origin: 100px 100px; animation: orb-spin 1.6s linear infinite; }
+.orb .click { transform-box: fill-box; transform-origin: center; animation: orb-click 1.2s ease-out infinite; }
+.orb.s-done .draw { stroke-dasharray: 160; animation: orb-draw 0.7s ease-out both; }
+
+@keyframes orb-spin { to { transform: rotate(360deg); } }
+@keyframes orb-breathe { 0%, 100% { opacity: 0.45; transform: scale(0.97); } 50% { opacity: 0.9; transform: scale(1.03); } }
+@keyframes orb-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+@keyframes orb-flash { 0% { opacity: 1; transform: scale(1.15); } 100% { opacity: 0.6; transform: scale(1); } }
+@keyframes orb-click { 0% { opacity: 0.9; transform: scale(0.4); } 100% { opacity: 0; transform: scale(1.6); } }
+@keyframes orb-draw { from { stroke-dashoffset: 160; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .orb, .orb * { animation: none !important; transition: none !important; }
+}

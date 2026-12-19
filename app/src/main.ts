@@ -1,21 +1,10 @@
-import { api, describeEvent, onAgentEvent, onFinished, STATUS_LABEL, type ProviderKind, type Settings } from "./api";
+import { api, onFinished, STATUS_LABEL, type ProviderKind, type Settings } from "./api";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const taskForm = $<HTMLFormElement>("task-form");
-const taskInput = $<HTMLTextAreaElement>("task");
-const runButton = $<HTMLButtonElement>("run");
-const taskError = $<HTMLParagraphElement>("task-error");
-const result = $<HTMLElement>("result");
 const settingsForm = $<HTMLFormElement>("settings");
 const where = $<HTMLParagraphElement>("where");
 
 let settings: Settings;
-let log: string[] = [];
-
-function showError(el: HTMLElement, e: unknown) {
-  el.textContent = String(e);
-  el.hidden = false;
-}
 
 // --- permissions -------------------------------------------------------------
 async function checkPermissions() {
@@ -120,53 +109,8 @@ $("key-delete").onclick = async () => {
   refreshKeyState();
 };
 
-// --- running a task ----------------------------------------------------------
-taskInput.addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter" && ev.metaKey) {
-    ev.preventDefault();
-    taskForm.requestSubmit();
-  }
-});
-
-taskForm.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  taskError.hidden = true;
-  result.hidden = true;
-  log = [];
-  runButton.disabled = true;
-  try {
-    await api.startTask(taskInput.value);
-  } catch (e) {
-    runButton.disabled = false;
-    showError(taskError, e);
-  }
-});
-
-onAgentEvent((e) => log.push(describeEvent(e)));
-
-onFinished((r) => {
-  runButton.disabled = false;
-  const ok = r.status === "done";
-  result.className = `result ${ok ? "ok" : "bad"}`;
-  const cost = r.cost_usd > 0 ? ` · $${r.cost_usd.toFixed(4)}` : "";
-  result.innerHTML = "";
-  const head = document.createElement("p");
-  head.className = "status";
-  head.textContent = STATUS_LABEL[r.status] ?? r.status;
-  const msg = document.createElement("p");
-  msg.textContent = r.message;
-  const meta = document.createElement("p");
-  meta.className = "muted";
-  meta.textContent = `${r.steps} steps · ${r.wall_s.toFixed(1)} s · ${r.input_tokens.toLocaleString()} tokens in${cost}`;
-  const details = document.createElement("details");
-  details.innerHTML = "<summary>Steps</summary>";
-  const pre = document.createElement("pre");
-  pre.textContent = log.join("\n");
-  details.append(pre);
-  result.append(head, msg, meta, details);
-  result.hidden = false;
-  loadHistory();
-});
+// Runs start from the HUD; the history here follows them.
+onFinished(() => loadHistory());
 
 // --- history -----------------------------------------------------------------
 async function loadHistory() {
@@ -182,7 +126,6 @@ async function loadHistory() {
     meta.textContent = `${STATUS_LABEL[r.status] ?? r.status} · ${r.steps} steps · ${r.wall_s.toFixed(0)} s · ${r.started_at}`;
     li.title = r.message;
     li.append(task, meta);
-    li.onclick = () => (taskInput.value = r.task);
     list.append(li);
   }
   if (!list.children.length) list.innerHTML = '<li class="muted">No runs yet.</li>';

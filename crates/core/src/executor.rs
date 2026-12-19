@@ -24,6 +24,9 @@ pub const MAX_TYPE_CHARS: usize = 5000;
 /// Case hung TextEdit in 4 of 8 tries (AppKit's save waits on the document's previous activity
 /// forever); with 1 s in between, 0 of 8 (experiments section 31).
 pub const MENU_ITEM_SETTLE: Duration = Duration::from_secs(1);
+
+/// After giving the front back to the app a confirmed action was meant for.
+const REFOCUS_SETTLE: Duration = Duration::from_millis(300);
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -209,12 +212,30 @@ impl Executor {
         }
         if self.needs_confirmation(&pa.action) {
             let what = pa.action.describe();
+            // The app that gets the keys; the HUD floats, so a click in it changes this and not
+            // front_app.
+            let keys_owner = || {
+                self.platform
+                    .active_app()
+                    .or_else(|| self.platform.front_app())
+            };
+            let before = keys_owner();
             if !self.confirmer.confirm(&what) {
                 return Err(Abort::Denied(format!("the user did not allow: {what}")));
             }
             // The user may have clicked to answer: that is not taking over.
             if let Ok(pos) = self.platform.mouse_position() {
                 self.expected = pos;
+            }
+            // Answering can bring another app to the front (a click in myDive's own HUD makes
+            // myDive the active app): give the front back, then check again, or a key meant for
+            // one app lands in another.
+            if let Some(app) = before.filter(|b| keys_owner().as_ref() != Some(b)) {
+                let _ = self.platform.open_app(&app);
+                std::thread::sleep(REFOCUS_SETTLE);
+            }
+            if let Err(blocked) = self.guard_host(&pa.action) {
+                return Ok(ActionResult::error(&pa.id, blocked));
             }
         }
         if let Action::Type { text } = &pa.action {
@@ -496,13 +517,23 @@ impl Executor {
         // the keyboard (iTerm's hotkey window, an app's quick-entry panel): both must pass.
         let active = self.platform.active_app();
         let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
+        let in_host = |app: &Option<String>| {
+            app.as_deref()
+                .is_some_and(|a| self.hosts.contains(&bundle_name(a)))
+        };
+        // cmd+tab (and shift+cmd+tab) switch away from anything.
+        let app_switch = keys
+            .iter()
+            .all(|k| matches!(k.as_str(), "command" | "shift" | "tab"))
+            && has(&keys, "tab");
         // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
         if (self.is_terminal(front.as_deref()) || self.is_terminal(active.as_deref()))
             && (!cmd_shortcut || has(&keys, "v"))
         {
             return Err(TERMINAL_BLOCKED.into());
         }
-        if cmd_shortcut {
+        // Other cmd shortcuts pass, but not into the app running myDive: cmd+q there quits it.
+        if cmd_shortcut && (app_switch || !(in_host(&front) || in_host(&active))) {
             return Ok(());
         }
         if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {

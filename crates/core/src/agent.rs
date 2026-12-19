@@ -93,6 +93,12 @@ pub enum Event {
         round: u32,
         of: u32,
     },
+    /// A batch ran and the model is called again; `blocked` when a safety rule refused an action.
+    Acted {
+        step: u32,
+        ok: bool,
+        blocked: bool,
+    },
     Note {
         text: String,
     },
@@ -284,6 +290,11 @@ fn run_loop(
                 "text": if r.image.is_some() { "<image>" } else { r.text.as_str() }})).collect::<Vec<_>>(),
         }));
 
+        on_event(Event::Acted {
+            step,
+            ok: !failed,
+            blocked: results.iter().any(|r| r.text.starts_with("Blocked")),
+        });
         decision = provider.step(&results, obs.as_ref())?;
     }
     res.status = RunStatus::MaxSteps;

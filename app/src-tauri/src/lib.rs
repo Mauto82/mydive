@@ -1,6 +1,7 @@
-//! mydive app: a window to type a task and change settings, a HUD while the agent works, and a
-//! global kill switch (Cmd+Shift+Escape). The agent runs on its own thread; progress reaches the
-//! windows as `agent-event`, the end as `agent-finished`.
+//! mydive app: the HUD (an orb always on screen, bottom right) takes a task and shows the run; a
+//! settings window opens from the menu bar icon or the Dock; a global kill switch
+//! (Cmd+Shift+Escape) stops a run. The agent runs on its own thread; progress reaches the windows
+//! as `agent-event`, the end as `agent-finished`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,10 +12,14 @@ use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::{Event, Platform, RunOptions, RunResult, Screen, run_task};
-use mydive_macos::MacPlatform;
+use mydive_macos::{MacPlatform, deactivate_app, permissions as mac_permissions};
 use mydive_store::{Confirm, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, State, WindowEvent,
+};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 type CmdResult<T> = Result<T, String>;
@@ -31,7 +36,8 @@ struct AppState {
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
 }
 
-/// Asks in the HUD: emits `confirm-request` and waits for `confirm_response` (60 s, then no).
+/// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
+/// waits for `confirm_response` (60 s, then no) and shrinks back (`confirm-done`).
 struct HudConfirmer {
     app: AppHandle,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
@@ -44,11 +50,17 @@ struct ConfirmRequest {
     what: String,
 }
 
+#[derive(Clone, Serialize)]
+struct ConfirmDone {
+    allow: bool,
+}
+
 impl Confirmer for HudConfirmer {
     fn confirm(&self, what: &str) -> bool {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
+        place_hud(&self.app, HUD_TALKING);
         let _ = self.app.emit(
             "confirm-request",
             ConfirmRequest {
@@ -56,9 +68,11 @@ impl Confirmer for HudConfirmer {
                 what: what.to_string(),
             },
         );
-        let answer = rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
+        let allow = rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
         self.confirms.lock().unwrap().remove(&id);
-        answer
+        let _ = self.app.emit("confirm-done", ConfirmDone { allow });
+        place_hud(&self.app, HUD_ORB);
+        allow
     }
 }
 
@@ -249,6 +263,17 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
             };
             let emitter = app.clone();
             let mut on_event = move |e: Event| {
+                match &e {
+                    Event::Step { actions, .. } if !actions.is_empty() => {
+                        place_hud(&emitter, HUD_ORB);
+                        std::thread::sleep(HUD_SHRINK_SETTLE);
+                    }
+                    Event::Started { .. }
+                    | Event::Step { .. }
+                    | Event::Verify { .. }
+                    | Event::Acted { .. } => place_hud(&emitter, HUD_TALKING),
+                    _ => {}
+                }
                 let _ = emitter.emit("agent-event", e);
             };
             Ok(run_task(
@@ -274,8 +299,9 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
             },
         };
         state.running.store(false, Ordering::SeqCst);
+        // The HUD stays, with how it ended in a bubble; it shrinks when the user closes that.
+        place_hud(&app, HUD_TALKING);
         let _ = app.emit("agent-finished", finished);
-        hide_hud(&app);
     });
     Ok(())
 }
@@ -308,32 +334,66 @@ impl From<&RunResult> for Finished {
     }
 }
 
-/// While the agent works the main window steps aside (it would cover the screen the model
-/// sees) and a small HUD stays on top in the bottom-right corner.
+/// While the agent works the settings window steps aside (it would cover the screen the model
+/// sees), and myDive hands the keyboard back to the app the user was in: typing the task in the
+/// HUD made myDive the active app.
 fn show_hud(app: &AppHandle) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.hide();
     }
     if let Some(hud) = app.get_webview_window("hud") {
-        if let (Ok(Some(monitor)), Ok(size)) = (hud.primary_monitor(), hud.outer_size()) {
-            let m = monitor.size();
-            let margin = (24.0 * monitor.scale_factor()) as i32;
-            let x = m.width as i32 - size.width as i32 - margin;
-            let y = m.height as i32 - size.height as i32 - margin * 3;
-            let _ = hud.set_position(PhysicalPosition::new(x.max(0), y.max(0)));
-        }
         let _ = hud.show();
+    }
+    let _ = app.run_on_main_thread(deactivate_app);
+}
+
+fn open_settings(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
     }
 }
 
-fn hide_hud(app: &AppHandle) {
-    if let Some(hud) = app.get_webview_window("hud") {
-        let _ = hud.hide();
+#[tauri::command]
+fn show_settings(app: AppHandle) {
+    open_settings(&app);
+}
+
+/// The HUD asks for room for a bubble (`talking`) or gives it back; `focus` makes it the key
+/// window, for typing a task.
+#[tauri::command]
+fn hud_size(app: AppHandle, talking: bool, focus: bool) {
+    place_hud(&app, if talking { HUD_TALKING } else { HUD_ORB });
+    if focus && let Some(hud) = app.get_webview_window("hud") {
+        let _ = hud.set_focus();
     }
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.show();
-        let _ = main.set_focus();
-    }
+}
+
+/// The HUD's sizes in points: the orb alone, and the orb with a cloud or bubble to its left (what
+/// it is thinking, a question, how it ended). Only the orb while actions run: a click the model
+/// aims at the screen behind a wide HUD would land on it.
+const HUD_ORB: (f64, f64) = (88.0, 88.0);
+const HUD_TALKING: (f64, f64) = (420.0, 200.0);
+/// Lets the window shrink before the first action of a batch runs.
+const HUD_SHRINK_SETTLE: Duration = Duration::from_millis(120);
+
+/// Sizes the HUD and keeps its bottom-right corner (where the orb sits) in place.
+fn place_hud(app: &AppHandle, (w, h): (f64, f64)) {
+    let Some(hud) = app.get_webview_window("hud") else {
+        return;
+    };
+    let Ok(Some(monitor)) = hud.primary_monitor() else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let m = monitor.size();
+    let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
+    let margin = (24.0 * scale) as i32;
+    let x = m.width as i32 - pw - margin;
+    let y = m.height as i32 - ph - margin * 3;
+    let _ = hud.set_size(LogicalSize::new(w, h));
+    let _ = hud.set_position(PhysicalPosition::new(x.max(0), y.max(0)));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -366,7 +426,47 @@ pub fn run() {
                 confirms: Arc::new(Mutex::new(HashMap::new())),
             });
             app.global_shortcut().register(kill)?;
+
+            let handle = app.handle();
+            let settings =
+                MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?;
+            let quit = MenuItem::with_id(app, "quit", "Quit myDive", true, Some("CmdOrCtrl+Q"))?;
+            let menu = Menu::with_items(
+                app,
+                &[&settings, &PredefinedMenuItem::separator(app)?, &quit],
+            )?;
+            TrayIconBuilder::with_id("mydive")
+                .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/tray@2x.png"
+                ))?)
+                .tooltip("myDive")
+                .menu(&menu)
+                .on_menu_event(|app, e| match e.id().as_ref() {
+                    "settings" => open_settings(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+
+            place_hud(handle, HUD_ORB);
+            if let Some(hud) = app.get_webview_window("hud") {
+                hud.show()?;
+            }
+            // Settings show up by themselves only while a permission is missing.
+            let p = mac_permissions();
+            if !(p.screen_recording && p.accessibility) {
+                open_settings(handle);
+            }
             Ok(())
+        })
+        // Closing the settings window hides it: myDive lives on in the HUD and the menu bar.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -382,7 +482,15 @@ pub fn run() {
             start_task,
             stop_task,
             confirm_response,
+            show_settings,
+            hud_size,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running myDive");
+        .build(tauri::generate_context!())
+        .expect("error while building myDive")
+        .run(|app, event| {
+            // A click on the Dock icon opens the settings.
+            if let RunEvent::Reopen { .. } = event {
+                open_settings(app);
+            }
+        });
 }

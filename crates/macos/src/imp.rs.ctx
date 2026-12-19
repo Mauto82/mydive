@@ -1,6 +1,7 @@
 purpose: "macOS Platform: screen capture without the host apps, CGEvent input, frontmost window owner from CGWindowList, window signature from Accessibility, NSPasteboard"
 
 tensions:
+  - "deactivate_app is NSApplication deactivate, not activating a remembered app: the click that opens the HUD's task box makes myDive active before any code runs, so there is nothing to remember; deactivate hands the keys to the app below in the order, the one the user was in"
   - "Key combos set every modifier flag on every event; arrows also carry the fn and numeric-pad flags. Posting modifiers as separate events and letting the system merge them lost shift in shift+Down and typed cmd+v as v (spike)"
   - "Typing sends key events carrying the Unicode string, one character at a time: US key codes typed ' for - on an Italian layout, and paste-and-restore of the clipboard raced with the app reading it"
   - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"

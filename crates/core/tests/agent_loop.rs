@@ -18,6 +18,8 @@ struct Fake {
     calls: Mutex<Vec<String>>,
     mouse: Mutex<(f64, f64)>,
     front: Mutex<Option<String>>,
+    /// The app that gets the keys when it is not the front window's (a floating HUD).
+    active: Mutex<Option<String>>,
     /// Moves the mouse this far after the n-th call (simulates the user grabbing it).
     user_moves_after: Option<usize>,
 }
@@ -75,7 +77,13 @@ impl Platform for Fake {
         Ok(())
     }
     fn open_app(&self, name: &str) -> Result<()> {
-        *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
+        let path = if name.contains('/') {
+            name.to_string()
+        } else {
+            format!("/Applications/{name}.app")
+        };
+        *self.front.lock().unwrap() = Some(path);
+        *self.active.lock().unwrap() = None;
         self.log(format!("open {name}"));
         Ok(())
     }
@@ -84,6 +92,9 @@ impl Platform for Fake {
     }
     fn front_app(&self) -> Option<String> {
         self.front.lock().unwrap().clone()
+    }
+    fn active_app(&self) -> Option<String> {
+        self.active.lock().unwrap().clone()
     }
     fn host_apps(&self) -> Vec<String> {
         vec!["/Applications/Claude.app".into()]
@@ -392,6 +403,84 @@ fn risky_combo_needs_a_yes() {
         0,
     );
     assert!(fake.calls().iter().any(|c| c == "key command+q"));
+}
+
+/// Answering makes the app running myDive active, as a click in its floating HUD does: it gets
+/// the keys while Calculator's window stays in front.
+struct AllowFromTheHost(Arc<Fake>);
+impl Confirmer for AllowFromTheHost {
+    fn confirm(&self, _: &str) -> bool {
+        *self.0.active.lock().unwrap() = Some("/Applications/Claude.app".into());
+        true
+    }
+}
+
+#[test]
+fn answering_in_the_host_gives_the_front_back_before_the_key() {
+    let fake = Arc::new(Fake::default());
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform.clone(), 1280).unwrap();
+    let opts = ExecutorOptions {
+        confirm: ConfirmMode::Risky,
+        takeover: TakeoverMode::Batch,
+        allow_terminal: false,
+        settle: Duration::ZERO,
+    };
+    let confirmer = Arc::new(AllowFromTheHost(fake.clone()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ex = Executor::new(platform, screen, opts, confirmer, stop).unwrap();
+    let (_, seen) = run(
+        vec![
+            decide(
+                vec![Action::Key {
+                    combo: "cmd+q".into(),
+                    repeat: 1,
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    let calls = fake.calls();
+    let reopen = calls
+        .iter()
+        .position(|c| c == "open /System/Applications/Calculator.app");
+    let quit = calls.iter().position(|c| c == "key command+q");
+    assert!(reopen.is_some() && reopen < quit, "{calls:?}");
+    assert!(seen[1].contains("a0:true"), "{}", seen[1]);
+}
+
+#[test]
+fn cmd_shortcuts_into_the_host_are_blocked_but_cmd_tab_passes() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let key = |combo: &str| {
+        decide(
+            vec![Action::Key {
+                combo: combo.into(),
+                repeat: 1,
+            }],
+            false,
+            "",
+        )
+    };
+    let (_, seen) = run(
+        vec![
+            key("cmd+q"),
+            key("cmd+shift+tab"),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+    assert!(seen[2].contains("a0:true"), "{}", seen[2]);
+    assert!(!fake.calls().iter().any(|c| c == "key command+q"));
 }
 
 #[test]

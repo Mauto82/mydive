@@ -92,6 +92,15 @@ pub fn request_screen_capture() -> bool {
     unsafe { CGRequestScreenCaptureAccess() }
 }
 
+/// Hands the keyboard back to the app that was active before this one, as if the user clicked
+/// it: a click in myDive's HUD makes myDive active, and a run should start where the user was.
+/// Does nothing off the main thread.
+pub fn deactivate_app() {
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(mtm).deactivate();
+    }
+}
+
 pub struct MacPlatform {
     /// host_apps, read once: the parent processes do not change during a run.
     hosts: OnceLock<Vec<String>>,

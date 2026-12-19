@@ -1,44 +1,180 @@
-import { api, describeEvent, onAgentEvent, onConfirmRequest, onFinished } from "./api";
+import { api, onAgentEvent, onConfirmDone, onConfirmRequest, onFinished, STATUS_LABEL } from "./api";
+
+// The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows a keyboard;
+// a click opens a bubble to type a task, Enter runs it. While the model thinks a thought cloud
+// says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
+// answer, comes out as a bubble that stays until clicked. While actions run there is only the
+// orb (lib.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
+// during a run stops it. Colours and icons live in orb.css and hud.html.
+type OrbState = "idle" | "think" | "act" | "ask" | "pause" | "block" | "done";
+
+const TITLE: Record<OrbState, string> = {
+  idle: "Ready",
+  think: "Thinking",
+  act: "Working",
+  ask: "Needs you",
+  pause: "Paused",
+  block: "Blocked",
+  done: "Done",
+};
+const PAUSED = new Set(["takeover", "stopped", "denied"]);
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const line = $<HTMLParagraphElement>("hud-line");
-const title = $<HTMLSpanElement>("hud-title");
-const confirmBox = $<HTMLDivElement>("confirm");
+const orb = $<HTMLButtonElement>("orb");
+const bubble = $<HTMLDivElement>("bubble");
+const cloud = $<HTMLDivElement>("cloud");
+const say = $<HTMLDivElement>("say");
+const ask = $<HTMLFormElement>("ask");
+const task = $<HTMLTextAreaElement>("task");
+let running = false;
 let pending: number | null = null;
+/** What the model said it was doing with its last batch. */
+let intent = "";
 
-onAgentEvent((e) => {
-  if (e.kind === "started") {
-    title.textContent = "myDive is working";
-    line.textContent = "Looking at the screen…";
-    return;
+function show(state: OrbState, detail: string) {
+  orb.className = `orb s-${state}`;
+  const hint = running ? " · click to stop (⌘⇧⎋)" : state === "idle" ? "" : " · click for a new task";
+  orb.title = `${TITLE[state]}: ${detail}${hint}`;
+  orb.setAttribute("aria-label", `myDive: ${TITLE[state]}. ${detail}`);
+}
+
+/** Only one of cloud, question, final word and task box at a time. */
+function only(el: HTMLElement | null) {
+  for (const x of [cloud, bubble, say, ask]) x.hidden = x !== el;
+}
+
+function idle() {
+  only(null);
+  api.hudSize(false);
+  show("idle", "click to type a task");
+}
+
+function think(text: string, sub = "") {
+  $("cloud-text").textContent = text;
+  $("cloud-sub").textContent = sub;
+  only(cloud);
+  show("think", sub ? `${text} (${sub})` : text);
+}
+
+/** The final word, or an error; it stays until clicked. */
+function speak(state: OrbState, text: string, settingsLink = false) {
+  $("say-text").textContent = text;
+  $("say-settings").hidden = !settingsLink;
+  say.className = `bubble say s-${state}`;
+  only(say);
+  api.hudSize(true);
+  show(state, text);
+}
+
+// --- typing a task -------------------------------------------------------------
+function openInput() {
+  only(ask);
+  api.hudSize(true, true);
+  show("idle", "type what to do, Enter runs it");
+  requestAnimationFrame(() => task.focus());
+}
+
+async function submit() {
+  const text = task.value.trim();
+  if (!text) return;
+  only(null);
+  try {
+    await api.startTask(text);
+    task.value = "";
+  } catch (e) {
+    const msg = String(e);
+    // A missing key or model is fixed in the settings.
+    speak("block", msg, /key|model|provider|settings/i.test(msg));
   }
-  if (e.kind === "step") title.textContent = `myDive · step ${e.step}`;
-  line.textContent = describeEvent(e);
-});
+}
 
-onFinished(() => {
-  line.textContent = "Starting…";
-  confirmBox.hidden = true;
-  pending = null;
+task.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey) {
+    ev.preventDefault();
+    submit();
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    idle();
+  }
+});
+ask.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  submit();
+});
+$("open-settings").onclick = () => {
+  idle();
+  api.showSettings();
+};
+$("say-settings").onclick = (ev) => {
+  ev.stopPropagation();
+  idle();
+  api.showSettings();
+};
+say.onclick = () => {
+  if (!running) idle();
+};
+
+// --- the run ---------------------------------------------------------------------
+onAgentEvent((e) => {
+  switch (e.kind) {
+    case "started":
+      running = true;
+      intent = "";
+      return think("Let me look at the screen");
+    case "step":
+      if (!e.actions.length) return think(e.message || "I think it's done", "checking");
+      intent = e.message;
+      only(null);
+      return show("act", e.message || e.actions.join(", "));
+    case "verify":
+      return think("Is it really done?", `checking ${e.round} of ${e.of}`);
+    case "acted":
+      if (e.blocked) {
+        only(null);
+        return show("block", "a safety rule stopped that action");
+      }
+      return e.ok ? think("What changed?", intent) : think("That didn't work", "trying another way");
+    case "note":
+      if (e.text.startsWith("kill switch")) show("pause", "stopping after the current action");
+  }
 });
 
 onConfirmRequest((r) => {
   pending = r.id;
   $("confirm-what").textContent = r.what;
-  confirmBox.hidden = false;
+  only(bubble);
+  show("ask", `allow ${r.what}?`);
+});
+onConfirmDone((r) => {
+  pending = null;
+  only(null);
+  show(r.allow ? "act" : "pause", r.allow ? "going on" : "not allowed");
 });
 
 function answer(allow: boolean) {
   if (pending === null) return;
   api.confirmResponse(pending, allow);
-  pending = null;
-  confirmBox.hidden = true;
 }
-
 $("allow").onclick = () => answer(true);
 $("deny").onclick = () => answer(false);
-$("stop").onclick = () => {
-  answer(false);
-  api.stopTask();
-  line.textContent = "Stopping after the current action…";
+
+onFinished((r) => {
+  running = false;
+  pending = null;
+  const state: OrbState = r.status === "done" ? "done" : PAUSED.has(r.status) ? "pause" : "block";
+  speak(state, r.message || STATUS_LABEL[r.status] || r.status);
+});
+
+orb.onclick = () => {
+  if (running) {
+    answer(false);
+    api.stopTask();
+    show("pause", "stopping after the current action");
+  } else if (!ask.hidden) {
+    idle();
+  } else {
+    openInput();
+  }
 };
+
+idle();

@@ -1,4 +1,4 @@
-.PHONY: help check fmt clippy test front ctx-lint ctx-drift cli app app-dev hooks
+.PHONY: app-icon help check fmt clippy test front ctx-lint ctx-drift cli app app-dev hooks
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -30,8 +30,20 @@ cli: ## Release build of the myDive command line (target/release/mydive)
 
 # The bundle builds in its own target dir: Tauri sets MACOSX_DEPLOYMENT_TARGET, which changes the
 # release artifacts the CLI shares (see project.ctx on the macOS 27 linker).
-app: ## myDive.app (target/bundle/release/bundle/macos/myDive.app)
+app: app-icon ## myDive.app (target/bundle/release/bundle/macos/myDive.app)
 	cd app && CARGO_TARGET_DIR=$(CURDIR)/target/bundle npx tauri build --bundles app
+
+# The Dock icon: Icon Composer document -> asset catalog (needs Xcode 26+ for actool). macOS 26+
+# shows a plain .icns on a grey plate; from the catalog it gets the system's own base.
+ICONS := $(CURDIR)/app/src-tauri/icons
+app-icon: ## Compile app/src-tauri/icons/AppIcon.icon into icons/build/Assets.car
+	@mkdir -p $(ICONS)/build
+	@# Absolute paths: actool resolves relative ones against its own service's directory.
+	xcrun actool --compile $(ICONS)/build --app-icon AppIcon --platform macosx \
+		--minimum-deployment-target 11.0 --target-device mac \
+		--output-partial-info-plist $(ICONS)/build/partial.plist \
+		$(ICONS)/AppIcon.icon >/dev/null
+	@test -s $(ICONS)/build/Assets.car
 
 app-dev: ## Run the app with hot reload
 	cd app && npx tauri dev

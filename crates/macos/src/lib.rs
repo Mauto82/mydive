@@ -7,4 +7,6 @@
 mod imp;
 
 #[cfg(target_os = "macos")]
-pub use imp::{DialogConfirmer, MacPlatform, Permissions, permissions, request_screen_capture};
+pub use imp::{
+    DialogConfirmer, MacPlatform, Permissions, deactivate_app, permissions, request_screen_capture,
+};
