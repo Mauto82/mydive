@@ -260,7 +260,11 @@ onHeard((h) => {
   if (running) return;
   if (h.kind !== "status" && voiceStatus) {
     voiceStatus = false;
-    if (orb.classList.contains("s-think")) idle();
+    // The cloud goes, but a click-to-talk under way stays one: the next click still runs it.
+    if (orb.classList.contains("s-think")) {
+      only(null);
+      show("idle", IDLE_HINT[voice]);
+    }
   }
   switch (h.kind) {
     case "listening":

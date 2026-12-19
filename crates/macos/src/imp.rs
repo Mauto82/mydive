@@ -231,6 +231,56 @@ pub fn place_window(
     Some((left, up))
 }
 
+/// Where the orb is, for the store: given the window's frame and which way it opens (the orb in
+/// that corner), the display that holds the orb's centre, by its localizedName (the name
+/// place_window looks for), and the orb's distance from that display's right and bottom edges,
+/// in points. Main thread only.
+pub fn orb_place(
+    ns_window: *mut c_void,
+    (left, up): (bool, bool),
+    orb: f64,
+) -> Option<(f64, f64, String)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    let mtm = MainThreadMarker::new()?;
+    let window = unsafe { (ns_window as *const NSWindow).as_ref() }?;
+    let f = window.frame();
+    let orb_x = if left {
+        f.origin.x + f.size.width - orb
+    } else {
+        f.origin.x
+    };
+    let orb_y = if up {
+        f.origin.y
+    } else {
+        f.origin.y + f.size.height - orb
+    };
+    let (cx, cy) = (orb_x + orb / 2.0, orb_y + orb / 2.0);
+    let screens = NSScreen::screens(mtm);
+    let display = screens
+        .iter()
+        .find(|s| {
+            let d = s.frame();
+            cx >= d.origin.x
+                && cx < d.origin.x + d.size.width
+                && cy >= d.origin.y
+                && cy < d.origin.y + d.size.height
+        })
+        .or_else(|| window.screen())
+        .or_else(|| screens.firstObject())?;
+    let d = display.frame();
+    Some((
+        (d.origin.x + d.size.width - orb_x - orb).max(0.0),
+        (orb_y - d.origin.y).max(0.0),
+        display.localizedName().to_string(),
+    ))
+}
+
+/// Whether the left mouse button is down now, anywhere: the end of a window drag.
+pub fn left_mouse_down() -> bool {
+    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0
+}
+
 /// Where the mouse is over a window, in points from its top-left corner. Main thread only.
 pub fn cursor_in_window(ns_window: *mut c_void) -> Option<(f64, f64)> {
     use objc2::MainThreadMarker;

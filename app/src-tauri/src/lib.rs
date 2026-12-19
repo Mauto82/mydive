@@ -23,7 +23,7 @@ use mydive_store::{
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 mod voice;
@@ -42,15 +42,17 @@ struct AppState {
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
     ears: Arc<voice::Ears>,
     hold_key: Mutex<voice::HoldKey>,
-    /// Where the orb sits (the user can drag it), and moves seen since a drag began.
+    /// Where the orb sits (the user can drag it), and whether a drag is going on.
     hud_at: Mutex<HudPosition>,
-    hud_moves: AtomicU64,
+    hud_dragging: AtomicBool,
     /// Which way the HUD opens from the orb: (to the left, upward).
     hud_side: Mutex<(bool, bool)>,
     /// What the HUD shows (hud_shows), whether actions are running (only the orb takes clicks
-    /// then), and whether the window takes clicks now.
+    /// then) or a question waits for an answer (its bubble does), and whether the window takes
+    /// clicks now.
     hud_rects: Mutex<Vec<[f64; 4]>>,
     hud_acting: AtomicBool,
+    hud_asking: AtomicBool,
     hud_takes_clicks: AtomicBool,
 }
 
@@ -78,6 +80,9 @@ impl Confirmer for HudConfirmer {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
+        // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
+        let state = self.app.state::<AppState>();
+        state.hud_asking.store(true, Ordering::SeqCst);
         let _ = self.app.emit(
             "confirm-request",
             ConfirmRequest {
@@ -87,6 +92,7 @@ impl Confirmer for HudConfirmer {
         );
         let allow = rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
         self.confirms.lock().unwrap().remove(&id);
+        state.hud_asking.store(false, Ordering::SeqCst);
         let _ = self.app.emit("confirm-done", ConfirmDone { allow });
         allow
     }
@@ -480,6 +486,9 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
         };
         drop(_desktop);
         state.running.store(false, Ordering::SeqCst);
+        // A run stopped mid-batch (takeover, the kill switch) sends no event after its actions:
+        // its last bubble must take clicks.
+        state.hud_acting.store(false, Ordering::SeqCst);
         // The HUD stays, with how it ended in a bubble it sizes itself to.
         let _ = app.emit("agent-finished", finished);
         listen_always(&app);
@@ -546,8 +555,11 @@ fn show_settings(app: AppHandle) {
 /// the app behind it. `focus` makes it the key window, for typing a task.
 #[tauri::command]
 fn hud_shows(app: AppHandle, rects: Vec<[f64; 4]>, focus: bool) {
-    *app.state::<AppState>().hud_rects.lock().unwrap() = rects;
+    let state = app.state::<AppState>();
+    *state.hud_rects.lock().unwrap() = rects;
     if focus && let Some(hud) = app.get_webview_window("hud") {
+        // Through the hit test's own record, or it would never let clicks through again.
+        state.hud_takes_clicks.store(true, Ordering::SeqCst);
         let _ = hud.set_ignore_cursor_events(false);
         let _ = hud.set_focus();
     }
@@ -573,8 +585,8 @@ fn hud_hit_test(app: &AppHandle) {
     ];
     let inside = |r: &[f64; 4]| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3];
     let over = inside(&orb)
-        || state.hud_moves.load(Ordering::SeqCst) != 0
-        || (!state.hud_acting.load(Ordering::SeqCst)
+        || state.hud_dragging.load(Ordering::SeqCst)
+        || ((!state.hud_acting.load(Ordering::SeqCst) || state.hud_asking.load(Ordering::SeqCst))
             && state.hud_rects.lock().unwrap().iter().any(inside));
     if state.hud_takes_clicks.swap(over, Ordering::SeqCst) != over {
         let _ = hud.set_ignore_cursor_events(!over);
@@ -632,61 +644,50 @@ fn hud_side(state: State<AppState>) -> HudSide {
     HudSide { left, up }
 }
 
-/// The grip on the orb: the window follows the mouse until it is let go (macOS moves it).
+/// The grip on the orb: the window follows the mouse until it is let go (macOS moves it). The
+/// drag ends when the button comes up, moved or not: a click on the grip, or a pause while
+/// dragging, is not the end of it.
 #[tauri::command]
 fn hud_drag(app: AppHandle) {
     let state = app.state::<AppState>();
-    state.hud_moves.store(1, Ordering::SeqCst);
+    if state.hud_dragging.swap(true, Ordering::SeqCst) {
+        return;
+    }
     if let Some(hud) = app.get_webview_window("hud") {
         let _ = hud.start_dragging();
     }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        while mydive_macos::left_mouse_down() {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || hud_dropped(&main));
+    });
 }
 
-/// The HUD moved. During a drag the new place is kept, and saved once the moves stop.
-fn hud_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
+/// The orb was let go: where it is now is kept, on the display that holds it, and the HUD opens
+/// toward the middle of that display. Main thread.
+fn hud_dropped(app: &AppHandle) {
     let state = app.state::<AppState>();
-    if state.hud_moves.load(Ordering::SeqCst) == 0 {
-        return; // place_hud moved it
-    }
-    let Some(hud) = app.get_webview_window("hud") else {
-        return;
-    };
-    let (Ok(Some(monitor)), Ok(size)) = (hud.current_monitor(), hud.outer_size()) else {
-        return;
-    };
-    let scale = monitor.scale_factor();
-    let (m, o) = (monitor.size(), monitor.position());
-    // Where the orb is in the window depends on which way the window opens.
-    let (left, up) = *state.hud_side.lock().unwrap();
-    let orb = HUD_ORB.0 * scale;
-    let orb_right = pos.x as f64 + if left { size.width as f64 } else { orb };
-    let orb_bottom = pos.y as f64 + if up { size.height as f64 } else { orb };
-    let right = (o.x as f64 + m.width as f64 - orb_right) / scale;
-    let bottom = (o.y as f64 + m.height as f64 - orb_bottom) / scale;
-    *state.hud_at.lock().unwrap() = HudPosition {
-        right: right.max(0.0),
-        bottom: bottom.max(0.0),
-        screen: monitor.name().cloned().unwrap_or_default(),
-    };
-    let n = state.hud_moves.fetch_add(1, Ordering::SeqCst) + 1;
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
-        let state = app.state::<AppState>();
-        // Still the last move: the drag is over.
-        if state
-            .hud_moves
-            .compare_exchange(n, 0, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            let at = state.hud_at.lock().unwrap().clone();
-            if let Err(e) = state.store.lock().unwrap().save_hud_position(&at) {
-                eprintln!("cannot save where the orb is: {e:#}");
-            }
-            // Opens toward the middle of the screen from its new place.
-            place_hud(&app);
+    let side = *state.hud_side.lock().unwrap();
+    let place = app
+        .get_webview_window("hud")
+        .and_then(|hud| hud.ns_window().ok())
+        .and_then(|ns| mydive_macos::orb_place(ns, side, HUD_ORB.0));
+    if let Some((right, bottom, screen)) = place {
+        let at = HudPosition {
+            right,
+            bottom,
+            screen,
+        };
+        if let Err(e) = state.store.lock().unwrap().save_hud_position(&at) {
+            eprintln!("cannot save where the orb is: {e:#}");
         }
-    });
+        *state.hud_at.lock().unwrap() = at;
+    }
+    state.hud_dragging.store(false, Ordering::SeqCst);
+    place_hud(app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -738,7 +739,8 @@ pub fn run() {
                 ears: Arc::new(voice::Ears::default()),
                 hold_key: Mutex::new(voice::HoldKey::default()),
                 hud_at: Mutex::new(hud_at),
-                hud_moves: AtomicU64::new(0),
+                hud_dragging: AtomicBool::new(false),
+                hud_asking: AtomicBool::new(false),
                 hud_rects: Mutex::new(Vec::new()),
                 hud_acting: AtomicBool::new(false),
                 hud_takes_clicks: AtomicBool::new(true),
@@ -785,7 +787,7 @@ pub fn run() {
                     let app = again.clone();
                     let _ = again.run_on_main_thread(move || hud_hit_test(&app));
                     let state = again.state::<AppState>();
-                    if tick % 50 == 0 && state.hud_moves.load(Ordering::SeqCst) == 0 {
+                    if tick % 50 == 0 && !state.hud_dragging.load(Ordering::SeqCst) {
                         place_hud(&again);
                     }
                 }
@@ -805,9 +807,6 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
                 let _ = window.hide();
-            }
-            WindowEvent::Moved(pos) if window.label() == "hud" => {
-                hud_moved(window.app_handle(), *pos);
             }
             _ => {}
         })
