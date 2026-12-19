@@ -24,7 +24,7 @@ When the model says it is done, myDive shows it a fresh screenshot and asks it t
 
 **Where the data goes.** Every provider tells you where the screenshots are processed. Local Ollama models keep them on your Mac.
 
-**What the model sees.** The screenshots leave out the app running myDive: its own window, or the terminal or Claude app that started it. Your chat or shell is not sent to the model. Add `--hide-app <App>` (repeatable, e.g. `--hide-app 1Password --hide-app Messages`) to keep other apps out too. `mydive doctor --save shot` writes a screenshot as the model would get it.
+**What the model sees.** The screenshots leave out the app running myDive: its own window, or the terminal or Claude app that started it. Your chat or shell is not sent to the model. To keep other apps out too, list them in the app's Settings ("Keep these apps out of the screenshots"); the CLI and the MCP server read that list as well. `--hide-app <App>` (repeatable, e.g. `--hide-app 1Password --hide-app Messages`) adds more for one run. `mydive doctor --save shot` writes a screenshot as the model would get it.
 
 ## Layout
 

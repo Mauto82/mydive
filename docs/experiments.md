@@ -941,6 +941,10 @@ model would get it.
 
 Hidden apps are still guarded: a click where a host window really is gets "Blocked" as before.
 
+The list can also be saved in the app's Settings ("Keep these apps out of the screenshots"). The CLI
+and the MCP server read it from the app's database and add their `--hide-app` flags. In the VM, a
+settings row with Terminal hid Terminal; `--hide-app Calculator` added Calculator.
+
 **Hard suite** with everything since section 21 (JPEG, the title rule, "myDive", the pause after
 menu clicks, the new capture), glm-5.4, 2 passes:
 

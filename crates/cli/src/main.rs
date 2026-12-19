@@ -215,7 +215,8 @@ fn run(a: RunArgs) -> Result<bool> {
         );
     }
     let mut provider = provider(&a)?;
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&a.hide_apps));
+    let platform: Arc<dyn Platform> =
+        Arc::new(MacPlatform::new().hiding(&hidden_apps(&a.hide_apps)));
     let screen = Screen::new(platform.clone(), a.max_edge)?.with_format(a.image_format);
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
@@ -316,13 +317,25 @@ fn run(a: RunArgs) -> Result<bool> {
     Ok(res.status == RunStatus::Done)
 }
 
-/// The do_task model: the app's settings, then any flag given here.
-fn mcp_settings(a: &McpArgs) -> Settings {
-    let mut s = app_db_path()
+/// The settings saved in the myDive app, or the defaults when there is no app database.
+fn app_settings() -> Settings {
+    app_db_path()
         .filter(|p| p.exists())
         .and_then(|p| Store::open(&p).ok())
         .and_then(|st| st.settings().ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The apps hidden in the myDive app's settings plus those given with --hide-app.
+fn hidden_apps(flags: &[String]) -> Vec<String> {
+    let mut apps = app_settings().hidden_apps;
+    apps.extend(flags.iter().cloned());
+    apps
+}
+
+/// The do_task model: the app's settings, then any flag given here.
+fn mcp_settings(a: &McpArgs) -> Settings {
+    let mut s = app_settings();
     if let Some(p) = a.provider {
         s.provider = match p {
             ProviderKind::Ollama => StoreKind::Ollama,
@@ -349,6 +362,7 @@ fn mcp_settings(a: &McpArgs) -> Settings {
     if let Some(f) = a.image_format {
         s.image_format = f;
     }
+    s.hidden_apps.extend(a.hide_apps.iter().cloned());
     s
 }
 
@@ -413,7 +427,7 @@ fn mcp(a: McpArgs) -> Result<()> {
         },
         delegate,
     };
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&a.hide_apps));
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
     let server = MydiveServer::new(platform, confirmer, cfg)?;
     eprintln!(
         "mydive mcp on stdio (do_task: {}, confirm: {:?})",
@@ -447,7 +461,7 @@ fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path
             "  grant them in System Settings > Privacy & Security to the app that runs myDive (your terminal), then restart it"
         );
     }
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(hide_apps));
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&hidden_apps(hide_apps)));
     let screen = Screen::new(platform.clone(), 1280)?;
     println!(
         "display: {:.0}x{:.0} points, model sees {}x{}",
