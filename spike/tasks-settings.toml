@@ -1,0 +1,32 @@
+# System Settings with the Mac in Italian: written for open_settings (experiments section 37),
+# after a run on a real Mac searched the settings for "schermo" and landed in Accessibility.
+# The whole Mac is switched to Italian per task (global AppleLanguages; System Settings' own
+# AppleLanguages had no effect), so pane names on screen are Italian, like the prompts. Meant for a throwaway VM. Run with:
+#   scripts/vm-eval.sh --tasks tasks-settings.toml ...
+# Checks run from ~/mydive-spike inside the VM.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "settings-displays"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall 'System Settings' 2>/dev/null; true"
+prompt = "Apri le impostazioni dello schermo del Mac e dimmi che risoluzione ha il monitor."
+check = "osascript -e 'tell application \"System Events\" to get name of window 1 of process \"System Settings\"' | grep -qx Schermi"
+
+[[task]]
+id = "settings-dark"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall 'System Settings' 2>/dev/null; true; osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to false'"
+prompt = "Attiva la modalità scura del Mac dalle impostazioni."
+check = "defaults read -g AppleInterfaceStyle 2>/dev/null | grep -q Dark"
+
+[[task]]
+id = "settings-dock"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall 'System Settings' 2>/dev/null; true; defaults write com.apple.dock autohide -bool false; killall Dock"
+prompt = "Fai in modo che il Dock si nasconda e si mostri automaticamente."
+check = "defaults read com.apple.dock autohide | grep -qx 1"
+
+[[task]]
+id = "settings-autocorrect"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall 'System Settings' 2>/dev/null; true; defaults write -g NSAutomaticSpellingCorrectionEnabled -bool true"
+prompt = "Disattiva la correzione automatica dell'ortografia mentre scrivo."
+check = "defaults read -g NSAutomaticSpellingCorrectionEnabled | grep -qx 0"
