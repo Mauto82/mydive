@@ -954,3 +954,25 @@ async fn open_app_paths_are_checked_by_their_bundle() {
     }
     assert!(!s.fake.calls().iter().any(|c| c.starts_with("open")));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_menu_command_gets_time_before_the_next_action() {
+    // cmd+s right after a click on Make Upper Case hung TextEdit (experiments section 31).
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
+    let s = setup(fake, ConfirmMode::None, true, None).await;
+    let t = std::time::Instant::now();
+    let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
+    let plain = t.elapsed();
+    assert!(!r.is_error.unwrap_or(false), "{}", text(&r));
+
+    *s.fake.menu_item.lock().unwrap() = true;
+    let t = std::time::Instant::now();
+    let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
+    let on_menu = t.elapsed();
+    assert!(!r.is_error.unwrap_or(false), "{}", text(&r));
+    assert!(
+        on_menu >= plain + std::time::Duration::from_millis(900),
+        "menu item click {on_menu:?}, plain click {plain:?}"
+    );
+}

@@ -20,6 +20,10 @@ pub const SCROLL_LINES_PER_STEP: i32 = 3;
 pub const TAKEOVER_PX: f64 = 15.0;
 /// Longest text one type action may carry.
 pub const MAX_TYPE_CHARS: usize = 5000;
+/// Pause after a click on a menu item. A cmd+s right after Edit > Transformations > Make Upper
+/// Case hung TextEdit in 4 of 8 tries (AppKit's save waits on the document's previous activity
+/// forever); with 1 s in between, 0 of 8 (experiments section 31).
+pub const MENU_ITEM_SETTLE: Duration = Duration::from_secs(1);
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -216,9 +220,21 @@ impl Executor {
         if let Action::Type { text } = &pa.action {
             return self.type_checked(&pa.id, text);
         }
+        // Asked before the click: the menu is gone after it.
+        let on_menu_item = match &pa.action {
+            Action::Click { at: Some(p), .. } => {
+                let (x, y) = self.screen.to_logical(*p);
+                self.platform.menu_item_at(x, y)
+            }
+            _ => false,
+        };
         let res = self
             .dispatch(pa)
             .unwrap_or_else(|e| ActionResult::error(&pa.id, format!("{e:#}")));
+        // A menu command still running when the next shortcut arrives can hang the app.
+        if on_menu_item && res.ok {
+            sleep(MENU_ITEM_SETTLE);
+        }
         // Expect the mouse where the action put it, not where it is now: a move the user makes
         // while an action runs must still count as taking over.
         let target = match &pa.action {

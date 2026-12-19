@@ -889,8 +889,32 @@ read the title, pressed cmd+n and typed into "Untitled". On the held-out suite t
 name change cost nothing (C against B, same format). Both stay.
 
 **Found on the way:** clicking a menu item and pressing cmd+s in the same batch hangs TextEdit
-and Preview in the VM. That is a bug for the executor to fix (let the menu finish closing before
-the next key), and it has to be reproduced without a model first.
+and Preview in the VM. Section 31 reproduces it and fixes it.
+
+### 31. A menu command, then cmd+s: the app hangs for good
+
+Across all the eval logs, 11 batches clicked a menu item and pressed cmd+s right after it (Make
+Upper Case in TextEdit, Rotate Right in Preview); 7 of them ended in a hung app and an unsaved
+file. The older ones ran before the launcher guards of section 28, so those did not cause it.
+
+**Reproduced without a model.** A script drove myDive's MCP server in a disposable VM: open a
+lowercase `hang.txt` in TextEdit, cmd+a, click Edit > Transformations > Make Upper Case, then
+cmd+s. Hung TextEdit's main thread sat in AppKit, inside `-[NSDocument
+_saveDocumentWithDelegate:…]`, waiting on `_NSDocumentSerializationSemaphore`: the save waits for
+the document's previous activity, which never finishes. TextEdit stayed hung until killed (AppleEvents
+timed out after minutes). In the VM it looks like the whole machine froze, but only TextEdit did.
+
+| Pause between the menu click and cmd+s | Saved | TextEdit hung |
+|---|---|---|
+| none (as the model sends it) | 4/8 | 4/8 |
+| 1 s, added by the script | 8/8 | 0/8 |
+| none, binary with the fix | **8/8** | **0/8** |
+
+**Fix:** the executor asks whether a click lands on a menu item (it already could, for the
+launcher guards) and, when it does, pauses 1 s after the click. The answer is read before the
+click, because the menu is gone after it. Menu clicks are a few per task at most, so the cost is
+small. An MCP test times a click on a menu item against a plain one and fails without the pause.
+Preview's Rotate Right was not replayed; it hung the same way in section 30.
 
 ## Open questions
 
@@ -898,8 +922,6 @@ the next key), and it has to be reproduced without a model first.
   needs measuring; quick checks still use Claude through MCP.
 
 - Claude (Opus 5.5, `computer_toolset_20260801`) on the same suite: waiting for API access.
-- Clicking a menu item and pressing cmd+s in the same batch hangs TextEdit and Preview in the VM
-  (section 30). Reproduce it without a model, then let the executor wait for the menu to close.
 - Hints: keep them short and generic (or drop them); measure every change on the held-out suite,
   never on the suites the hints came from.
 - Do Accessibility API actions work under the per-app grant on the host? If yes, myDive can ask
