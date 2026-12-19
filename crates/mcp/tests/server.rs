@@ -263,6 +263,7 @@ async fn setup(
     let cfg = Config {
         max_edge: 1280,
         image_format: ImageFormat::Png,
+        displays: Default::default(),
         screenshot_after: true,
         executor: ExecutorOptions {
             confirm,

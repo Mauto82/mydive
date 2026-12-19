@@ -9,8 +9,9 @@ use anyhow::Result;
 use image::RgbaImage;
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
-use mydive_core::platform::{Platform, WindowSig};
+use mydive_core::platform::{Display, Platform, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
+use mydive_core::screen::DisplayMode;
 use mydive_core::{Event, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
@@ -27,6 +28,8 @@ struct Fake {
     key_moves_to: Option<(&'static str, &'static str)>,
     /// open_app does not bring the app forward (it hangs, or another window steals the keys).
     open_does_nothing: bool,
+    /// A second display, the Mac's own, above the main one (an iPad).
+    two_displays: bool,
 }
 
 impl Fake {
@@ -48,6 +51,25 @@ impl Platform for Fake {
     }
     fn capture(&self) -> Result<RgbaImage> {
         Ok(RgbaImage::new(3200, 2000))
+    }
+    fn displays(&self) -> Vec<Display> {
+        let d = |name: &str, y, main| Display {
+            name: name.into(),
+            x: 0.0,
+            y,
+            width: 1600.0,
+            height: 1000.0,
+            main,
+        };
+        if self.two_displays {
+            vec![d("built-in display", -1000.0, false), d("ipad", 0.0, true)]
+        } else {
+            vec![d("display", 0.0, true)]
+        }
+    }
+    fn capture_area(&self, x: f64, y: f64, w: f64, h: f64) -> Result<RgbaImage> {
+        self.log(format!("capture area {x},{y},{w},{h}"));
+        Ok(RgbaImage::new(2 * w as u32, 2 * h as u32))
     }
     fn mouse_position(&self) -> Result<(f64, f64)> {
         Ok(*self.mouse.lock().unwrap())
@@ -171,10 +193,15 @@ impl Provider for Script {
         "script".into()
     }
     fn start(&mut self, task: &str, _: Option<&str>, shot: &Shot) -> Result<Decision> {
-        self.seen
-            .lock()
-            .unwrap()
-            .push(format!("start {task} {}x{}", shot.width, shot.height));
+        self.seen.lock().unwrap().push(format!(
+            "start {task} {}x{}{}",
+            shot.width,
+            shot.height,
+            shot.note
+                .as_ref()
+                .map(|n| format!(" note: {n}"))
+                .unwrap_or_default()
+        ));
         Ok(self.decisions.remove(0))
     }
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
@@ -246,6 +273,80 @@ fn run(
     let res = run_task("the task", &mut p, ex, &opts, &mut |_: Event| {});
     let seen = seen.lock().unwrap().clone();
     (res, seen)
+}
+
+#[test]
+fn with_two_displays_the_model_sees_both_and_clicks_land_on_either() {
+    let (fake, mut ex, _) = setup(
+        Fake {
+            two_displays: true,
+            ..Fake::default()
+        },
+        ConfirmMode::None,
+        false,
+    );
+    let click = |x, y| Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(Point::new(x, y)),
+        hold: None,
+    };
+    let (res, seen) = run(
+        vec![
+            decide(
+                vec![
+                    Action::OpenApp {
+                        app: "TextEdit".into(),
+                    },
+                    click(512, 320),
+                    click(512, 960),
+                ],
+                false,
+                "",
+            ),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    // One image of the whole desk: 1600x2000 points, the Mac's display above the main one.
+    assert!(
+        seen[0].starts_with("start the task 1024x1280 note: "),
+        "{}",
+        seen[0]
+    );
+    assert!(
+        seen[0].contains("built-in display (above the main display)"),
+        "{}",
+        seen[0]
+    );
+    assert!(seen[0].contains("The mouse is on the ipad"), "{}", seen[0]);
+    let calls = fake.calls();
+    assert!(
+        calls.iter().any(|c| c == "capture area 0,-1000,1600,2000"),
+        "{calls:?}"
+    );
+    // A click in the upper half lands on the display above (negative y), one below on the main.
+    assert!(calls.iter().any(|c| c == "move 800,-500"), "{calls:?}");
+    assert!(calls.iter().any(|c| c == "move 800,500"), "{calls:?}");
+}
+
+#[test]
+fn only_the_main_display_when_asked() {
+    let fake = Arc::new(Fake {
+        two_displays: true,
+        ..Fake::default()
+    });
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform, 1280)
+        .unwrap()
+        .with_displays(DisplayMode::Main);
+    let shot = screen.capture().unwrap();
+    assert_eq!((shot.width, shot.height), (1280, 800));
+    assert!(shot.note.is_none());
+    assert!(!fake.calls().iter().any(|c| c.starts_with("capture area")));
+    assert_eq!(screen.to_logical(Point::new(640, 400)), (800.0, 500.0));
 }
 
 #[test]
@@ -831,6 +932,8 @@ fn open_settings_takes_a_known_pane_by_name() {
         "{}",
         seen[1]
     );
+    // Displays says how to arrange displays: its pictures only pick one.
+    assert!(seen[1].contains("click the Arrange… button"), "{}", seen[1]);
     // A pane outside the list fails with the list, so the model can pick again.
     assert!(seen[2].contains("unknown settings pane"), "{}", seen[2]);
     assert!(seen[2].contains("displays, sound"), "{}", seen[2]);
