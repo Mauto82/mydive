@@ -18,8 +18,15 @@ struct Fake {
     calls: Mutex<Vec<String>>,
     mouse: Mutex<(f64, f64)>,
     front: Mutex<Option<String>>,
+    /// The app that gets the keys when it is not the front window's (a floating HUD).
+    active: Mutex<Option<String>>,
     /// Moves the mouse this far after the n-th call (simulates the user grabbing it).
     user_moves_after: Option<usize>,
+    /// A key that moves the keys to another app (cmd+q quitting the front app, Return closing
+    /// the last window): (combo as logged, the app that gets them).
+    key_moves_to: Option<(&'static str, &'static str)>,
+    /// open_app does not bring the app forward (it hangs, or another window steals the keys).
+    open_does_nothing: bool,
 }
 
 impl Fake {
@@ -63,7 +70,14 @@ impl Platform for Fake {
         Ok(())
     }
     fn key_combo(&self, keys: &[String]) -> Result<()> {
-        self.log(format!("key {}", keys.join("+")));
+        let combo = keys.join("+");
+        if let Some((k, app)) = self.key_moves_to
+            && k == combo
+        {
+            *self.front.lock().unwrap() = Some(app.into());
+            *self.active.lock().unwrap() = None;
+        }
+        self.log(format!("key {combo}"));
         Ok(())
     }
     fn key_hold(&self, keys: &[String], _: f64) -> Result<()> {
@@ -75,7 +89,15 @@ impl Platform for Fake {
         Ok(())
     }
     fn open_app(&self, name: &str) -> Result<()> {
-        *self.front.lock().unwrap() = Some(format!("/Applications/{name}.app"));
+        let path = if name.contains('/') {
+            name.to_string()
+        } else {
+            format!("/Applications/{name}.app")
+        };
+        if !self.open_does_nothing {
+            *self.front.lock().unwrap() = Some(path);
+            *self.active.lock().unwrap() = None;
+        }
         self.log(format!("open {name}"));
         Ok(())
     }
@@ -84,6 +106,9 @@ impl Platform for Fake {
     }
     fn front_app(&self) -> Option<String> {
         self.front.lock().unwrap().clone()
+    }
+    fn active_app(&self) -> Option<String> {
+        self.active.lock().unwrap().clone()
     }
     fn host_apps(&self) -> Vec<String> {
         vec!["/Applications/Claude.app".into()]
@@ -394,6 +419,84 @@ fn risky_combo_needs_a_yes() {
     assert!(fake.calls().iter().any(|c| c == "key command+q"));
 }
 
+/// Answering makes the app running myDive active, as a click in its floating HUD does: it gets
+/// the keys while Calculator's window stays in front.
+struct AllowFromTheHost(Arc<Fake>);
+impl Confirmer for AllowFromTheHost {
+    fn confirm(&self, _: &str) -> bool {
+        *self.0.active.lock().unwrap() = Some("/Applications/Claude.app".into());
+        true
+    }
+}
+
+#[test]
+fn answering_in_the_host_gives_the_front_back_before_the_key() {
+    let fake = Arc::new(Fake::default());
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform.clone(), 1280).unwrap();
+    let opts = ExecutorOptions {
+        confirm: ConfirmMode::Risky,
+        takeover: TakeoverMode::Batch,
+        allow_terminal: false,
+        settle: Duration::ZERO,
+    };
+    let confirmer = Arc::new(AllowFromTheHost(fake.clone()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ex = Executor::new(platform, screen, opts, confirmer, stop).unwrap();
+    let (_, seen) = run(
+        vec![
+            decide(
+                vec![Action::Key {
+                    combo: "cmd+q".into(),
+                    repeat: 1,
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    let calls = fake.calls();
+    let reopen = calls
+        .iter()
+        .position(|c| c == "open /System/Applications/Calculator.app");
+    let quit = calls.iter().position(|c| c == "key command+q");
+    assert!(reopen.is_some() && reopen < quit, "{calls:?}");
+    assert!(seen[1].contains("a0:true"), "{}", seen[1]);
+}
+
+#[test]
+fn cmd_shortcuts_into_the_host_are_blocked_but_cmd_tab_passes() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let key = |combo: &str| {
+        decide(
+            vec![Action::Key {
+                combo: combo.into(),
+                repeat: 1,
+            }],
+            false,
+            "",
+        )
+    };
+    let (_, seen) = run(
+        vec![
+            key("cmd+q"),
+            key("cmd+shift+tab"),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+    assert!(seen[2].contains("a0:true"), "{}", seen[2]);
+    assert!(!fake.calls().iter().any(|c| c == "key command+q"));
+}
+
 #[test]
 fn the_user_moving_the_mouse_stops_the_batch() {
     let (fake, mut ex, _) = setup(
@@ -465,4 +568,152 @@ fn max_steps() {
     let (res, _) = run((0..11).map(|_| wait()).collect(), &mut ex, 0);
     assert_eq!(res.status, RunStatus::MaxSteps);
     assert_eq!(res.steps, 10);
+}
+
+fn executor_with(
+    fake: &Arc<Fake>,
+    confirmer: Arc<dyn Confirmer>,
+    stop: Arc<AtomicBool>,
+) -> Executor {
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform.clone(), 1280).unwrap();
+    let opts = ExecutorOptions {
+        confirm: ConfirmMode::Risky,
+        takeover: TakeoverMode::Batch,
+        allow_terminal: false,
+        settle: Duration::ZERO,
+    };
+    Executor::new(platform, screen, opts, confirmer, stop).unwrap()
+}
+
+fn key(combo: &str, repeat: u32) -> Decision {
+    decide(
+        vec![Action::Key {
+            combo: combo.into(),
+            repeat,
+        }],
+        false,
+        "",
+    )
+}
+
+fn count(fake: &Fake, call: &str) -> usize {
+    fake.calls().iter().filter(|c| *c == call).count()
+}
+
+#[test]
+fn every_repeat_is_checked_and_stops_when_the_keys_move() {
+    let fake = Fake {
+        key_moves_to: Some(("enter", "/Applications/Claude.app")),
+        ..Fake::default()
+    };
+    *fake.front.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![key("return", 3), decide(vec![], true, "x")],
+        &mut ex,
+        0,
+    );
+    assert_eq!(count(&fake, "key enter"), 1, "{:?}", fake.calls());
+    assert!(
+        seen[1].contains("Blocked") && seen[1].contains("1 of 3"),
+        "{}",
+        seen[1]
+    );
+}
+
+#[test]
+fn cmd_q_and_cmd_w_go_once_whatever_the_repeat() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![key("cmd+q", 2), key("cmd+w", 50), decide(vec![], true, "x")],
+        &mut ex,
+        0,
+    );
+    assert_eq!(count(&fake, "key command+q"), 1);
+    assert_eq!(count(&fake, "key command+w"), 1);
+    assert!(seen[1].contains("pressed once"), "{}", seen[1]);
+}
+
+/// The user presses the kill switch while the question is up, then answers Allow.
+struct StopThenAllow(Arc<AtomicBool>);
+impl Confirmer for StopThenAllow {
+    fn confirm(&self, _: &str) -> bool {
+        self.0.store(true, Ordering::SeqCst);
+        true
+    }
+}
+
+#[test]
+fn the_kill_switch_during_a_question_stops_the_run() {
+    let fake = Arc::new(Fake::default());
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ex = executor_with(&fake, Arc::new(StopThenAllow(stop.clone())), stop);
+    let (res, _) = run(vec![key("cmd+q", 1), decide(vec![], true, "x")], &mut ex, 0);
+    assert_eq!(res.status, RunStatus::Stopped);
+    assert_eq!(count(&fake, "key command+q"), 0);
+}
+
+#[test]
+fn cmd_q_is_blocked_when_the_host_only_has_the_keys() {
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    *fake.active.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let (_, seen) = run(vec![key("cmd+q", 1), decide(vec![], true, "x")], &mut ex, 0);
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+    assert_eq!(count(&fake, "key command+q"), 0);
+}
+
+#[test]
+fn the_guard_runs_again_when_the_keys_do_not_come_back() {
+    let fake = Arc::new(Fake {
+        open_does_nothing: true,
+        ..Fake::default()
+    });
+    *fake.front.lock().unwrap() = Some("/System/Applications/Calculator.app".into());
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ex = executor_with(&fake, Arc::new(AllowFromTheHost(fake.clone())), stop);
+    let (_, seen) = run(vec![key("cmd+q", 1), decide(vec![], true, "x")], &mut ex, 0);
+    assert_eq!(count(&fake, "open /System/Applications/Calculator.app"), 1);
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+    assert_eq!(count(&fake, "key command+q"), 0);
+}
+
+#[test]
+fn only_an_app_bundle_is_reopened_after_a_question() {
+    let fake = Arc::new(Fake::default());
+    *fake.front.lock().unwrap() = Some("/opt/tools/bin/viewer".into());
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut ex = executor_with(&fake, Arc::new(AllowFromTheHost(fake.clone())), stop);
+    let (_, seen) = run(vec![key("cmd+q", 1), decide(vec![], true, "x")], &mut ex, 0);
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("open ")),
+        "{:?}",
+        fake.calls()
+    );
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+}
+
+#[test]
+fn the_mydive_app_is_guarded_from_every_interface() {
+    // The host here is Claude.app (an MCP client); myDive.app is only another app on screen.
+    let fake = Fake::default();
+    *fake.front.lock().unwrap() = Some("/Applications/myDive.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![
+            key("return", 1),
+            decide(vec![Action::Type { text: "x".into() }], false, ""),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(seen[1].contains("Blocked"), "{}", seen[1]);
+    assert!(seen[2].contains("Blocked"), "{}", seen[2]);
+    assert_eq!(count(&fake, "key enter"), 0);
 }

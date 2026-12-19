@@ -729,7 +729,10 @@ impl MydiveServer {
                 .map(|root| root.join(run_dir_name())),
         };
         let mut on_event = |e: Event| {
-            let _ = events.send(describe(&e));
+            // A batch that went through adds nothing the next step does not say.
+            if !matches!(e, Event::Acted { ok: true, .. }) {
+                let _ = events.send(describe(&e));
+            }
         };
         let res = run_task(task, provider.as_mut(), &mut executor, &opts, &mut on_event);
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
@@ -798,6 +801,10 @@ fn describe(e: &Event) -> String {
             )
         }
         Event::Verify { round, of } => format!("checking the result ({round}/{of})"),
+        Event::Acted { step, blocked, .. } if *blocked => {
+            format!("step {step}: blocked by a safety rule")
+        }
+        Event::Acted { step, .. } => format!("step {step}: an action failed"),
         Event::Note { text } => text.clone(),
     }
 }

@@ -81,17 +81,87 @@ fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; }
 .history li.ok { border-left-color: var(--ok); }
 .history li.bad { border-left-color: var(--bad); }
 
-/* HUD: the small window on top while the agent works. */
-body.hud { background: transparent; }
-.hud-box {
-  margin: 0; height: 100vh; padding: 10px 12px; background: var(--card);
-  border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; align-content: start;
+/* HUD: a transparent window holding the orb alone (orb.css), bottom right while the agent works. */
+html:has(body.hud), body.hud { background: transparent; overflow: hidden; }
+/* Everything is placed from the bottom-right corner, where the orb sits: its centre is 44 px in
+   from the right and the bottom whatever the window's size (lib.rs grows it up and left). */
+body.hud { position: relative; height: 100vh; margin: 0; font: 13px/1.4 -apple-system, system-ui, sans-serif; }
+.orb-slot { position: absolute; right: 0; bottom: 0; width: 88px; height: 88px; display: grid; place-items: center; }
+/* The question comes out of the orb as a speech bubble; the window widens for it (lib.rs).
+   Type and colours of the design canvas (the blog's newwave theme). */
+@font-face {
+  font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 100 800; font-style: normal; font-display: swap;
 }
-.hud-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
-.hud-head .stop { margin-left: auto; padding: 3px 10px; color: var(--bad); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: 0.3; } }
-@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
-.hud-line { margin: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
-.confirm p { margin: 0; font-size: 13px; }
-.confirm code { font-size: 12px; }
+body.hud { font-family: "JetBrains Mono", Menlo, monospace; }
+.bubble {
+  position: absolute; right: 96px; bottom: 22px; width: 284px; padding: 12px 14px; border-radius: 18px;
+  background: #221735; border: 1px solid #4a3a66; color: #d9ecec;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 18px rgba(247, 201, 72, 0.12);
+  transform-origin: right 60%; animation: bubble-out 0.32s cubic-bezier(0.2, 0.9, 0.25, 1.2);
+}
+.bubble[hidden] { display: none; }
+.bubble::after {
+  content: ""; position: absolute; right: -8px; bottom: 15px; width: 14px; height: 14px;
+  background: #221735; border: solid #4a3a66; border-width: 1px 1px 0 0; transform: rotate(45deg);
+}
+.bubble p { margin: 0 0 10px; font-size: 13px; line-height: 1.45; }
+.bubble code { color: #f7c948; font: 800 13px "JetBrains Mono", Menlo, monospace; overflow-wrap: anywhere; }
+/* What a question asks to run, all of it from its start: the window grows to fit (up to 520 pt),
+   a longer one scrolls from the top. */
+#bubble-text { max-height: 360px; overflow-y: auto; }
+.bubble-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.bubble button {
+  min-height: 32px; padding: 0 16px; border-radius: 16px; cursor: pointer;
+  font: 800 13px "JetBrains Mono", Menlo, monospace;
+}
+.bubble .deny { background: transparent; color: #d9ecec; border: 1px solid #4a3a66; }
+.bubble .deny:hover { background: #2c2040; }
+.bubble .allow { background: #f7c948; color: #160e24; border: 0; }
+.bubble button:focus-visible { outline: 2px solid #ff4f8b; outline-offset: 2px; }
+.bubble.say { cursor: pointer; }
+.bubble.say p { margin: 0; max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.bubble .link { min-height: 0; padding: 0; margin-top: 8px; border: 0; background: none; color: #46c8d8; font: 800 12px "JetBrains Mono", Menlo, monospace; text-decoration: underline; cursor: pointer; }
+.bubble.say .link[hidden] { display: none; }
+
+/* Typing a task: the orb's keyboard opens this bubble. */
+.bubble.input { border-color: #46c8d8; padding: 10px 12px; }
+.bubble.input::after { border-color: #46c8d8; }
+.bubble.input textarea { display: block; width: 100%; box-sizing: border-box; resize: none; border: 0; outline: none; background: transparent; color: #d9ecec; font: 13px/1.45 "JetBrains Mono", Menlo, monospace; }
+.bubble.input textarea::placeholder { color: #8f80a8; }
+.input-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; }
+.input-row .link { margin: 0; }
+.input-row .hint { font-size: 11px; color: #b9a9d0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.say.s-done { border-color: #46c8d8; } .say.s-pause { border-color: #6f6488; } .say.s-block { border-color: #ff003c; }
+.say.s-done::after { border-color: #46c8d8; } .say.s-pause::after { border-color: #6f6488; } .say.s-block::after { border-color: #ff003c; }
+
+/* While the model thinks: a comic thought cloud, its puffs trailing into the orb. */
+.cloud {
+  position: absolute; right: 86px; bottom: 80px; width: 252px; padding: 12px 16px 14px; border-radius: 26px;
+  background: #261a3b; color: #d9ecec; filter: drop-shadow(0 0 10px rgba(138, 138, 240, 0.35));
+  transform-origin: right bottom; animation: cloud-in 0.4s cubic-bezier(0.2, 0.9, 0.25, 1.2);
+}
+.cloud[hidden] { display: none; }
+.cloud p { position: relative; z-index: 1; margin: 0; font-size: 12.5px; line-height: 1.4;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cloud .sub { margin-top: 3px; font-size: 11.5px; color: #b9a9d0; -webkit-line-clamp: 1; }
+.cloud .sub:empty { display: none; }
+.cloud .bump, .cloud .puff { position: absolute; border-radius: 50%; background: #261a3b; }
+.cloud .b1 { width: 54px; height: 54px; top: -16px; left: 28px; }
+.cloud .b2 { width: 62px; height: 62px; top: -20px; left: 94px; }
+.cloud .b3 { width: 48px; height: 48px; top: -12px; right: 30px; }
+.cloud .p1 { width: 16px; height: 16px; right: -14px; bottom: -14px; animation: puff 2.2s ease-in-out infinite; }
+.cloud .p2 { width: 10px; height: 10px; right: -22px; bottom: -22px; animation: puff 2.2s 0.3s ease-in-out infinite; }
+.think-dots { position: relative; z-index: 1; display: inline-flex; gap: 5px; margin-top: 6px; }
+.think-dots i { width: 6px; height: 6px; border-radius: 50%; background: #8a8af0; animation: think-dot 1.2s ease-in-out infinite; }
+.think-dots i:nth-child(2) { background: #edb7dc; animation-delay: 0.2s; }
+.think-dots i:nth-child(3) { background: #ff4f8b; animation-delay: 0.4s; }
+@keyframes think-dot { 0%, 100% { opacity: 0.3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+@keyframes puff { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.18); } }
+@keyframes cloud-in { from { opacity: 0; transform: translate(30px, 20px) scale(0.2); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cloud, .cloud *, .think-dots i { animation: none; } }
+@keyframes bubble-out { from { opacity: 0; transform: translateX(40px) scale(0.3); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
+button.orb { padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+button.orb:focus-visible { outline: 2px solid #ff4f8b; outline-offset: 4px; }

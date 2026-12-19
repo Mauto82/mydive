@@ -8,6 +8,7 @@ tensions:
   - "do_task checks the mouse before starting: its own executor anchors wherever the mouse is, which would forgive the user's move"
   - "Refusals and failures come back as tool results with isError, with a reason the client's model can act on; only internal faults are protocol errors"
   - "A cancelled request (Esc in the client) sets the stop flag: do_task ends before the agent's next action. The flag is shared, so only the call that holds the desktop may set it (an owns flag per call, set after taking the lock and before reading the token): cancelling a call still queued for the lock once stopped the call that was running"
+  - "do_task progress skips batches that went through (Event::Acted with ok): the next step says the same; a failed or blocked batch is reported. Tool descriptions and errors name the product myDive, the server keeps the id mydive"
   - "stdout is the protocol channel: nothing in the server or the core may print to stdout"
   - "The do_task model is built on its first call, so a missing key fails that call, not the server start; its label and where its screenshots go are in the server instructions"
   - "Screenshots go out in the configured format (image/png or image/jpeg) to the client and to do_task's model alike; zoom close-ups are always PNG"

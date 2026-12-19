@@ -92,6 +92,58 @@ pub fn request_screen_capture() -> bool {
     unsafe { CGRequestScreenCaptureAccess() }
 }
 
+/// Hands the keyboard to the app whose window is in front, as a click on that window would: a
+/// click in myDive's floating HUD makes myDive the active app, and a run should start where the
+/// user was. NSApplication deactivate left myDive active (VM, macOS 27). Main thread only.
+pub fn give_keys_to_front_app() {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let Some(pid) = front_window_pid(std::process::id() as i32) else {
+        return;
+    };
+    let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+        return;
+    };
+    let me = objc2_app_kit::NSApplication::sharedApplication(mtm);
+    // macOS 14+ activates cooperatively: the active app yields first.
+    if objc2::runtime::NSObjectProtocol::respondsToSelector(
+        &*me,
+        objc2::sel!(yieldActivationToApplication:),
+    ) {
+        me.yieldActivationToApplication(&app);
+    }
+    app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+}
+
+/// The process that owns the frontmost normal window (layer 0: not a menu, the Dock or a floating
+/// panel), leaving out `skip`'s windows.
+fn front_window_pid(skip: i32) -> Option<i32> {
+    let list = copy_window_info(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    let list: CFArray<*const c_void> =
+        unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+    for item in list.iter() {
+        let dict: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
+        let num = |k: &'static str| {
+            dict.find(CFString::from_static_string(k))
+                .and_then(|v| v.downcast::<CFNumber>())
+                .and_then(|n| n.to_i64())
+        };
+        if num("kCGWindowLayer") != Some(0) {
+            continue;
+        }
+        let pid = num("kCGWindowOwnerPID")? as i32;
+        if pid != skip {
+            return Some(pid);
+        }
+    }
+    None
+}
+
 pub struct MacPlatform {
     /// host_apps, read once: the parent processes do not change during a run.
     hosts: OnceLock<Vec<String>>,
@@ -390,27 +442,8 @@ impl MacPlatform {
 
     /// Owner pid and app path of the frontmost normal (layer 0) window.
     fn front_window_owner(&self) -> Option<(i32, Option<String>)> {
-        let list = copy_window_info(
-            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-            kCGNullWindowID,
-        )?;
-        let list: CFArray<*const c_void> =
-            unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
-        for item in list.iter() {
-            let dict: CFDictionary<CFString, CFType> =
-                unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
-            let num = |k: &'static str| {
-                dict.find(CFString::from_static_string(k))
-                    .and_then(|v| v.downcast::<CFNumber>())
-                    .and_then(|n| n.to_i64())
-            };
-            if num("kCGWindowLayer") != Some(0) {
-                continue;
-            }
-            let pid = num("kCGWindowOwnerPID")? as i32;
-            return Some((pid, app_path_of_pid(pid)));
-        }
-        None
+        let pid = front_window_pid(-1)?;
+        Some((pid, app_path_of_pid(pid)))
     }
 }
 

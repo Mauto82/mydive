@@ -4,23 +4,82 @@
     <meta charset="UTF-8" />
     <title>myDive</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/orb.css" />
     <script type="module" src="/src/hud.ts"></script>
   </head>
   <body class="hud">
-    <div class="hud-box">
-      <div class="hud-head">
-        <span class="dot"></span>
-        <span id="hud-title">myDive is working</span>
-        <button type="button" class="stop" id="stop" title="Stop (⌘⇧⎋)">Stop</button>
+    <div id="cloud" class="cloud" aria-live="polite" hidden>
+      <p id="cloud-text"></p>
+      <p id="cloud-sub" class="sub"></p>
+      <span class="think-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <i class="bump b1"></i><i class="bump b2"></i><i class="bump b3"></i>
+      <i class="puff p1"></i><i class="puff p2"></i>
+    </div>
+    <div id="say" class="bubble say" role="status" title="Click to close" hidden>
+      <p id="say-text"></p>
+      <button type="button" class="link" id="say-settings" hidden>Open settings</button>
+    </div>
+    <form id="ask" class="bubble input" hidden>
+      <label for="task" class="sr-only">Task</label>
+      <textarea id="task" rows="2" placeholder="What should I do?" spellcheck="false"></textarea>
+      <div class="input-row">
+        <button type="button" class="link" id="open-settings">Settings</button>
+        <span class="hint">↩ run · esc close</span>
       </div>
-      <p id="hud-line" class="hud-line">Starting…</p>
-      <div id="confirm" class="confirm" hidden>
-        <p>Allow <code id="confirm-what"></code>?</p>
-        <div class="row end">
-          <button type="button" class="ghost" id="deny">Deny</button>
-          <button type="button" class="primary" id="allow">Allow</button>
+    </form>
+    <div id="bubble" class="bubble" role="alertdialog" aria-labelledby="bubble-text" hidden>
+      <p id="bubble-text">myDive wants to run <code id="confirm-what"></code></p>
+      <div class="bubble-actions">
+        <button type="button" class="deny" id="deny">Deny</button>
+        <button type="button" class="allow" id="allow">Allow</button>
+      </div>
+    </div>
+    <div class="orb-slot">
+    <button type="button" id="orb" class="orb s-idle" aria-label="myDive: click to type a task" title="Click to type a task">
+        <div class="halo"></div>
+        <div class="ring"></div>
+        <div class="core">
+          <div class="layer l-idle">
+            <svg viewBox="0 0 200 200" aria-hidden="true" style="filter: drop-shadow(0 0 8px #46c8d8)"><rect x="28" y="58" width="144" height="88" rx="16" fill="none" stroke="#d9ecec" stroke-width="12" /><g fill="#d9ecec"><rect x="48" y="78" width="16" height="16" rx="4" /><rect x="74" y="78" width="16" height="16" rx="4" /><rect x="100" y="78" width="16" height="16" rx="4" /><rect x="126" y="78" width="16" height="16" rx="4" /><rect x="60" y="110" width="80" height="14" rx="7" /></g></svg>
+          </div>
+          <div class="layer l-think">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <circle cx="100" cy="100" r="54" fill="none" stroke="#8a8af0" stroke-opacity=".35" stroke-width="4" stroke-dasharray="4 12" stroke-linecap="round" />
+            <g class="orbit"><circle cx="100" cy="46" r="11" fill="#ff4f8b" /><circle cx="147" cy="127" r="8" fill="#edb7dc" /><circle cx="53" cy="127" r="6" fill="#8a8af0" /></g>
+            </svg>
+          </div>
+          <div class="layer l-act">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <circle class="click" cx="82" cy="78" r="30" fill="none" stroke="#46c8d8" stroke-width="5" />
+            <path d="M82 78 L82 156 L102 136 L118 170 L134 162 L118 130 L146 130 Z" fill="#d9ecec" stroke="#120a1f" stroke-width="5" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="layer l-ask">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <path d="M70 76 Q70 46 100 46 Q130 46 130 74 Q130 92 112 102 Q100 109 100 124" fill="none" stroke="#f7c948" stroke-width="14" stroke-linecap="round" />
+            <circle cx="100" cy="155" r="9" fill="#f7c948" />
+            </svg>
+          </div>
+          <div class="layer l-pause">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <rect x="62" y="52" width="24" height="96" rx="10" fill="#b9a9d0" />
+            <rect x="114" y="52" width="24" height="96" rx="10" fill="#b9a9d0" />
+            </svg>
+          </div>
+          <div class="layer l-block">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <path d="M76 34 H124 L166 76 V124 L124 166 H76 L34 124 V76 Z" fill="none" stroke="#ff4f8b" stroke-width="10" stroke-linejoin="round" />
+            <path d="M100 68 V112" stroke="#d9ecec" stroke-width="13" stroke-linecap="round" />
+            <circle cx="100" cy="136" r="8" fill="#d9ecec" />
+            </svg>
+          </div>
+          <div class="layer l-done">
+            <svg viewBox="0 0 200 200" aria-hidden="true">
+            <path class="draw" d="M52 104 L86 138 L150 68" fill="none" stroke="#46c8d8" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" style="filter: drop-shadow(0 0 8px #46c8d8)" />
+            </svg>
+          </div>
         </div>
-      </div>
+    </button>
     </div>
   </body>
 </html>

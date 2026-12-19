@@ -44,6 +44,7 @@ export type AgentEvent =
   | { kind: "started"; provider: string; data_location: string }
   | { kind: "step"; step: number; model_ms: number; actions: string[]; message: string; retries: number }
   | { kind: "verify"; round: number; of: number }
+  | { kind: "acted"; step: number; ok: boolean; blocked: boolean }
   | { kind: "note"; text: string };
 
 export interface Finished {
@@ -74,6 +75,8 @@ export const api = {
   recentRuns: () => invoke<RunRow[]>("recent_runs"),
   startTask: (task: string) => invoke<void>("start_task", { task }),
   stopTask: () => invoke<void>("stop_task"),
+  showSettings: () => invoke<void>("show_settings"),
+  hudSize: (width: number, height: number, focus = false) => invoke<void>("hud_size", { width, height, focus }),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
 };
 
@@ -83,6 +86,8 @@ export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
   listen<Finished>("agent-finished", (e) => f(e.payload));
 export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
   listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
+export const onConfirmDone = (f: (r: { allow: boolean }) => void): Promise<UnlistenFn> =>
+  listen<{ allow: boolean }>("confirm-done", (e) => f(e.payload));
 
 export function describeEvent(e: AgentEvent): string {
   switch (e.kind) {
@@ -94,6 +99,8 @@ export function describeEvent(e: AgentEvent): string {
     }
     case "verify":
       return `checking the result (${e.round}/${e.of})`;
+    case "acted":
+      return e.blocked ? "blocked by a safety rule" : e.ok ? "actions done" : "an action failed";
     case "note":
       return e.text;
   }

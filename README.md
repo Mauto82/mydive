@@ -34,7 +34,7 @@ When the model says it is done, myDive shows it a fresh screenshot and asks it t
 | `crates/macos` | macOS adapter: screen capture, CGEvent input, frontmost window, clipboard |
 | `crates/store` | Settings and history in SQLite; API keys in the system keychain |
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
-| `app/` | Tauri 2 app: task window, settings, history, HUD while it works |
+| `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), settings and history from the menu bar icon |
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
 | `docs/` | Feasibility analysis (Italian), experiment log |
 
@@ -46,7 +46,7 @@ You need Rust 1.85 or later, Node 20 or later, and Xcode command line tools.
 make cli                      # target/release/mydive
 target/release/mydive doctor  # permissions, display, capture speed, Ollama
 target/release/mydive run "Open Calculator and compute 1234 × 56"
-make app                      # target/bundle/release/bundle/macos/myDive.app
+make app                      # target/bundle/release/bundle/macos/myDive.app (needs Xcode 26+ for the icon)
 make app-dev                  # the app with hot reload
 make check                    # fmt, clippy, tests, frontend, ContextDoc
 ```

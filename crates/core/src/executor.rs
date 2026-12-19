@@ -24,6 +24,14 @@ pub const MAX_TYPE_CHARS: usize = 5000;
 /// Case hung TextEdit in 4 of 8 tries (AppKit's save waits on the document's previous activity
 /// forever); with 1 s in between, 0 of 8 (experiments section 31).
 pub const MENU_ITEM_SETTLE: Duration = Duration::from_secs(1);
+
+/// After giving the front back to the app a confirmed action was meant for.
+const REFOCUS_SETTLE: Duration = Duration::from_millis(300);
+/// Between repeats of a cmd shortcut: lets the keys move if the press closed or quit something.
+const REPEAT_SETTLE: Duration = Duration::from_millis(120);
+/// myDive's own app, guarded from every interface: the CLI and the MCP server must not drive its
+/// HUD and settings (a model there could point the provider at another server).
+pub const MYDIVE_APP: &str = "mydive.app";
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -138,11 +146,14 @@ impl Executor {
         confirmer: Arc<dyn Confirmer>,
         stop: Arc<AtomicBool>,
     ) -> Result<Self> {
-        let hosts = platform
+        let mut hosts: Vec<String> = platform
             .host_apps()
             .iter()
             .map(|h| bundle_name(h))
             .collect();
+        if !hosts.iter().any(|h| h == MYDIVE_APP) {
+            hosts.push(MYDIVE_APP.into());
+        }
         let expected = platform.mouse_position()?;
         Ok(Self {
             platform,
@@ -209,12 +220,35 @@ impl Executor {
         }
         if self.needs_confirmation(&pa.action) {
             let what = pa.action.describe();
-            if !self.confirmer.confirm(&what) {
+            let before = self.keys_owner();
+            let allowed = self.confirmer.confirm(&what);
+            // The kill switch while the question is up: the run stops, whatever the answer.
+            if self.stopped() {
+                return Err(Abort::Stopped);
+            }
+            if !allowed {
                 return Err(Abort::Denied(format!("the user did not allow: {what}")));
             }
             // The user may have clicked to answer: that is not taking over.
             if let Ok(pos) = self.platform.mouse_position() {
                 self.expected = pos;
+            }
+            // Answering can bring another app to the front (a click in myDive's own HUD makes
+            // myDive the active app): give the front back, then check again, or a key meant for
+            // one app lands in another.
+            // Only an .app is reopened: open -a on a bare program can start it in Terminal.
+            if let Some(app) = before
+                .filter(|b| self.keys_owner().as_ref() != Some(b))
+                .filter(|b| b.trim_end_matches('/').to_lowercase().ends_with(".app"))
+            {
+                let _ = self.platform.open_app(&app);
+                std::thread::sleep(REFOCUS_SETTLE);
+            }
+            if self.stopped() {
+                return Err(Abort::Stopped);
+            }
+            if let Err(blocked) = self.guard_host(&pa.action) {
+                return Ok(ActionResult::error(&pa.id, blocked));
             }
         }
         if let Action::Type { text } = &pa.action {
@@ -496,13 +530,23 @@ impl Executor {
         // the keyboard (iTerm's hotkey window, an app's quick-entry panel): both must pass.
         let active = self.platform.active_app();
         let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
+        let in_host = |app: &Option<String>| {
+            app.as_deref()
+                .is_some_and(|a| self.hosts.contains(&bundle_name(a)))
+        };
+        // cmd+tab (and shift+cmd+tab) switch away from anything.
+        let app_switch = keys
+            .iter()
+            .all(|k| matches!(k.as_str(), "command" | "shift" | "tab"))
+            && has(&keys, "tab");
         // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
         if (self.is_terminal(front.as_deref()) || self.is_terminal(active.as_deref()))
             && (!cmd_shortcut || has(&keys, "v"))
         {
             return Err(TERMINAL_BLOCKED.into());
         }
-        if cmd_shortcut {
+        // Other cmd shortcuts pass, but not into the app running myDive: cmd+q there quits it.
+        if cmd_shortcut && (app_switch || !(in_host(&front) || in_host(&active))) {
             return Ok(());
         }
         if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {
@@ -584,7 +628,7 @@ impl Executor {
                 p.type_text(text)?;
                 Ok(ActionResult::ok(id))
             }
-            Action::Key { combo, repeat } => self.key(id, combo, *repeat),
+            Action::Key { combo, repeat } => self.key(id, &pa.action, combo, *repeat),
             Action::HoldKey { combo, secs } => {
                 p.key_hold(&parse_combo(combo)?, secs.clamp(0.0, MAX_WAIT_S))?;
                 Ok(ActionResult::ok(id))
@@ -598,8 +642,21 @@ impl Executor {
         }
     }
 
-    fn key(&self, id: &str, combo: &str, repeat: u32) -> Result<ActionResult> {
+    /// The app that gets the keys: the active app (a floating panel or HUD can have them while
+    /// another app's window is in front), else the front window's.
+    fn keys_owner(&self) -> Option<String> {
+        self.platform
+            .active_app()
+            .or_else(|| self.platform.front_app())
+    }
+
+    fn key(&self, id: &str, action: &Action, combo: &str, repeat: u32) -> Result<ActionResult> {
         let keys = parse_combo(combo)?;
+        let cmd = has(&keys, "command");
+        // cmd+q and cmd+w can close the app that has the keys, and the next press would go to
+        // whatever comes next (once, myDive itself): they go once.
+        let closes = cmd && (has(&keys, "q") || has(&keys, "w"));
+        let n = if closes { 1 } else { repeat.clamp(1, 50) };
         let copying = keys == ["command", "c"] || keys == ["command", "x"];
         let window = keys::opens_window(&keys);
         let base = if window {
@@ -612,8 +669,47 @@ impl Executor {
         } else {
             None
         };
-        for _ in 0..repeat.clamp(1, 50) {
+        let owner = self.keys_owner();
+        for i in 0..n {
+            // Every press is checked like the first: the one before may have moved the keys.
+            if i > 0 {
+                if cmd {
+                    sleep(REPEAT_SETTLE);
+                }
+                if self.stopped() {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!("stopped after {i} of {n} presses: the run was stopped"),
+                    ));
+                }
+                if let Err(blocked) = self.guard_host(action) {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!("{blocked} ({i} of {n} presses were sent)"),
+                    ));
+                }
+                let now = self.keys_owner();
+                if now != owner {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!(
+                            "Blocked: after {i} of {n} presses the keys moved to {}. Take a \
+                             screenshot before pressing more.",
+                            now.as_deref().map(bundle_name).unwrap_or("no app".into())
+                        ),
+                    ));
+                }
+            }
             self.platform.key_combo(&keys)?;
+        }
+        if closes && repeat > 1 {
+            return Ok(ActionResult::text(
+                id,
+                format!(
+                    "pressed once, not {repeat} times: cmd+q and cmd+w go one at a time. Take a \
+                     screenshot, then press again if needed."
+                ),
+            ));
         }
         if copying {
             return Ok(ActionResult::text(id, self.clipboard_report(before)));

@@ -285,6 +285,8 @@ fn run(a: RunArgs) -> Result<bool> {
         Event::Verify { round, of } => {
             eprintln!("     verify {round}/{of}: asking the model to check its result")
         }
+        Event::Acted { blocked: true, .. } => eprintln!("     blocked by a safety rule"),
+        Event::Acted { .. } => {}
         Event::Note { text } => eprintln!("     {text}"),
     };
     let res = run_task(
