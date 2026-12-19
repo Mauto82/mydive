@@ -23,6 +23,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     keep_run_logs: false,
     max_edge: 1280,
     image_format: "jpeg",
+    displays: "all",
     hidden_apps: [],
     voice: "hold",
     voice_locale: "",

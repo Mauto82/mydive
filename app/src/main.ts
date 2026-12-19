@@ -72,6 +72,7 @@ function readSettings(): Settings {
   s.max_steps = Math.max(5, Math.min(100, Math.round(Number(str("max_steps"))) || 30));
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
+  s.displays = str("displays") as Settings["displays"];
   s.voice = str("voice") as Settings["voice"];
   s.voice_locale = str("voice_locale");
   s.language = str("language") as Settings["language"];

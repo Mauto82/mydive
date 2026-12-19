@@ -12,7 +12,7 @@ pub mod profiles;
 use anyhow::{Context, Result, bail};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
-use mydive_core::screen::ImageFormat;
+use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Provider, RunResult};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -100,6 +100,8 @@ pub struct Settings {
     pub max_edge: u32,
     /// Screenshot encoding sent to the model: JPEG is about a third of the bytes, same tokens.
     pub image_format: ImageFormat,
+    /// What the screenshot shows: every display as arranged, or only the main one.
+    pub displays: DisplayMode,
     /// Apps kept out of every screenshot, as well as the app running myDive ("1Password",
     /// "Messages"). The app, the CLI and the MCP server all apply them.
     pub hidden_apps: Vec<String>,
@@ -128,6 +130,7 @@ impl Default for Settings {
             keep_run_logs: false,
             max_edge: 1280,
             image_format: ImageFormat::Jpeg,
+            displays: DisplayMode::All,
             hidden_apps: Vec::new(),
             voice: Voice::Off,
             voice_locale: String::new(),

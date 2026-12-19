@@ -184,7 +184,12 @@ impl<T: Transport> JsonAgent<T> {
     }
 
     /// Small context windows: keep only the latest image.
+    /// A screenshot's note (the displays, where the mouse is) goes with it.
     fn add_user(&mut self, text: String, shot: Option<&Shot>) {
+        let text = match shot.and_then(|s| s.note.as_deref()) {
+            Some(note) => format!("{text}\n{note}"),
+            None => text,
+        };
         for m in &mut self.messages {
             m.image = None;
         }
@@ -571,6 +576,7 @@ mod tests {
             width: 100,
             height: 50,
             capture_ms: 0.0,
+            note: None,
         }
     }
 
@@ -632,6 +638,7 @@ mod tests {
             width: 10,
             height: 10,
             capture_ms: 0.0,
+            note: None,
         };
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];
         let (text, image) = results_text(&results, None);

@@ -18,7 +18,7 @@ use core_graphics::event::{
     ScrollEventUnit,
 };
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use core_graphics::geometry::CGPoint;
+use core_graphics::geometry::{CGPoint, CGRect, CGSize};
 use core_graphics::image::CGImage;
 use core_graphics::window::{
     copy_window_info, create_image_from_array, kCGNullWindowID, kCGWindowImageDefault,
@@ -27,7 +27,7 @@ use core_graphics::window::{
 use image::RgbaImage;
 use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
-use mydive_core::platform::{Platform, WindowSig, bundle_name};
+use mydive_core::platform::{Display, Platform, WindowSig, bundle_name};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -276,6 +276,40 @@ pub fn orb_place(
     ))
 }
 
+/// An app's name in every language it ships (CFBundleDisplayName and CFBundleName), lowercase:
+/// from Contents/Resources/InfoPlist.loctable (Apple's apps since macOS 14), else from the
+/// InfoPlist.strings of each .lproj (Safari and older apps).
+fn localized_names(app: &std::path::Path) -> Vec<String> {
+    let res = app.join("Contents/Resources");
+    let keys = ["CFBundleDisplayName", "CFBundleName"];
+    let mut out = Vec::new();
+    let mut add = |d: &plist::Dictionary| {
+        for k in keys {
+            if let Some(v) = d.get(k).and_then(|v| v.as_string()) {
+                out.push(v.to_lowercase());
+            }
+        }
+    };
+    if let Ok(plist::Value::Dictionary(table)) =
+        plist::Value::from_file(res.join("InfoPlist.loctable"))
+    {
+        for lang in table.values() {
+            if let Some(d) = lang.as_dictionary() {
+                add(d);
+            }
+        }
+    } else if let Ok(dirs) = std::fs::read_dir(&res) {
+        for e in dirs.flatten() {
+            let strings = e.path().join("InfoPlist.strings");
+            // Binary or XML plists only: old-style text .strings are skipped.
+            if let Ok(plist::Value::Dictionary(d)) = plist::Value::from_file(&strings) {
+                add(&d);
+            }
+        }
+    }
+    out
+}
+
 /// The user's first preferred language, as macOS lists them ("it-IT", "en"); empty if none.
 pub fn preferred_language() -> String {
     objc2_foundation::NSLocale::preferredLanguages()
@@ -376,7 +410,9 @@ impl MacPlatform {
     /// terminal or the Claude app that started it) and of the apps the user hid: the model does
     /// not need them, and they show the user's own chat or shell. None when none of them has a
     /// window on screen, so the plain capture runs.
-    fn capture_without_hosts(&self) -> Option<RgbaImage> {
+    /// The windows in `bounds` (global points) without the hosts' and the hidden apps'. With
+    /// `only_if_hiding`, `None` when nothing is hidden: the caller takes the faster capture.
+    fn capture_windows(&self, bounds: CGRect, only_if_hiding: bool) -> Option<RgbaImage> {
         let hosts = self.hosts();
         let me = std::process::id() as i32;
         let list = copy_window_info(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)?;
@@ -411,10 +447,9 @@ impl MacPlatform {
                 keep.push(id as usize as *const c_void);
             }
         }
-        if !dropped {
+        if only_if_hiding && !dropped {
             return None;
         }
-        let bounds = CGDisplay::main().bounds();
         let image =
             create_image_from_array(bounds, CFArray::from_copyable(&keep), kCGWindowImageDefault)?;
         rgba_of(&image)
@@ -826,8 +861,42 @@ impl Platform for MacPlatform {
         Ok((b.size.width, b.size.height))
     }
 
+    fn displays(&self) -> Vec<Display> {
+        let Ok(ids) = CGDisplay::active_displays() else {
+            return Vec::new();
+        };
+        let mut external = 0;
+        ids.into_iter()
+            .map(|id| {
+                let d = CGDisplay::new(id);
+                let b = d.bounds();
+                // Core Graphics has no display names off the main thread: built-in, or a number.
+                let name = if d.is_builtin() {
+                    "built-in display".to_string()
+                } else {
+                    external += 1;
+                    format!("external display {external}")
+                };
+                Display {
+                    name,
+                    x: b.origin.x,
+                    y: b.origin.y,
+                    width: b.size.width,
+                    height: b.size.height,
+                    main: d.is_main(),
+                }
+            })
+            .collect()
+    }
+
+    fn capture_area(&self, x: f64, y: f64, width: f64, height: f64) -> Result<RgbaImage> {
+        let bounds = CGRect::new(&CGPoint::new(x, y), &CGSize::new(width, height));
+        self.capture_windows(bounds, false)
+            .ok_or_else(|| anyhow!("screen capture failed (Screen Recording permission?)"))
+    }
+
     fn capture(&self) -> Result<RgbaImage> {
-        if let Some(image) = self.capture_without_hosts() {
+        if let Some(image) = self.capture_windows(CGDisplay::main().bounds(), true) {
             return Ok(image);
         }
         let monitors =
@@ -1031,10 +1100,18 @@ impl Platform for MacPlatform {
 
     fn open_app(&self, name: &str) -> Result<()> {
         let out = Command::new("open").arg("-a").arg(name).output()?;
-        if !out.status.success() {
-            bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        if out.status.success() {
+            return Ok(());
         }
-        Ok(())
+        // `open -a` knows apps by their file name only: on an Italian Mac the model asked for
+        // Promemoria (Reminders), got an error and did the task in Notes (2026-12-19).
+        if let Some(path) = self.app_path(name) {
+            let again = Command::new("open").arg(&path).output()?;
+            if again.status.success() {
+                return Ok(());
+            }
+        }
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim())
     }
 
     fn open_settings(&self, pane: &str) -> Result<()> {
@@ -1050,6 +1127,7 @@ impl Platform for MacPlatform {
 
     fn app_path(&self, name: &str) -> Option<String> {
         let want = format!("{}.app", name.trim_end_matches(".app")).to_lowercase();
+        let shown = name.trim_end_matches(".app").to_lowercase();
         let home = std::env::var("HOME").unwrap_or_default();
         let dirs = [
             "/Applications".to_string(),
@@ -1059,10 +1137,22 @@ impl Platform for MacPlatform {
             "/System/Library/CoreServices".into(),
             format!("{home}/Applications"),
         ];
-        dirs.iter().find_map(|d| {
+        let by_file = dirs.iter().find_map(|d| {
             std::fs::read_dir(d).ok()?.flatten().find_map(|e| {
                 let n = e.file_name().to_string_lossy().to_lowercase();
                 (n == want).then(|| e.path().to_string_lossy().into_owned())
+            })
+        });
+        // Then by a translated name (Promemoria, Anteprima, Terminale), read from the app's own
+        // localization files: NSFileManager's display name follows the languages of the asking
+        // process, and myDive has none but English, so it said Reminders on an Italian Mac.
+        by_file.or_else(|| {
+            dirs.iter().find_map(|d| {
+                std::fs::read_dir(d).ok()?.flatten().find_map(|e| {
+                    let path = e.path();
+                    (path.extension()? == "app" && localized_names(&path).contains(&shown))
+                        .then(|| path.to_string_lossy().into_owned())
+                })
             })
         })
     }
@@ -1404,6 +1494,22 @@ fn settings_pane_id(pane: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod settings_tests {
+    #[test]
+    fn apps_are_found_by_their_translated_name() {
+        use mydive_core::platform::Platform;
+        let p = super::MacPlatform::new();
+        for (asked, app) in [
+            ("Promemoria", "Reminders.app"),
+            ("anteprima", "Preview.app"),
+            ("Terminale", "Terminal.app"),
+            ("Reminders", "Reminders.app"),
+        ] {
+            let found = p.app_path(asked).unwrap_or_default();
+            assert!(found.ends_with(app), "{asked}: {found:?}");
+        }
+        assert_eq!(p.app_path("Nessuna app così"), None);
+    }
+
     #[test]
     fn every_pane_has_an_id() {
         for pane in mydive_core::action::SETTINGS_PANES {

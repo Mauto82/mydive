@@ -17,7 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use mydive_core::executor::{Abort, TAKEOVER_PX};
-use mydive_core::screen::ImageFormat;
+use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{
     Action, Button, ConfirmMode, Confirmer, Direction, Event, Executor, ExecutorOptions,
     PlannedAction, Platform, Point, Provider, RunOptions, RunStatus, Screen, Shot, TakeoverMode,
@@ -45,6 +45,8 @@ pub struct Config {
     pub max_edge: u32,
     /// Screenshot encoding, for the client and for do_task's model alike.
     pub image_format: ImageFormat,
+    /// Every display as arranged, or only the main one.
+    pub displays: DisplayMode,
     /// Action tools return a fresh screenshot.
     pub screenshot_after: bool,
     pub executor: ExecutorOptions,
@@ -273,7 +275,9 @@ impl MydiveServer {
         cfg: Config,
     ) -> anyhow::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let screen = Screen::new(platform.clone(), cfg.max_edge)?.with_format(cfg.image_format);
+        let screen = Screen::new(platform.clone(), cfg.max_edge)?
+            .with_format(cfg.image_format)
+            .with_displays(cfg.displays);
         let executor = Executor::new(
             platform.clone(),
             screen,
@@ -546,7 +550,8 @@ impl MydiveServer {
                 d.executor.screen.zoom(region),
                 format!(
                     "Close-up of screenshot region {region:?}. Coordinates stay those of the full screenshot ({}x{}).",
-                    d.executor.screen.model.0, d.executor.screen.model.1
+                    d.executor.screen.model().0,
+                    d.executor.screen.model().1
                 ),
             ),
             _ => (d.executor.screen.capture(), String::new()),
@@ -561,9 +566,14 @@ impl MydiveServer {
                 } else {
                     caption
                 };
+                let note = shot
+                    .note
+                    .as_deref()
+                    .map(|n| format!("\n{n}"))
+                    .unwrap_or_default();
                 CallToolResult::success(vec![
                     image_block(&shot),
-                    ContentBlock::text(format!("{caption} {}", self.status())),
+                    ContentBlock::text(format!("{caption}{note} {}", self.status())),
                 ])
             }
             Err(e) => error_result(format!("{e:#}")),
@@ -735,7 +745,10 @@ impl MydiveServer {
         };
         let provider = d.provider.as_mut().expect("set above");
         let executor = Screen::new(self.platform.clone(), self.cfg.max_edge)
-            .map(|s| s.with_format(self.cfg.image_format))
+            .map(|s| {
+                s.with_format(self.cfg.image_format)
+                    .with_displays(self.cfg.displays)
+            })
             .and_then(|screen| {
                 Executor::new(
                     self.platform.clone(),

@@ -37,6 +37,30 @@ pub trait Platform: Send + Sync {
     /// Type text independently of the keyboard layout and without using the clipboard.
     fn type_text(&self, text: &str) -> Result<()>;
 
+    /// The displays, in global logical points (origin at the main display's top-left corner, y
+    /// down). The default is the main display alone.
+    fn displays(&self) -> Vec<Display> {
+        match self.screen_size() {
+            Ok((width, height)) => vec![Display {
+                name: "display".into(),
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+                main: true,
+            }],
+            Err(_) => Vec::new(),
+        }
+    }
+    /// A capture of this rectangle of the desktop (global logical points), every display in it
+    /// as arranged and black where there is none. Only the main display by default.
+    fn capture_area(&self, x: f64, y: f64, width: f64, height: f64) -> Result<RgbaImage> {
+        let (w, h) = self.screen_size()?;
+        if (x, y, width, height) != (0.0, 0.0, w, h) {
+            anyhow::bail!("capturing more than the main display is not supported on this platform");
+        }
+        self.capture()
+    }
     /// Launch or activate an app by name; returns at once.
     fn open_app(&self, name: &str) -> Result<()>;
     /// Open a System Settings pane by its name in [`crate::action::SETTINGS_PANES`]; returns at
@@ -93,6 +117,18 @@ pub trait Platform: Send + Sync {
     fn clipboard_change_count(&self) -> Option<i64>;
     /// Text on the clipboard, or `Err(kinds)` naming the non-text data it holds.
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>>;
+}
+
+/// One display, in global logical points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Display {
+    pub name: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The main display: it has the menu bar, and the origin of the coordinates.
+    pub main: bool,
 }
 
 /// Last path component of an app path, lowercase: "/Applications/Safari.app" -> "safari.app".

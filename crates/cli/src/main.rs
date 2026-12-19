@@ -16,7 +16,7 @@ use mydive_core::executor::{
 };
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
-use mydive_core::screen::ImageFormat;
+use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
 use mydive_macos::{DialogConfirmer, MacPlatform, permissions};
 use mydive_mcp::{Config, Delegate, MydiveServer};
@@ -107,6 +107,10 @@ struct RunArgs {
     /// model calls) or png.
     #[arg(long, default_value = "jpeg")]
     image_format: ImageFormat,
+    /// What the model sees: all (every display as arranged) or main (the display with the menu
+    /// bar).
+    #[arg(long, default_value = "all")]
+    displays: DisplayMode,
     /// Save screenshots, steps.jsonl and result.json here.
     #[arg(long)]
     log_dir: Option<PathBuf>,
@@ -221,7 +225,9 @@ fn run(a: RunArgs) -> Result<bool> {
     let mut provider = provider(&a)?;
     let platform: Arc<dyn Platform> =
         Arc::new(MacPlatform::new().hiding(&hidden_apps(&a.hide_apps)));
-    let screen = Screen::new(platform.clone(), a.max_edge)?.with_format(a.image_format);
+    let screen = Screen::new(platform.clone(), a.max_edge)?
+        .with_format(a.image_format)
+        .with_displays(a.displays);
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     ctrlc::set_handler(move || {
@@ -431,6 +437,7 @@ fn mcp(a: McpArgs) -> Result<()> {
     let cfg = Config {
         max_edge: a.max_edge,
         image_format: settings.image_format,
+        displays: settings.displays,
         screenshot_after: !a.no_screenshot_after,
         executor: ExecutorOptions {
             confirm,
@@ -489,7 +496,10 @@ fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path
     let screen = Screen::new(platform.clone(), 1280)?;
     println!(
         "display: {:.0}x{:.0} points, model sees {}x{}",
-        screen.logical.0, screen.logical.1, screen.model.0, screen.model.1
+        screen.logical().0,
+        screen.logical().1,
+        screen.model().0,
+        screen.model().1
     );
     println!(
         "frontmost app: {}",
@@ -507,6 +517,9 @@ fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path
                 let t0 = Instant::now();
                 let shot = screen.capture()?;
                 times.push(t0.elapsed().as_secs_f64() * 1000.0);
+                if let (Some(note), ImageFormat::Png, 1) = (&shot.note, format, times.len()) {
+                    println!("the model is told:\n{note}");
+                }
                 size = shot.data.len();
                 if let Some(path) = save {
                     std::fs::write(path.with_extension(format.ext()), &*shot.data)?;
