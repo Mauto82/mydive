@@ -276,6 +276,14 @@ pub fn orb_place(
     ))
 }
 
+/// The user's first preferred language, as macOS lists them ("it-IT", "en"); empty if none.
+pub fn preferred_language() -> String {
+    objc2_foundation::NSLocale::preferredLanguages()
+        .firstObject()
+        .map(|l| l.to_string())
+        .unwrap_or_default()
+}
+
 /// Whether the left mouse button is down now, anywhere: the end of a window drag.
 pub fn left_mouse_down() -> bool {
     objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0

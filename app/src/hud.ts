@@ -9,8 +9,8 @@ import {
   onSettingsSaved,
   type HudSide,
   type Settings,
-  STATUS_LABEL,
 } from "./api";
+import { applyI18n, type Key, loadLanguage, said, statusLabel, t } from "./i18n";
 
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
 // it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (a click on
@@ -26,15 +26,15 @@ import {
 // during a run stops it. Colours and icons live in orb.css and hud.html.
 type OrbState = "idle" | "listen" | "think" | "act" | "ask" | "pause" | "block" | "done";
 
-const TITLE: Record<OrbState, string> = {
-  idle: "Ready",
-  listen: "Listening",
-  think: "Thinking",
-  act: "Working",
-  ask: "Needs you",
-  pause: "Paused",
-  block: "Blocked",
-  done: "Done",
+const TITLE: Record<OrbState, Key> = {
+  idle: "orb.ready",
+  listen: "orb.listen",
+  think: "orb.think",
+  act: "orb.act",
+  ask: "orb.ask",
+  pause: "orb.pause",
+  block: "orb.block",
+  done: "orb.done",
 };
 const PAUSED = new Set(["takeover", "stopped", "denied"]);
 
@@ -49,11 +49,12 @@ let running = false;
 /** Listening opened by a click on the orb: the next click ends it and runs the words. */
 let clickTalk = false;
 let voice: Settings["voice"] = "off";
-const IDLE_HINT: Record<Settings["voice"], string> = {
-  off: "click to type a task",
-  hold: "click and say what to do, click again to run it (or hold right ⌥)",
-  always: "say “myDive, …” and what to do; a click types it",
+const IDLE_HINT: Record<Settings["voice"], Key> = {
+  off: "idle.off",
+  hold: "idle.hold",
+  always: "idle.always",
 };
+const idleHint = () => t(IDLE_HINT[voice]);
 let pending: number | null = null;
 /** What the model said it was doing with its last batch. */
 let intent = "";
@@ -61,9 +62,9 @@ let intent = "";
 function show(state: OrbState, detail: string) {
   const metered = orb.classList.contains("metered") && state === "listen";
   orb.className = `orb s-${state}${metered ? " metered" : ""}`;
-  const hint = running ? " · click to stop (⌘⇧⎋)" : state === "idle" ? "" : " · click for a new task";
-  orb.title = `${TITLE[state]}: ${detail}${hint}`;
-  orb.setAttribute("aria-label", `myDive: ${TITLE[state]}. ${detail}`);
+  const hint = running ? t("orb.stopHint") : state === "idle" ? "" : t("orb.newHint");
+  orb.title = `${t(TITLE[state])}: ${detail}${hint}`;
+  orb.setAttribute("aria-label", t("orb.label", { state: t(TITLE[state]), detail }));
 }
 
 const talking = [cloud, bubble, say, ask];
@@ -109,16 +110,20 @@ function only(el: HTMLElement | null) {
 function idle() {
   clickTalk = false;
   only(null);
-  show("idle", IDLE_HINT[voice]);
+  show("idle", idleHint());
 }
 
 function setVoice(v: Settings["voice"]) {
   voice = v;
   document.body.dataset.voice = v;
-  if (orb.classList.contains("s-idle")) show("idle", IDLE_HINT[voice]);
+  if (orb.classList.contains("s-idle")) show("idle", idleHint());
 }
 api.getSettings().then((s) => setVoice(s.voice));
-onSettingsSaved((s) => setVoice(s.voice));
+onSettingsSaved(async (s) => {
+  await loadLanguage();
+  setVoice(s.voice);
+  if (orb.classList.contains("s-idle")) show("idle", idleHint());
+});
 
 function think(text: string, sub = "") {
   $("cloud-text").textContent = text;
@@ -127,11 +132,11 @@ function think(text: string, sub = "") {
   show("think", sub ? `${text} (${sub})` : text);
 }
 
-/** The final word, or an error; it stays until clicked. */
-function speak(state: OrbState, text: string, settingsLink = false) {
+/** The final word, or an error; it stays until clicked. `sub` says more, in small type. */
+function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
   stopCountdown();
   $("say-text").textContent = text;
-  $("say-sub").textContent = "";
+  $("say-sub").textContent = sub;
   $("say-settings").hidden = !settingsLink;
   $("say-actions").hidden = true;
   say.className = `bubble say s-${state}`;
@@ -143,7 +148,7 @@ function speak(state: OrbState, text: string, settingsLink = false) {
 function openInput() {
   only(ask);
   fit(true);
-  show("idle", "type what to do, Enter runs it");
+  show("idle", t("ask.state"));
   requestAnimationFrame(() => task.focus());
 }
 
@@ -157,7 +162,7 @@ async function submit() {
   } catch (e) {
     const msg = String(e);
     // A missing key or model is fixed in the settings.
-    speak("block", msg, /key|model|provider|settings/i.test(msg));
+    speak("block", said(msg), /key|model|provider|settings/i.test(msg));
   }
 }
 
@@ -209,12 +214,12 @@ $("say-type").onclick = (ev) => {
 function startTalking() {
   clickTalk = true;
   hearing("");
-  $("say-sub").textContent = "opening the microphone…";
+  $("say-sub").textContent = t("voice.opening");
   api.voiceHold(true);
 }
 function endTalking() {
   clickTalk = false;
-  $("say-sub").textContent = "one moment…";
+  $("say-sub").textContent = t("voice.moment");
   api.voiceHold(false);
 }
 
@@ -222,13 +227,13 @@ function endTalking() {
 /** The words heard so far, in a red bubble while the orb listens. */
 function hearing(text: string) {
   stopCountdown();
-  $("say-text").textContent = text || "Listening…";
-  $("say-sub").textContent = clickTalk ? "click the orb again to run it" : "";
+  $("say-text").textContent = text || t("voice.listening");
+  $("say-sub").textContent = clickTalk ? t("voice.again") : "";
   $("say-settings").hidden = true;
   say.className = "bubble say s-listen";
   $("say-actions").hidden = voice !== "hold";
   only(say);
-  show("listen", text || "listening");
+  show("listen", text || t("voice.listeningState"));
 }
 
 /** A spoken command waiting to run: it shows, with the seconds left to cancel it. */
@@ -238,8 +243,8 @@ function countdown(text: string, ms: number) {
   const end = Date.now() + ms;
   const tick = () => {
     const s = Math.max(1, Math.ceil((end - Date.now()) / 1000));
-    $("say-sub").textContent = `runs in ${s} s · click or Esc to cancel`;
-    show("listen", `${text} (runs in ${s} s, click or Esc to cancel)`);
+    $("say-sub").textContent = t("voice.countdown", { s });
+    show("listen", t("voice.countdownState", { text, s }));
   };
   tick();
   counting = window.setInterval(tick, 250);
@@ -263,7 +268,7 @@ onHeard((h) => {
     // The cloud goes, but a click-to-talk under way stays one: the next click still runs it.
     if (orb.classList.contains("s-think")) {
       only(null);
-      show("idle", IDLE_HINT[voice]);
+      show("idle", idleHint());
     }
   }
   switch (h.kind) {
@@ -282,11 +287,11 @@ onHeard((h) => {
       return;
     case "status":
       voiceStatus = true;
-      return think(h.text, "voice");
+      return think(said(h.text), t("voice.status"));
     case "run":
       clickTalk = false;
       stopCountdown();
-      return think(h.text, "on it");
+      return think(h.text, t("voice.run"));
     case "off":
       clickTalk = false;
       stopCountdown();
@@ -294,7 +299,7 @@ onHeard((h) => {
       return;
     case "error":
       clickTalk = false;
-      return speak("block", h.text, /microphone|Microphone/.test(h.text));
+      return speak("block", said(h.text), /microphone|Microphone/.test(h.text));
   }
 });
 
@@ -337,24 +342,24 @@ onAgentEvent((e) => {
       stopCountdown();
       running = true;
       intent = "";
-      return think("Let me look at the screen");
+      return think(t("run.look"));
     case "step":
-      if (!e.actions.length) return think(e.message || "I think it's done", "checking");
+      if (!e.actions.length) return think(e.message || t("run.doneThink"), t("run.checking"));
       intent = e.message;
       only(null);
       return show("act", e.message || e.actions.join(", "));
     case "verify":
-      return think("Is it really done?", `checking ${e.round} of ${e.of}`);
+      return think(t("run.verify"), t("run.verifyOf", { round: e.round, of: e.of }));
     case "acted":
       if (e.blocked) {
         only(null);
-        return show("block", "a safety rule stopped that action");
+        return show("block", t("run.blocked"));
       }
-      return e.ok ? think("What changed?", intent) : think("That didn't work", "trying another way");
+      return e.ok ? think(t("run.changed"), intent) : think(t("run.failed"), t("run.retry"));
     case "note":
       // With no run going on (it cancelled voice) the orb goes back to rest.
       if (!e.text.startsWith("kill switch")) return;
-      if (running) show("pause", "stopping after the current action");
+      if (running) show("pause", t("run.stopping"));
       else idle();
   }
 });
@@ -363,12 +368,12 @@ onConfirmRequest((r) => {
   pending = r.id;
   $("confirm-what").textContent = r.what;
   only(bubble);
-  show("ask", `allow ${r.what}?`);
+  show("ask", t("confirm.state", { what: r.what }));
 });
 onConfirmDone((r) => {
   pending = null;
   only(null);
-  show(r.allow ? "act" : "pause", r.allow ? "going on" : "not allowed");
+  show(r.allow ? "act" : "pause", r.allow ? t("confirm.yes") : t("confirm.no"));
 });
 
 function answer(allow: boolean) {
@@ -382,7 +387,11 @@ onFinished((r) => {
   running = false;
   pending = null;
   const state: OrbState = r.status === "done" ? "done" : PAUSED.has(r.status) ? "pause" : "block";
-  speak(state, r.message || STATUS_LABEL[r.status] || r.status);
+  // Done: the model's own words. Stopped: how, in plain words, and why underneath. Otherwise the
+  // message, which says what went wrong.
+  if (state === "done") speak(state, r.message || statusLabel(r.status));
+  else if (state === "pause") speak(state, statusLabel(r.status), false, r.status === "denied" ? said(r.message) : "");
+  else speak(state, r.message ? said(r.message) : statusLabel(r.status), false, r.message ? statusLabel(r.status) : "");
 });
 
 orb.onclick = () => {
@@ -395,7 +404,7 @@ orb.onclick = () => {
   } else if (running) {
     answer(false);
     api.stopTask();
-    show("pause", "stopping after the current action");
+    show("pause", t("run.stopping"));
   } else if (clickTalk) {
     endTalking();
   } else if (!ask.hidden) {
@@ -407,4 +416,8 @@ orb.onclick = () => {
   }
 };
 
+applyI18n();
+loadLanguage().then(() => {
+  if (orb.classList.contains("s-idle")) idle();
+});
 idle();

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>myDive settings</title>
+    <title data-i18n="set.title">myDive settings</title>
     <link rel="stylesheet" href="/src/settings.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -11,27 +11,27 @@
        label on the left and the control on the right. Every change is saved as it is made. -->
   <body>
     <div class="window">
-      <nav class="sidebar" aria-label="Settings">
+      <nav class="sidebar" aria-label="Settings" data-i18n-aria="set.nav">
         <div class="drag" data-tauri-drag-region></div>
         <a href="#general" class="pane-link" data-pane="general">
           <span class="ico gray"><svg viewBox="0 0 20 20"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm7 4.6-1.6.3a5.6 5.6 0 0 1-.6 1.4l.9 1.4-1.6 1.6-1.4-.9a5.6 5.6 0 0 1-1.4.6l-.3 1.6H8.8l-.3-1.6a5.6 5.6 0 0 1-1.4-.6l-1.4.9-1.6-1.6.9-1.4a5.6 5.6 0 0 1-.6-1.4L3 11.2V8.8l1.6-.3c.1-.5.3-1 .6-1.4l-.9-1.4 1.6-1.6 1.4.9c.4-.3.9-.5 1.4-.6L8.8 3h2.4l.3 1.6c.5.1 1 .3 1.4.6l1.4-.9 1.6 1.6-.9 1.4c.3.4.5.9.6 1.4l1.6.3v2.4Z"/></svg></span>
-          General <span class="badge" id="perm-badge" hidden>!</span>
+          <span data-i18n="set.general">General</span> <span class="badge" id="perm-badge" hidden>!</span>
         </a>
         <a href="#model" class="pane-link" data-pane="model">
           <span class="ico purple"><svg viewBox="0 0 20 20"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Zm5 9 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg></span>
-          Model
+          <span data-i18n="set.model">Model</span>
         </a>
         <a href="#voice" class="pane-link" data-pane="voice">
           <span class="ico red"><svg viewBox="0 0 20 20"><path d="M10 2.5a2.6 2.6 0 0 0-2.6 2.6v4.6a2.6 2.6 0 0 0 5.2 0V5.1A2.6 2.6 0 0 0 10 2.5Zm-5 7.2h1.4a3.6 3.6 0 0 0 7.2 0H15a5 5 0 0 1-4.3 4.9V17H9.3v-2.4A5 5 0 0 1 5 9.7Z"/></svg></span>
-          Voice
+          <span data-i18n="set.voice">Voice</span>
         </a>
         <a href="#privacy" class="pane-link" data-pane="privacy">
           <span class="ico blue"><svg viewBox="0 0 20 20"><path d="M10 2.5 4 5v4.3c0 3.8 2.5 7 6 8.2 3.5-1.2 6-4.4 6-8.2V5l-6-2.5Z"/></svg></span>
-          Privacy
+          <span data-i18n="set.privacy">Privacy</span>
         </a>
         <a href="#history" class="pane-link" data-pane="history">
           <span class="ico teal"><svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm.7 3.5v3.2l2.6 1.6-.7 1.2-3.3-2V6.5h1.4Z"/></svg></span>
-          History
+          <span data-i18n="set.history">History</span>
         </a>
       </nav>
 
@@ -43,41 +43,49 @@
           <section class="pane" data-pane="general">
             <div class="group perms" id="perms">
               <div class="row">
-                <span class="label">Screen Recording<small>to see the screen</small></span>
+                <span class="label"><span data-i18n="set.screen">Screen Recording</span><small data-i18n="set.screenWhy">to see the screen</small></span>
                 <span class="state" id="perm-screen-state"></span>
-                <button type="button" id="perm-screen">Open…</button>
+                <button type="button" id="perm-screen" data-i18n="set.open">Open…</button>
               </div>
               <div class="row">
-                <span class="label">Accessibility<small>to use the mouse and keyboard: pick “Ignore system protections”, not chosen apps</small></span>
+                <span class="label"><span data-i18n="set.ax">Accessibility</span><small data-i18n="set.axWhy">to use the mouse and keyboard: pick “Ignore system protections”, not chosen apps</small></span>
                 <span class="state" id="perm-ax-state"></span>
-                <button type="button" id="perm-ax">Open…</button>
+                <button type="button" id="perm-ax" data-i18n="set.open">Open…</button>
               </div>
             </div>
 
-            <h2>Using myDive</h2>
+            <h2 data-i18n="set.using">Using myDive</h2>
             <div class="group">
-              <div class="row text"><span class="label">Click the orb and type a task, or talk to it (Voice). ⌘⇧⎋ stops a running task; moving the mouse pauses it.</span></div>
+              <div class="row text"><span class="label" data-i18n="set.usingText">Click the orb and type a task, or talk to it (Voice). ⌘⇧⎋ stops a running task; moving the mouse pauses it.</span></div>
+              <label class="row">
+                <span class="label"><span data-i18n="set.language">Language</span><small data-i18n="set.languageWhy">of myDive's windows and bubbles</small></span>
+                <select name="language">
+                  <option value="auto" data-i18n="set.languageAuto">Like the Mac</option>
+                  <option value="it">Italiano</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
             </div>
 
-            <h2>While a task runs</h2>
+            <h2 data-i18n="set.running">While a task runs</h2>
             <div class="group">
               <label class="row">
-                <span class="label">Ask before<small>risky: quitting an app, moving to the Trash</small></span>
+                <span class="label"><span data-i18n="set.askBefore">Ask before</span><small data-i18n="set.askBeforeWhy">risky: quitting an app, moving to the Trash</small></span>
                 <select name="confirm">
-                  <option value="risky">Risky actions only</option>
-                  <option value="all">Every action</option>
+                  <option value="risky" data-i18n="set.risky">Risky actions only</option>
+                  <option value="all" data-i18n="set.all">Every action</option>
                 </select>
               </label>
               <label class="row">
-                <span class="label">Check the result before finishing</span>
+                <span class="label"><span data-i18n="set.verify">Check the result before finishing</span></span>
                 <select name="verify">
-                  <option value="0">No</option>
-                  <option value="1">Once</option>
-                  <option value="2">Twice (recommended)</option>
+                  <option value="0" data-i18n="set.verify0">No</option>
+                  <option value="1" data-i18n="set.verify1">Once</option>
+                  <option value="2" data-i18n="set.verify2">Twice (recommended)</option>
                 </select>
               </label>
               <label class="row">
-                <span class="label">Step limit<small>a task stops after this many steps</small></span>
+                <span class="label"><span data-i18n="set.steps">Step limit</span><small data-i18n="set.stepsWhy">a task stops after this many steps</small></span>
                 <input name="max_steps" type="number" min="5" max="100" class="narrow" />
               </label>
             </div>
@@ -87,40 +95,40 @@
           <section class="pane" data-pane="model" hidden>
             <div class="group">
               <label class="row">
-                <span class="label">Provider</span>
+                <span class="label"><span data-i18n="set.provider">Provider</span></span>
                 <select name="provider">
-                  <option value="ollama">Ollama (local or Ollama cloud)</option>
+                  <option value="ollama" data-i18n="set.ollama">Ollama (local or Ollama cloud)</option>
                   <option value="openrouter">OpenRouter</option>
-                  <option value="openai_compat">OpenAI-compatible server</option>
+                  <option value="openai_compat" data-i18n="set.openai">OpenAI-compatible server</option>
                 </select>
               </label>
               <fieldset data-for="ollama">
-                <label class="row"><span class="label">Ollama address</span><input name="ollama_host" spellcheck="false" /></label>
-                <label class="row"><span class="label">Model</span><input name="ollama_model" spellcheck="false" placeholder="glm-5.4:cloud" /></label>
+                <label class="row"><span class="label"><span data-i18n="set.ollamaHost">Ollama address</span></span><input name="ollama_host" spellcheck="false" /></label>
+                <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="ollama_model" spellcheck="false" placeholder="glm-5.4:cloud" /></label>
               </fieldset>
               <fieldset data-for="openrouter">
-                <label class="row"><span class="label">Model</span><input name="openrouter_model" spellcheck="false" placeholder="z-ai/glm-5.4" /></label>
+                <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="openrouter_model" spellcheck="false" placeholder="z-ai/glm-5.4" /></label>
                 <label class="row">
-                  <span class="label">EU only<small>eu.openrouter.ai, Business and Enterprise plans</small></span>
+                  <span class="label"><span data-i18n="set.eu">EU only</span><small data-i18n="set.euWhy">eu.openrouter.ai, Business and Enterprise plans</small></span>
                   <input type="checkbox" name="openrouter_eu" class="switch" />
                 </label>
               </fieldset>
               <fieldset data-for="openai_compat">
-                <label class="row"><span class="label">Server URL</span><input name="openai_base_url" spellcheck="false" /></label>
-                <label class="row"><span class="label">Model</span><input name="openai_model" spellcheck="false" /></label>
+                <label class="row"><span class="label"><span data-i18n="set.serverUrl">Server URL</span></span><input name="openai_base_url" spellcheck="false" /></label>
+                <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="openai_model" spellcheck="false" /></label>
               </fieldset>
             </div>
 
             <fieldset data-for="openrouter openai_compat">
-              <h2>API key</h2>
+              <h2 data-i18n="set.apiKey">API key</h2>
               <div class="group">
                 <div class="row">
-                  <span class="label">Key<small id="key-state"></small></span>
-                  <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="stored in the macOS Keychain" />
+                  <span class="label"><span data-i18n="set.key">Key</span><small id="key-state"></small></span>
+                  <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="stored in the macOS Keychain" data-i18n-placeholder="set.keyPlaceholder" />
                 </div>
                 <div class="row buttons">
-                  <button type="button" id="key-delete" class="plain">Remove</button>
-                  <button type="button" id="key-save">Save key</button>
+                  <button type="button" id="key-delete" class="plain" data-i18n="set.keyRemove">Remove</button>
+                  <button type="button" id="key-save" data-i18n="set.keySave">Save key</button>
                 </div>
               </div>
             </fieldset>
@@ -131,42 +139,42 @@
           <section class="pane" data-pane="voice" hidden>
             <div class="group">
               <label class="row">
-                <span class="label">Voice</span>
+                <span class="label" data-i18n="set.voiceMode">Voice</span>
                 <select name="voice">
-                  <option value="off">Off: type in the orb</option>
-                  <option value="hold">Click the orb or hold right ⌥</option>
-                  <option value="always">Always listening for “myDive, …”</option>
+                  <option value="off" data-i18n="set.voiceOff">Off: type in the orb</option>
+                  <option value="hold" data-i18n="set.voiceHold">Click the orb or hold right ⌥</option>
+                  <option value="always" data-i18n="set.voiceAlways">Always listening for “myDive, …”</option>
                 </select>
               </label>
               <label class="row">
-                <span class="label">Language</span>
+                <span class="label" data-i18n="set.voiceLang">Spoken language</span>
                 <select name="voice_locale">
-                  <option value="">The system's</option>
+                  <option value="" data-i18n="set.voiceLangSystem">The system's</option>
                   <option value="it_IT">Italiano</option>
                   <option value="en_US">English (US)</option>
                   <option value="en_GB">English (UK)</option>
                 </select>
               </label>
             </div>
-            <p class="foot">Heard on this Mac by macOS (version 26 or later); nothing is recorded. Click the orb, speak, click it again to run what it heard; ✕ Cancel drops it.</p>
+            <p class="foot" data-i18n="set.voiceFoot">Heard on this Mac by macOS (version 26 or later); nothing is recorded. Click the orb, speak, click it again to run what it heard; ✕ Cancel drops it.</p>
           </section>
 
           <!-- Privacy -->
           <section class="pane" data-pane="privacy" hidden>
             <div class="group">
               <label class="row">
-                <span class="label">Screenshots sent to the model</span>
+                <span class="label"><span data-i18n="set.format">Screenshots sent to the model</span></span>
                 <select name="image_format">
-                  <option value="jpeg">JPEG (a third of the upload)</option>
-                  <option value="png">PNG (sharpest)</option>
+                  <option value="jpeg" data-i18n="set.jpeg">JPEG (a third of the upload)</option>
+                  <option value="png" data-i18n="set.png">PNG (sharpest)</option>
                 </select>
               </label>
               <label class="row">
-                <span class="label">Keep these apps out of the screenshots<small>myDive's own windows are always left out</small></span>
-                <input name="hidden_apps" spellcheck="false" placeholder="1Password, Messages" />
+                <span class="label"><span data-i18n="set.hidden">Keep these apps out of the screenshots</span><small data-i18n="set.hiddenWhy">myDive's own windows are always left out</small></span>
+                <input name="hidden_apps" spellcheck="false" placeholder="1Password, Messages" data-i18n-placeholder="set.hiddenPlaceholder" />
               </label>
               <label class="row">
-                <span class="label">Keep screenshots of each run<small>on this Mac, for debugging</small></span>
+                <span class="label"><span data-i18n="set.logs">Keep screenshots of each run</span><small data-i18n="set.logsWhy">on this Mac, for debugging</small></span>
                 <input type="checkbox" name="keep_run_logs" class="switch" />
               </label>
             </div>

@@ -18,7 +18,8 @@ use mydive_macos::{
     watch_right_option,
 };
 use mydive_store::{
-    Confirm, HudPosition, KeyStore, Keychain, ProviderKind, RunRow, Settings, Store, Voice,
+    Confirm, HudPosition, KeyStore, Keychain, Language, ProviderKind, RunRow, Settings, Store,
+    Voice,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -117,7 +118,50 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     }
     listen_always(&app);
     let _ = app.emit("settings-saved", &settings);
+    if let Some(tray) = app.try_state::<TrayItems>() {
+        tray.speak(ui_lang(settings.language));
+    }
     Ok(())
+}
+
+/// The language the app speaks: the one chosen, or with Auto the Mac's first preferred language
+/// when it is Italian, English otherwise. The pages translate with it (i18n.ts).
+fn ui_lang(chosen: Language) -> &'static str {
+    match chosen {
+        Language::It => "it",
+        Language::En => "en",
+        Language::Auto if mydive_macos::preferred_language().starts_with("it") => "it",
+        Language::Auto => "en",
+    }
+}
+
+#[tauri::command]
+fn ui_language(state: State<AppState>) -> &'static str {
+    let chosen = state
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .map(|s| s.language)
+        .unwrap_or_default();
+    ui_lang(chosen)
+}
+
+/// The menu bar icon's items, renamed when the language changes.
+struct TrayItems {
+    settings: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+impl TrayItems {
+    fn speak(&self, lang: &str) {
+        let (settings, quit) = match lang {
+            "it" => ("Impostazioni…", "Esci da myDive"),
+            _ => ("Settings…", "Quit myDive"),
+        };
+        let _ = self.settings.set_text(settings);
+        let _ = self.quit.set_text(quit);
+    }
 }
 
 // --- voice ---------------------------------------------------------------------------------
@@ -756,6 +800,17 @@ pub fn run() {
                 app,
                 &[&settings, &PredefinedMenuItem::separator(app)?, &quit],
             )?;
+            let tray = TrayItems { settings, quit };
+            let chosen = app
+                .state::<AppState>()
+                .store
+                .lock()
+                .unwrap()
+                .settings()
+                .map(|s| s.language)
+                .unwrap_or_default();
+            tray.speak(ui_lang(chosen));
+            app.manage(tray);
             TrayIconBuilder::with_id("mydive")
                 .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
                     "../icons/tray@2x.png"
@@ -831,6 +886,7 @@ pub fn run() {
             voice_drop,
             hud_drag,
             hud_side,
+            ui_language,
         ])
         .build(tauri::generate_context!())
         .expect("error while building myDive")
