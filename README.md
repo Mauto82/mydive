@@ -53,6 +53,13 @@ make check                    # fmt, clippy, tests, frontend, ContextDoc
 
 **Permissions.** Grant **Screen Recording** and **Accessibility** to whatever runs myDive: your terminal for the CLI, myDive.app for the app.
 
+On macOS 27, Accessibility asks whether the app may control the whole Mac or chosen apps only.
+myDive needs the whole Mac: with chosen apps, macOS drops every simulated keystroke.
+
+macOS ties these permissions to the app's signature. `make app` signs ad hoc, which changes with
+every build, so macOS asks again after each one. Sign with a certificate that lasts, even a
+self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`).
+
 **Default model.** `glm-5.4:cloud` through the local Ollama app, the best model in the spike's measurements. Other options:
 
 - **OpenRouter:** `--provider openrouter --model z-ai/glm-5.4`, with the key in `OPENROUTER_API_KEY`. Add `--eu` for the EU-only endpoint.
@@ -62,15 +69,23 @@ The app keeps keys in the macOS Keychain.
 
 **Voice** (macOS 26 or later, off by default). In the app's settings, pick one:
 
-- **Hold to talk:** hold right ⌥ alone (or the orb), say the task, and let go. It runs right
-  away. Pressing another key while ⌥ is down (typing @ or #) drops what was heard.
+- **Click or hold to talk:** click the orb, say the task, and click it again: it runs. Or hold
+  right ⌥ alone (or the orb), speak, and let go. ✕ Cancel in the bubble drops what was heard,
+  and so does pressing another key while ⌥ is down (typing @ or #). The bubble's bar shows the
+  microphone's level: if it stays flat, the microphone does not hear you.
 - **Always listening:** pause, then start with "myDive", as in "myDive, open Calculator". The
   command shows in the orb's bubble for 3 seconds before it runs: click the orb, press Esc or
   ⌘⇧⎋ to cancel it. Anyone the microphone hears can say "myDive", including a call or a video,
   so keep an eye on the bubble or use hold to talk.
 
 Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
-the microphone the first time.
+the microphone the first time. What the recognizer said goes to
+`~/Library/Logs/org.mydive.desktop/voice.log` (the words, not the audio), to tell "it does not
+hear me" from "it does not understand me".
+
+**The orb** stays on every desktop and over full-screen apps. Drag it by the grip that shows
+when the mouse is over it; it remembers where it was put, on which display, and comes back
+inside the screen if that display goes. Its bubbles open toward the middle of the screen.
 
 ## Use it from Claude Code or the Claude app (MCP)
 

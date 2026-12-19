@@ -1104,6 +1104,68 @@ The code unregisters it when the countdown ends.
 
 **Caveats.** As in section 34: synthetic voice, dictation model, no real microphone.
 
+### 36. Voice on a real Mac
+
+**Question.** Does voice mode, measured so far in VMs with synthetic clips, work on the developer's
+own Mac with its microphone and a real voice?
+
+**Setup.** MacBook Pro, macOS 27.3 in Italian (`AppleLanguages` it-IT), built-in microphone
+(1 channel, 48 kHz), input volume 33 of 100. glm-5.4:cloud through Ollama, voice set to hold.
+The user ran the tasks; myDive only built and started the app. The app now writes every helper
+line except the levels to `~/Library/Logs/org.mydive.desktop/voice.log`, with the loudest level
+of each listening; the numbers below come from that log and the run history.
+
+**Finding 1: Italian was heard as English.** With no language set, the helper took
+`Locale.current`. A command-line tool with only English strings gets en_IT there, which
+SpeechTranscriber treats as en_US. The helper now takes the first preferred language. The same
+48 kHz recording then came back as "speech it_IT", "Apri la calcolatrice e calcola 1234 × 56".
+
+**Finding 2: the orb could stay listening for ever.** A helper still waiting before the
+microphone opened (for the permission) ignored "stop": the orb stayed red, and two helpers
+outlived the app that started them. The helper now reads stop from its first line and quits at
+once if the microphone is not open yet. The app ends a helper that has not opened the microphone
+in 10 s, or has not finished 4 s after a stop, and says why. Checked with a clip: a stop before
+the microphone opens ends the helper in 0.01 s.
+
+**Finding 3: permissions follow the signature.** `make app` signed ad hoc, so every build was a
+new app for macOS and asked for Accessibility, Screen Recording and the Microphone again. With a
+self-signed certificate (`make app SIGN="…"`) they stay. Two costs: signing with a real identity
+turns on the hardened runtime, which closes the microphone silently without the
+`com.apple.security.device.audio-input` entitlement; and the keychain asks for its password once
+per signed file (three) until "Always allow".
+
+**Finding 4: a silent microphone.** For a while the microphone opened (48 kHz, mono) but every
+level was 0.00, and nothing was heard. 13 of the 30 logged listenings never went above 0.00; that
+count also includes quick clicks that stopped before the microphone opened. The cause was not
+pinned down: it went away after the Microphone permission was checked and the signed build with
+the entitlement was installed. Since then speech peaks at 0.43–0.51 (input volume 33) and the app
+now says "no sound came from the microphone" instead of nothing.
+
+**Results: ten tasks by voice.**
+
+| Task (as heard) | Result |
+|---|---|
+| Search the web for the Inter–Lecce match | Done, 5 steps, 13 s |
+| Search for "loggi Pro" (said: Logic Pro) | Done on the wrong words: 4 steps, 10 s |
+| Start a new Logic Pro project (Logic open) | Stopped, "mouse moved by the user", 2 steps |
+| Create a new project in Logic Pro (Logic open) | Step limit, 30 steps, 92 s |
+| Search the web for Logic Pro | Done, 4 steps, 9 s |
+| Start Logic Pro (Logic open) | Stopped, "mouse moved by the user", 2 steps |
+| Start Logic Pro | Done, 3 steps, 8 s |
+| Create a new empty project in Logic Pro | Stopped, "mouse moved by the user", 2 steps |
+| Quit Logic Pro | Done, 4 steps, 15 s |
+| Search the web for Inter | Done, 3 steps, 8 s |
+
+Six of ten done. Every failure involved Logic Pro already open. The three stops were the takeover
+guard: the cursor was 25, 676 and 399 points from where myDive left it, during a batch. Whether
+Logic Pro moves the cursor or myDive misjudges where it is was not measured: it needs a run with
+screenshots kept. The user reports that with Logic Pro closed first, the tasks went through.
+
+**Finding 5: no live words.** SpeechTranscriber sent every partial within about 130 ms after the
+stop, none while the user spoke, so the bubble shows the words only at the end.
+
+**Caveats.** One Mac, one voice, a quiet room; the tasks were the user's, not a fixed suite.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
@@ -1115,3 +1177,6 @@ The code unregisters it when the countdown ends.
 - Do Accessibility API actions work under the per-app grant on the host? If yes, myDive can ask
   for a narrower permission than full control.
 - Where hybrid perception pays off: harder apps, smaller models, text-only steps without a screenshot.
+- Logic Pro open: who moves the cursor during a batch (section 36)? A run with screenshots kept
+  will tell; if it is the app, the takeover guard should count only hardware mouse events.
+- Live words while speaking: does SpeechTranscriber need volatile results turned on (section 36)?
