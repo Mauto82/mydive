@@ -767,8 +767,10 @@ impl MydiveServer {
             }
         };
         let res = run_task(task, provider.as_mut(), &mut executor, &opts, &mut on_event);
+        // A takeover inside the run already asked the user whether to go on (Confirmer::resume)
+        // and got no: that no is final, as at the server's own pause, with no second dialog.
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
-            d.paused = Some(Pause::takeover("during do_task"));
+            d.refused = true;
         }
         // The eyes-and-hands executor must not count the agent's own moves as the user's.
         d.executor.start_batch();

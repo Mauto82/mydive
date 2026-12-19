@@ -74,6 +74,8 @@ pub struct RunResult {
     pub verify_acted: u32,
     pub action_errors: u32,
     pub json_retries: u32,
+    /// Times the user took the mouse and then let the run go on.
+    pub resumed: u32,
     pub log_dir: Option<PathBuf>,
 }
 
@@ -132,6 +134,7 @@ pub fn run_task(
         verify_acted: 0,
         action_errors: 0,
         json_retries: 0,
+        resumed: 0,
         log_dir: opts.log_dir.clone(),
     };
     let mut log = Log::open(opts.log_dir.as_ref());
@@ -257,7 +260,31 @@ fn run_loop(
                 ));
                 continue;
             }
-            let r = ex.execute(pa).map_err(End::Abort)?;
+            let r = match ex.execute(pa) {
+                Ok(r) => r,
+                // The user took the mouse: pause and ask. Yes skips the rest of this batch, and
+                // the model gets a fresh look, since the user may have changed the screen.
+                Err(Abort::Takeover(why)) => {
+                    on_event(Event::Note {
+                        text: format!("paused: {why}"),
+                    });
+                    if !ex.resume_after_takeover() {
+                        return Err(End::Abort(Abort::Takeover(why)));
+                    }
+                    res.resumed += 1;
+                    on_event(Event::Note {
+                        text: "resumed by the user".into(),
+                    });
+                    results.push(ActionResult::skipped(
+                        &pa.id,
+                        "not executed: the user took the mouse, then let you go on. The screen \
+                         may have changed: look at it before acting again.",
+                    ));
+                    failed = true;
+                    continue;
+                }
+                Err(abort) => return Err(End::Abort(abort)),
+            };
             if !r.ok {
                 failed = true;
                 res.action_errors += 1;

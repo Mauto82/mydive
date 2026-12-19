@@ -205,6 +205,14 @@ impl Confirmer for Yes {
 }
 
 fn setup(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor, Arc<AtomicBool>) {
+    setup_with(fake, confirm, Arc::new(Yes(allow)))
+}
+
+fn setup_with(
+    fake: Fake,
+    confirm: ConfirmMode,
+    confirmer: Arc<dyn Confirmer>,
+) -> (Arc<Fake>, Executor, Arc<AtomicBool>) {
     let fake = Arc::new(fake);
     let platform: Arc<dyn Platform> = fake.clone();
     let screen = Screen::new(platform.clone(), 1280).unwrap();
@@ -215,7 +223,7 @@ fn setup(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor,
         allow_terminal: false,
         settle: Duration::ZERO,
     };
-    let ex = Executor::new(platform, screen, opts, Arc::new(Yes(allow)), stop.clone()).unwrap();
+    let ex = Executor::new(platform, screen, opts, confirmer, stop.clone()).unwrap();
     (fake, ex, stop)
 }
 
@@ -525,6 +533,88 @@ fn the_user_moving_the_mouse_stops_the_batch() {
     assert_eq!(res.status, RunStatus::Takeover, "{res:?}");
     assert!(
         !fake.calls().iter().any(|c| c.starts_with("move 38")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
+fn the_user_lets_the_run_go_on_after_moving_the_mouse() {
+    let (fake, mut ex, _) = setup(
+        Fake {
+            user_moves_after: Some(2),
+            ..Fake::default()
+        },
+        ConfirmMode::None,
+        true,
+    );
+    let at = |x| Action::MouseMove {
+        to: Point::new(x, 10),
+    };
+    let (res, seen) = run(
+        vec![
+            decide(vec![at(10), at(20), at(30)], false, ""),
+            decide(vec![], true, "done"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert_eq!(res.resumed, 1);
+    assert!(
+        !fake.calls().iter().any(|c| c.starts_with("move 38")),
+        "{:?}",
+        fake.calls()
+    );
+    assert!(
+        seen[1].contains("a2:false:not executed: the user took the mouse")
+            && seen[1].contains("shot=true"),
+        "{}",
+        seen[1]
+    );
+}
+
+/// Allows every action and never lets a run go on after a takeover.
+struct AllowButNoResume;
+impl Confirmer for AllowButNoResume {
+    fn confirm(&self, _: &str) -> bool {
+        true
+    }
+    fn resume(&self, _: &str) -> bool {
+        false
+    }
+}
+
+#[test]
+fn moving_the_mouse_back_after_allowing_is_not_a_takeover() {
+    // The user clicks Allow in the HUD, then takes the hand back while the batch goes on.
+    let (fake, mut ex, _) = setup_with(
+        Fake {
+            user_moves_after: Some(1),
+            ..Fake::default()
+        },
+        ConfirmMode::Risky,
+        Arc::new(AllowButNoResume),
+    );
+    let at = |x| Action::MouseMove {
+        to: Point::new(x, 10),
+    };
+    let cmd_q = Action::Key {
+        combo: "cmd+q".into(),
+        repeat: 1,
+    };
+    let (res, _) = run(
+        vec![
+            decide(vec![cmd_q, at(10), at(20)], false, ""),
+            decide(vec![], true, "done"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert_eq!(fake.calls()[0], "key command+q", "{:?}", fake.calls());
+    assert!(
+        fake.calls().iter().any(|c| c.starts_with("move 25")),
         "{:?}",
         fake.calls()
     );
