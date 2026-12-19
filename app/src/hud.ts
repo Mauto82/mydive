@@ -1,3 +1,4 @@
+import "./dev-mock";
 import {
   api,
   onAgentEvent,

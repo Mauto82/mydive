@@ -1,3 +1,4 @@
+import "./dev-mock";
 import { api, onFinished, type ProviderKind, type Settings } from "./api";
 
 import { loadLanguage, said, statusLabel, t, when } from "./i18n";
