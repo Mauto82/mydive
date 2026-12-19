@@ -17,10 +17,13 @@
         "title": "myDive settings",
         "visible": false,
         "url": "index.html",
-        "width": 600,
-        "height": 720,
-        "minWidth": 480,
-        "minHeight": 520
+        "width": 780,
+        "height": 560,
+        "minWidth": 660,
+        "minHeight": 440,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 20, "y": 26 }
       },
       {
         "label": "hud",
@@ -33,6 +36,7 @@
         "shadow": false,
         "acceptFirstMouse": true,
         "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
         "decorations": false,
         "resizable": false,
         "skipTaskbar": true,
@@ -51,6 +55,7 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"],
     "macOS": {
       "minimumSystemVersion": "11.0",
+      "entitlements": "Entitlements.plist",
       "files": { "Resources/Assets.car": "icons/build/Assets.car" }
     }
   }

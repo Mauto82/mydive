@@ -158,6 +158,27 @@ impl Settings {
 
 /// The app's database, in Tauri's app data dir for `org.mydive.desktop`: the CLI and the MCP
 /// server read the settings the user chose in the app from here.
+/// The orb's place: how far its window's bottom-right corner is from the screen's, in points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HudPosition {
+    pub right: f64,
+    pub bottom: f64,
+    /// The display it is on, by name; empty or gone: the main one.
+    #[serde(default)]
+    pub screen: String,
+}
+
+impl Default for HudPosition {
+    /// Bottom right, above the Dock.
+    fn default() -> Self {
+        Self {
+            right: 24.0,
+            bottom: 72.0,
+            screen: String::new(),
+        }
+    }
+}
+
 pub fn app_db_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let base = if cfg!(target_os = "macos") {
@@ -287,6 +308,27 @@ impl Store {
             "INSERT INTO settings (key, value) VALUES ('settings', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![serde_json::to_string(s)?],
+        )?;
+        Ok(())
+    }
+
+    /// Where the user put the orb: its distance from the screen's bottom-right corner, in points.
+    /// Kept apart from the settings, which the settings window saves whole.
+    pub fn hud_position(&self) -> Result<Option<HudPosition>> {
+        let raw: Option<String> = self
+            .db
+            .query_row("SELECT value FROM settings WHERE key = 'hud'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+    }
+
+    pub fn save_hud_position(&self, p: &HudPosition) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES ('hud', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![serde_json::to_string(p)?],
         )?;
         Ok(())
     }
@@ -423,6 +465,24 @@ mod tests {
         let json = serde_json::to_value(&s).unwrap();
         assert_eq!(json["voice"], "always");
         assert_eq!(serde_json::to_value(Voice::Hold).unwrap(), "hold");
+    }
+
+    #[test]
+    fn the_orb_stays_where_it_was_put() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mydive.db");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.hud_position().unwrap(), None);
+        let p = HudPosition {
+            right: 300.0,
+            bottom: 500.5,
+            screen: "DELL U2720Q".into(),
+        };
+        store.save_hud_position(&p).unwrap();
+        // Saving the settings (the settings window sends them whole) does not move it.
+        store.save_settings(&Settings::default()).unwrap();
+        drop(store);
+        assert_eq!(Store::open(&path).unwrap().hud_position().unwrap(), Some(p));
     }
 
     #[test]

@@ -175,6 +175,123 @@ pub fn watch_right_option(on: impl Fn(OptionKey) + 'static) {
     std::mem::forget((g, l, global));
 }
 
+/// Keeps a window (the orb) on every desktop (Space), over full-screen apps too, and out of
+/// Mission Control and cmd-` cycling. `ns_window` is the window's NSWindow. Main thread only.
+pub fn float_everywhere(ns_window: *mut c_void) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as B};
+    let Some(window) = (unsafe { (ns_window as *const NSWindow).as_ref() }) else {
+        return;
+    };
+    window.setCollectionBehavior(
+        window.collectionBehavior()
+            | B::CanJoinAllSpaces
+            | B::FullScreenAuxiliary
+            | B::Stationary
+            | B::IgnoresCycle,
+    );
+}
+
+/// Puts the orb's window on the display named `screen` (the main one when none is): the orb, an
+/// `orb`-point square, `right` and `bottom` points in from the display's bottom-right corner but
+/// always inside its visible area, and the window, `w`×`h` points, opening from the orb toward the
+/// middle of the display. Returns which way it opens: (to the left, upward). One move: setting the
+/// size and the position apart shows a frame in between, the orb jumping. Main thread only;
+/// elsewhere it does nothing.
+pub fn place_window(
+    ns_window: *mut c_void,
+    screen: &str,
+    (right, bottom): (f64, f64),
+    orb: f64,
+    (w, h): (f64, f64),
+) -> Option<(bool, bool)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let mtm = MainThreadMarker::new()?;
+    let window = unsafe { (ns_window as *const NSWindow).as_ref() }?;
+    let screens = NSScreen::screens(mtm);
+    let display = screens
+        .iter()
+        .find(|s| !screen.is_empty() && s.localizedName().to_string() == screen)
+        .or_else(|| screens.firstObject())?;
+    // Cocoa: points, y upward from the bottom of the main display.
+    let (f, v) = (display.frame(), display.visibleFrame());
+    let inside = |at: f64, lo: f64, len: f64| at.clamp(lo, (lo + len - orb).max(lo));
+    let orb_x = inside(
+        f.origin.x + f.size.width - right - orb,
+        v.origin.x,
+        v.size.width,
+    );
+    let orb_y = inside(f.origin.y + bottom, v.origin.y, v.size.height);
+    let left = orb_x + orb / 2.0 > v.origin.x + v.size.width / 2.0;
+    let up = orb_y + orb / 2.0 < v.origin.y + v.size.height / 2.0;
+    let x = if left { orb_x + orb - w } else { orb_x };
+    let y = if up { orb_y } else { orb_y + orb - h };
+    window.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), true);
+    Some((left, up))
+}
+
+/// Where the orb is, for the store: given the window's frame and which way it opens (the orb in
+/// that corner), the display that holds the orb's centre, by its localizedName (the name
+/// place_window looks for), and the orb's distance from that display's right and bottom edges,
+/// in points. Main thread only.
+pub fn orb_place(
+    ns_window: *mut c_void,
+    (left, up): (bool, bool),
+    orb: f64,
+) -> Option<(f64, f64, String)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    let mtm = MainThreadMarker::new()?;
+    let window = unsafe { (ns_window as *const NSWindow).as_ref() }?;
+    let f = window.frame();
+    let orb_x = if left {
+        f.origin.x + f.size.width - orb
+    } else {
+        f.origin.x
+    };
+    let orb_y = if up {
+        f.origin.y
+    } else {
+        f.origin.y + f.size.height - orb
+    };
+    let (cx, cy) = (orb_x + orb / 2.0, orb_y + orb / 2.0);
+    let screens = NSScreen::screens(mtm);
+    let display = screens
+        .iter()
+        .find(|s| {
+            let d = s.frame();
+            cx >= d.origin.x
+                && cx < d.origin.x + d.size.width
+                && cy >= d.origin.y
+                && cy < d.origin.y + d.size.height
+        })
+        .or_else(|| window.screen())
+        .or_else(|| screens.firstObject())?;
+    let d = display.frame();
+    Some((
+        (d.origin.x + d.size.width - orb_x - orb).max(0.0),
+        (orb_y - d.origin.y).max(0.0),
+        display.localizedName().to_string(),
+    ))
+}
+
+/// Whether the left mouse button is down now, anywhere: the end of a window drag.
+pub fn left_mouse_down() -> bool {
+    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0
+}
+
+/// Where the mouse is over a window, in points from its top-left corner. Main thread only.
+pub fn cursor_in_window(ns_window: *mut c_void) -> Option<(f64, f64)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSWindow};
+    MainThreadMarker::new()?;
+    let window = unsafe { (ns_window as *const NSWindow).as_ref() }?;
+    let at = NSEvent::mouseLocation();
+    let f = window.frame();
+    Some((at.x - f.origin.x, f.origin.y + f.size.height - at.y))
+}
+
 /// The major macOS version (26 for macOS 26).
 pub fn os_major() -> u32 {
     objc2_foundation::NSProcessInfo::processInfo()

@@ -11,6 +11,7 @@ tensions:
   - "Evals and end-to-end tests run only in disposable clones of the mydive-golden Tart VM, never on the developer's desktop; mydive-golden itself stays clean"
   - "Nothing heavy runs on the host during an eval: a release build in parallel made TextEdit and Notes hang in the VM (saves not done when the check ran) and cost 4 of 30 held-out runs"
   - "Release builds on macOS 27 (ld-27106): MACOSX_DEPLOYMENT_TARGET 13 or higher makes proc-macro dylibs that dyld rejects (mis-aligned LINKEDIT string pool), so the app targets 11.0; build the bundle in its own target dir (make app)"
+  - "Permissions (Accessibility, Screen Recording, Microphone) belong to the app's code signature: an ad-hoc signature changes with every build, so macOS asks again each time. make app signs with SIGN (or MYDIVE_SIGN) when set; a self-signed certificate is enough to keep them. Signed with a real identity the app gets the hardened runtime, so Entitlements.plist grants audio-input or the microphone stays silently closed"
   - "The spike (spike/, Python) stays as the eval harness and the reference implementation; the Rust code is the product"
 
 workflows:

@@ -5,14 +5,18 @@ import {
   onConfirmRequest,
   onFinished,
   onHeard,
+  onHudSide,
   onSettingsSaved,
+  type HudSide,
   type Settings,
   STATUS_LABEL,
 } from "./api";
 
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
-// it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (hold right
-// Option or the orb and speak; release runs it) or a red mic (always listening for "myDive, …").
+// it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (a click on
+// the orb listens until the next click; holding right Option or the orb listens until release; the
+// bubble's "Type instead" drops the words and opens the typing bubble) or a red mic (always
+// listening for "myDive, …"; a click types).
 // The words heard show live in a red bubble (voice.rs); a command heard in always mode counts
 // down there first, and a click on the orb or the bubble, or Esc, cancels it. While the model thinks a thought cloud
 // says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
@@ -42,10 +46,12 @@ const say = $<HTMLDivElement>("say");
 const ask = $<HTMLFormElement>("ask");
 const task = $<HTMLTextAreaElement>("task");
 let running = false;
+/** Listening opened by a click on the orb: the next click ends it and runs the words. */
+let clickTalk = false;
 let voice: Settings["voice"] = "off";
 const IDLE_HINT: Record<Settings["voice"], string> = {
   off: "click to type a task",
-  hold: "hold right ⌥ or the orb and say what to do; a click types it",
+  hold: "click and say what to do, click again to run it (or hold right ⌥)",
   always: "say “myDive, …” and what to do; a click types it",
 };
 let pending: number | null = null;
@@ -53,35 +59,44 @@ let pending: number | null = null;
 let intent = "";
 
 function show(state: OrbState, detail: string) {
-  orb.className = `orb s-${state}`;
+  const metered = orb.classList.contains("metered") && state === "listen";
+  orb.className = `orb s-${state}${metered ? " metered" : ""}`;
   const hint = running ? " · click to stop (⌘⇧⎋)" : state === "idle" ? "" : " · click for a new task";
   orb.title = `${TITLE[state]}: ${detail}${hint}`;
   orb.setAttribute("aria-label", `myDive: ${TITLE[state]}. ${detail}`);
 }
 
-const ORB = 88;
-/** Room for the shadows of a cloud or bubble. */
-const PAD = 16;
 const talking = [cloud, bubble, say, ask];
 
-/** Sizes the window to the orb and whatever cloud or bubble shows. Everything is placed from the
- * bottom-right corner, so the room needed does not depend on the window's size now; offsets
- * rather than bounding boxes, so an opening animation's scale does not shrink it. */
+/** Tells lib.rs where the orb and whatever cloud or bubble shows are: the window keeps its size
+ * (a resize redraws a frame late, the orb seen jumping) and takes clicks only there. Offsets
+ * rather than bounding boxes, so an opening animation's scale does not shrink them. */
 function fit(focus = false) {
-  let left = innerWidth - ORB;
-  let top = innerHeight - ORB;
+  const slot = orb.parentElement as HTMLElement;
+  const rects: [number, number, number, number][] = [
+    [slot.offsetLeft, slot.offsetTop, slot.offsetWidth, slot.offsetHeight],
+  ];
   for (const el of talking) {
     if (el.hidden) continue;
-    left = Math.min(left, el.offsetLeft - PAD);
-    top = Math.min(top, el.offsetTop - PAD);
+    rects.push([el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
     for (const c of el.children) {
       if (!(c instanceof HTMLElement) || c.offsetParent !== el) continue;
-      left = Math.min(left, el.offsetLeft + c.offsetLeft);
-      top = Math.min(top, el.offsetTop + c.offsetTop);
+      rects.push([el.offsetLeft + c.offsetLeft, el.offsetTop + c.offsetTop, c.offsetWidth, c.offsetHeight]);
     }
   }
-  api.hudSize(innerWidth - left, innerHeight - top, focus);
+  api.hudShows(rects, focus);
 }
+
+/** The bubbles come out on the side of the screen with room (lib.rs tells which). */
+function side(s: HudSide) {
+  const b = document.body.classList;
+  const was = b.contains("open-right") === !s.left && b.contains("open-down") === !s.up;
+  b.toggle("open-right", !s.left);
+  b.toggle("open-down", !s.up);
+  if (!was) fit();
+}
+onHudSide(side);
+api.hudSide().then(side);
 // A cloud or bubble that appears, goes or changes size (longer text, the font loading).
 const resized = new ResizeObserver(() => fit());
 talking.forEach((el) => resized.observe(el));
@@ -92,6 +107,7 @@ function only(el: HTMLElement | null) {
 }
 
 function idle() {
+  clickTalk = false;
   only(null);
   show("idle", IDLE_HINT[voice]);
 }
@@ -117,6 +133,7 @@ function speak(state: OrbState, text: string, settingsLink = false) {
   $("say-text").textContent = text;
   $("say-sub").textContent = "";
   $("say-settings").hidden = !settingsLink;
+  $("say-actions").hidden = true;
   say.className = `bubble say s-${state}`;
   only(say);
   show(state, text);
@@ -168,17 +185,48 @@ $("say-settings").onclick = (ev) => {
 };
 say.onclick = () => {
   if (counting !== undefined) api.voiceCancel();
+  else if (clickTalk) endTalking();
   else if (!running) idle();
 };
+/** Listening by mistake: nothing runs and the orb goes back to rest. */
+function dropTalking() {
+  clickTalk = false;
+  api.voiceDrop();
+  idle();
+}
+$("say-cancel").onclick = (ev) => {
+  ev.stopPropagation();
+  dropTalking();
+};
+$("say-type").onclick = (ev) => {
+  ev.stopPropagation();
+  clickTalk = false;
+  api.voiceDrop();
+  openInput();
+};
+
+/** A click listens; the next one runs what was heard. */
+function startTalking() {
+  clickTalk = true;
+  hearing("");
+  $("say-sub").textContent = "opening the microphone…";
+  api.voiceHold(true);
+}
+function endTalking() {
+  clickTalk = false;
+  $("say-sub").textContent = "one moment…";
+  api.voiceHold(false);
+}
 
 // --- voice ------------------------------------------------------------------------
 /** The words heard so far, in a red bubble while the orb listens. */
 function hearing(text: string) {
   stopCountdown();
   $("say-text").textContent = text || "Listening…";
-  $("say-sub").textContent = "";
+  $("say-sub").textContent = clickTalk ? "click the orb again to run it" : "";
   $("say-settings").hidden = true;
   say.className = "bubble say s-listen";
+  $("say-actions").hidden = voice !== "hold";
   only(say);
   show("listen", text || "listening");
 }
@@ -201,7 +249,9 @@ function stopCountdown() {
   counting = undefined;
 }
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && counting !== undefined) api.voiceCancel();
+  if (ev.key !== "Escape") return;
+  if (counting !== undefined) api.voiceCancel();
+  else if (orb.classList.contains("s-listen") && voice === "hold") dropTalking();
 });
 
 /** The cloud shows a voice status (the speech model downloading) until listening starts. */
@@ -210,7 +260,11 @@ onHeard((h) => {
   if (running) return;
   if (h.kind !== "status" && voiceStatus) {
     voiceStatus = false;
-    if (orb.classList.contains("s-think")) idle();
+    // The cloud goes, but a click-to-talk under way stays one: the next click still runs it.
+    if (orb.classList.contains("s-think")) {
+      only(null);
+      show("idle", IDLE_HINT[voice]);
+    }
   }
   switch (h.kind) {
     case "listening":
@@ -221,17 +275,25 @@ onHeard((h) => {
       return hearing(h.text);
     case "countdown":
       return countdown(h.text, h.ms);
+    case "level":
+      // The real input level: the orb's bars and the bubble's meter follow it.
+      document.body.style.setProperty("--lvl", String(h.level));
+      orb.classList.add("metered");
+      return;
     case "status":
       voiceStatus = true;
       return think(h.text, "voice");
     case "run":
+      clickTalk = false;
       stopCountdown();
       return think(h.text, "on it");
     case "off":
+      clickTalk = false;
       stopCountdown();
       if (orb.classList.contains("s-listen")) idle();
       return;
     case "error":
+      clickTalk = false;
       return speak("block", h.text, /microphone|Microphone/.test(h.text));
   }
 });
@@ -259,6 +321,14 @@ const release = () => {
 };
 orb.addEventListener("pointerup", release);
 orb.addEventListener("pointercancel", release);
+
+// The grip over the orb moves it; lib.rs remembers where it was put.
+$("grip").addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  api.hudDrag();
+});
 
 // --- the run ---------------------------------------------------------------------
 onAgentEvent((e) => {
@@ -326,8 +396,12 @@ orb.onclick = () => {
     answer(false);
     api.stopTask();
     show("pause", "stopping after the current action");
+  } else if (clickTalk) {
+    endTalking();
   } else if (!ask.hidden) {
     idle();
+  } else if (voice === "hold") {
+    startTalking();
   } else {
     openInput();
   }

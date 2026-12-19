@@ -4,116 +4,185 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>myDive settings</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/settings.css" />
     <script type="module" src="/src/main.ts"></script>
   </head>
+  <!-- Laid out like macOS System Settings: a sidebar of panes, each a list of grouped rows with the
+       label on the left and the control on the right. Every change is saved as it is made. -->
   <body>
-    <main class="app">
-      <header class="top">
-        <h1>myDive</h1>
-        <p class="where" id="where"></p>
-      </header>
+    <div class="window">
+      <nav class="sidebar" aria-label="Settings">
+        <div class="drag" data-tauri-drag-region></div>
+        <a href="#general" class="pane-link" data-pane="general">
+          <span class="ico gray"><svg viewBox="0 0 20 20"><path d="M10 6.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm7 4.6-1.6.3a5.6 5.6 0 0 1-.6 1.4l.9 1.4-1.6 1.6-1.4-.9a5.6 5.6 0 0 1-1.4.6l-.3 1.6H8.8l-.3-1.6a5.6 5.6 0 0 1-1.4-.6l-1.4.9-1.6-1.6.9-1.4a5.6 5.6 0 0 1-.6-1.4L3 11.2V8.8l1.6-.3c.1-.5.3-1 .6-1.4l-.9-1.4 1.6-1.6 1.4.9c.4-.3.9-.5 1.4-.6L8.8 3h2.4l.3 1.6c.5.1 1 .3 1.4.6l1.4-.9 1.6 1.6-.9 1.4c.3.4.5.9.6 1.4l1.6.3v2.4Z"/></svg></span>
+          General <span class="badge" id="perm-badge" hidden>!</span>
+        </a>
+        <a href="#model" class="pane-link" data-pane="model">
+          <span class="ico purple"><svg viewBox="0 0 20 20"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Zm5 9 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg></span>
+          Model
+        </a>
+        <a href="#voice" class="pane-link" data-pane="voice">
+          <span class="ico red"><svg viewBox="0 0 20 20"><path d="M10 2.5a2.6 2.6 0 0 0-2.6 2.6v4.6a2.6 2.6 0 0 0 5.2 0V5.1A2.6 2.6 0 0 0 10 2.5Zm-5 7.2h1.4a3.6 3.6 0 0 0 7.2 0H15a5 5 0 0 1-4.3 4.9V17H9.3v-2.4A5 5 0 0 1 5 9.7Z"/></svg></span>
+          Voice
+        </a>
+        <a href="#privacy" class="pane-link" data-pane="privacy">
+          <span class="ico blue"><svg viewBox="0 0 20 20"><path d="M10 2.5 4 5v4.3c0 3.8 2.5 7 6 8.2 3.5-1.2 6-4.4 6-8.2V5l-6-2.5Z"/></svg></span>
+          Privacy
+        </a>
+        <a href="#history" class="pane-link" data-pane="history">
+          <span class="ico teal"><svg viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm.7 3.5v3.2l2.6 1.6-.7 1.2-3.3-2V6.5h1.4Z"/></svg></span>
+          History
+        </a>
+      </nav>
 
-      <section class="banner" id="perms" hidden>
-        <p><strong>myDive needs two permissions</strong> to see the screen and use the mouse and keyboard.</p>
-        <div class="row">
-          <button type="button" id="perm-screen">Screen Recording…</button>
-          <button type="button" id="perm-ax">Accessibility…</button>
-          <button type="button" class="ghost" id="perm-recheck">Check again</button>
-        </div>
-      </section>
+      <main class="content">
+        <header class="pane-title" data-tauri-drag-region><h1 id="pane-title" data-tauri-drag-region>General</h1></header>
 
-      <p class="hint">Tasks go in the orb, bottom right: click it, type, press Enter. ⌘⇧⎋ stops a running task.
-        This window opens from the menu bar icon.</p>
-
-      <details class="panel" id="settings-panel" open>
-        <summary>Settings</summary>
-        <form id="settings" class="grid">
-          <label>Provider
-            <select name="provider">
-              <option value="ollama">Ollama (local or Ollama cloud)</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="openai_compat">OpenAI-compatible server</option>
-            </select>
-          </label>
-
-          <fieldset data-for="ollama">
-            <label>Ollama address <input name="ollama_host" spellcheck="false" /></label>
-            <label>Model <input name="ollama_model" spellcheck="false" placeholder="glm-5.4:cloud" /></label>
-          </fieldset>
-
-          <fieldset data-for="openrouter">
-            <label>Model <input name="openrouter_model" spellcheck="false" placeholder="z-ai/glm-5.4" /></label>
-            <label class="check"><input type="checkbox" name="openrouter_eu" /> EU only (eu.openrouter.ai: Business and Enterprise plans)</label>
-          </fieldset>
-
-          <fieldset data-for="openai_compat">
-            <label>Server URL <input name="openai_base_url" spellcheck="false" /></label>
-            <label>Model <input name="openai_model" spellcheck="false" /></label>
-          </fieldset>
-
-          <fieldset data-for="openrouter openai_compat" class="key">
-            <label>API key <span class="muted" id="key-state"></span>
-              <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="stored in the macOS Keychain" />
-            </label>
-            <div class="row">
-              <button type="button" id="key-save">Save key</button>
-              <button type="button" class="ghost" id="key-delete">Remove key</button>
+        <form id="settings" autocomplete="off">
+          <!-- General -->
+          <section class="pane" data-pane="general">
+            <div class="group perms" id="perms">
+              <div class="row">
+                <span class="label">Screen Recording<small>to see the screen</small></span>
+                <span class="state" id="perm-screen-state"></span>
+                <button type="button" id="perm-screen">Open…</button>
+              </div>
+              <div class="row">
+                <span class="label">Accessibility<small>to use the mouse and keyboard: pick “Ignore system protections”, not chosen apps</small></span>
+                <span class="state" id="perm-ax-state"></span>
+                <button type="button" id="perm-ax">Open…</button>
+              </div>
             </div>
-          </fieldset>
 
-          <label>Voice
-            <select name="voice">
-              <option value="off">Off: type in the orb</option>
-              <option value="hold">Hold to talk: right ⌥ or the orb</option>
-              <option value="always">Always listening: start with "myDive, …"</option>
-            </select>
-            <span class="muted">Heard on this Mac by macOS (version 26 or later); nothing is recorded.</span>
-          </label>
-          <label>Voice language
-            <select name="voice_locale">
-              <option value="">The system's</option>
-              <option value="it_IT">Italiano</option>
-              <option value="en_US">English (US)</option>
-              <option value="en_GB">English (UK)</option>
-            </select>
-          </label>
-          <label>Check the result before finishing
-            <select name="verify">
-              <option value="0">No</option>
-              <option value="1">Once</option>
-              <option value="2">Twice (recommended)</option>
-            </select>
-          </label>
-          <label>Ask before
-            <select name="confirm">
-              <option value="risky">Risky shortcuts (quit, move to Trash)</option>
-              <option value="all">Every action</option>
-            </select>
-          </label>
-          <label>Step limit <input name="max_steps" type="number" min="5" max="100" /></label>
-          <label>Screenshots sent to the model
-            <select name="image_format">
-              <option value="png">PNG (sharpest)</option>
-              <option value="jpeg">JPEG (a third of the upload, same tokens)</option>
-            </select>
-          </label>
-          <label>Keep these apps out of the screenshots
-            <input name="hidden_apps" spellcheck="false" placeholder="1Password, Messages" />
-            <span class="muted">myDive's own window is always left out.</span>
-          </label>
-          <label class="check"><input type="checkbox" name="keep_run_logs" /> Keep screenshots of each run on this Mac (for debugging)</label>
-          <div class="row end">
-            <span class="muted" id="settings-state"></span>
-            <button type="submit">Save settings</button>
-          </div>
+            <h2>Using myDive</h2>
+            <div class="group">
+              <div class="row text"><span class="label">Click the orb and type a task, or talk to it (Voice). ⌘⇧⎋ stops a running task; moving the mouse pauses it.</span></div>
+            </div>
+
+            <h2>While a task runs</h2>
+            <div class="group">
+              <label class="row">
+                <span class="label">Ask before<small>risky: quitting an app, moving to the Trash</small></span>
+                <select name="confirm">
+                  <option value="risky">Risky actions only</option>
+                  <option value="all">Every action</option>
+                </select>
+              </label>
+              <label class="row">
+                <span class="label">Check the result before finishing</span>
+                <select name="verify">
+                  <option value="0">No</option>
+                  <option value="1">Once</option>
+                  <option value="2">Twice (recommended)</option>
+                </select>
+              </label>
+              <label class="row">
+                <span class="label">Step limit<small>a task stops after this many steps</small></span>
+                <input name="max_steps" type="number" min="5" max="100" class="narrow" />
+              </label>
+            </div>
+          </section>
+
+          <!-- Model -->
+          <section class="pane" data-pane="model" hidden>
+            <div class="group">
+              <label class="row">
+                <span class="label">Provider</span>
+                <select name="provider">
+                  <option value="ollama">Ollama (local or Ollama cloud)</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="openai_compat">OpenAI-compatible server</option>
+                </select>
+              </label>
+              <fieldset data-for="ollama">
+                <label class="row"><span class="label">Ollama address</span><input name="ollama_host" spellcheck="false" /></label>
+                <label class="row"><span class="label">Model</span><input name="ollama_model" spellcheck="false" placeholder="glm-5.4:cloud" /></label>
+              </fieldset>
+              <fieldset data-for="openrouter">
+                <label class="row"><span class="label">Model</span><input name="openrouter_model" spellcheck="false" placeholder="z-ai/glm-5.4" /></label>
+                <label class="row">
+                  <span class="label">EU only<small>eu.openrouter.ai, Business and Enterprise plans</small></span>
+                  <input type="checkbox" name="openrouter_eu" class="switch" />
+                </label>
+              </fieldset>
+              <fieldset data-for="openai_compat">
+                <label class="row"><span class="label">Server URL</span><input name="openai_base_url" spellcheck="false" /></label>
+                <label class="row"><span class="label">Model</span><input name="openai_model" spellcheck="false" /></label>
+              </fieldset>
+            </div>
+
+            <fieldset data-for="openrouter openai_compat">
+              <h2>API key</h2>
+              <div class="group">
+                <div class="row">
+                  <span class="label">Key<small id="key-state"></small></span>
+                  <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="stored in the macOS Keychain" />
+                </div>
+                <div class="row buttons">
+                  <button type="button" id="key-delete" class="plain">Remove</button>
+                  <button type="button" id="key-save">Save key</button>
+                </div>
+              </div>
+            </fieldset>
+            <p class="foot" id="where"></p>
+          </section>
+
+          <!-- Voice -->
+          <section class="pane" data-pane="voice" hidden>
+            <div class="group">
+              <label class="row">
+                <span class="label">Voice</span>
+                <select name="voice">
+                  <option value="off">Off: type in the orb</option>
+                  <option value="hold">Click the orb or hold right ⌥</option>
+                  <option value="always">Always listening for “myDive, …”</option>
+                </select>
+              </label>
+              <label class="row">
+                <span class="label">Language</span>
+                <select name="voice_locale">
+                  <option value="">The system's</option>
+                  <option value="it_IT">Italiano</option>
+                  <option value="en_US">English (US)</option>
+                  <option value="en_GB">English (UK)</option>
+                </select>
+              </label>
+            </div>
+            <p class="foot">Heard on this Mac by macOS (version 26 or later); nothing is recorded. Click the orb, speak, click it again to run what it heard; ✕ Cancel drops it.</p>
+          </section>
+
+          <!-- Privacy -->
+          <section class="pane" data-pane="privacy" hidden>
+            <div class="group">
+              <label class="row">
+                <span class="label">Screenshots sent to the model</span>
+                <select name="image_format">
+                  <option value="jpeg">JPEG (a third of the upload)</option>
+                  <option value="png">PNG (sharpest)</option>
+                </select>
+              </label>
+              <label class="row">
+                <span class="label">Keep these apps out of the screenshots<small>myDive's own windows are always left out</small></span>
+                <input name="hidden_apps" spellcheck="false" placeholder="1Password, Messages" />
+              </label>
+              <label class="row">
+                <span class="label">Keep screenshots of each run<small>on this Mac, for debugging</small></span>
+                <input type="checkbox" name="keep_run_logs" class="switch" />
+              </label>
+            </div>
+            <p class="foot" id="where-privacy"></p>
+          </section>
         </form>
-      </details>
 
-      <details class="panel" id="history-panel">
-        <summary>History</summary>
-        <ol id="history" class="history"></ol>
-      </details>
-    </main>
+        <!-- History -->
+        <section class="pane" data-pane="history" hidden>
+          <div class="group">
+            <ol id="history" class="history"></ol>
+          </div>
+        </section>
+
+        <p class="saved" id="settings-state" aria-live="polite"></p>
+      </main>
+    </div>
   </body>
 </html>

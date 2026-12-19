@@ -2,22 +2,41 @@ import { api, onFinished, STATUS_LABEL, type ProviderKind, type Settings } from 
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const settingsForm = $<HTMLFormElement>("settings");
-const where = $<HTMLParagraphElement>("where");
 
 let settings: Settings;
+/** Until the form holds the saved settings nothing is saved: an empty form would overwrite them. */
+let loaded = false;
+
+// --- panes -------------------------------------------------------------------
+// One pane at a time, like System Settings; the address keeps it (#voice).
+const PANES = ["general", "model", "voice", "privacy", "history"];
+function showPane(name: string) {
+  const pane = PANES.includes(name) ? name : "general";
+  document.querySelectorAll<HTMLElement>("section.pane").forEach((s) => (s.hidden = s.dataset.pane !== pane));
+  document.querySelectorAll<HTMLElement>(".pane-link").forEach((a) => a.classList.toggle("on", a.dataset.pane === pane));
+  const link = document.querySelector<HTMLElement>(`.pane-link[data-pane="${pane}"]`);
+  $("pane-title").textContent = link?.textContent?.replace("!", "").trim() ?? "";
+  if (pane === "history") loadHistory();
+}
+window.addEventListener("hashchange", () => showPane(location.hash.slice(1)));
 
 // --- permissions -------------------------------------------------------------
+function permRow(id: string, granted: boolean) {
+  const state = $(`${id}-state`);
+  state.textContent = granted ? "✓ Allowed" : "Not allowed";
+  state.className = `state ${granted ? "ok" : "no"}`;
+  $(id).hidden = granted;
+}
 async function checkPermissions() {
   const p = await api.permissions();
-  $("perms").hidden = p.accessibility && p.screen_recording;
-  $<HTMLButtonElement>("perm-screen").disabled = p.screen_recording;
-  $<HTMLButtonElement>("perm-ax").disabled = p.accessibility;
+  permRow("perm-screen", p.screen_recording);
+  permRow("perm-ax", p.accessibility);
+  $("perm-badge").hidden = p.accessibility && p.screen_recording;
 }
 $("perm-screen").onclick = async () => {
   if (!(await api.requestScreenCapture())) await api.openPrivacy("screen_recording");
 };
 $("perm-ax").onclick = () => api.openPrivacy("accessibility");
-$("perm-recheck").onclick = checkPermissions;
 window.addEventListener("focus", checkPermissions);
 
 // --- settings ----------------------------------------------------------------
@@ -46,7 +65,7 @@ function readSettings(): Settings {
   s.openai_model = str("openai_model");
   s.verify = Number(str("verify"));
   s.confirm = str("confirm") as Settings["confirm"];
-  s.max_steps = Math.max(5, Math.min(100, Number(str("max_steps")) || 30));
+  s.max_steps = Math.max(5, Math.min(100, Math.round(Number(str("max_steps"))) || 30));
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
   s.voice = str("voice") as Settings["voice"];
@@ -72,28 +91,66 @@ async function refreshKeyState() {
   if (provider === "ollama") return;
   const status = await api.keyStatus();
   const account = provider === "openrouter" ? "openrouter" : "openai-compat";
-  $("key-state").textContent = status[account] ? "· saved in the Keychain" : "· not set";
+  $("key-state").textContent = status[account] ? "Saved in the Keychain" : "Not set";
 }
 
 async function showWhere(s: Settings) {
   const model =
     s.provider === "ollama" ? s.ollama_model : s.provider === "openrouter" ? s.openrouter_model : s.openai_model;
-  where.textContent = `${model || "no model"} · screenshots go to ${await api.dataLocation(s)}`;
+  const text = `${model || "No model set"}. Screenshots go to ${await api.dataLocation(s)}.`;
+  $("where").textContent = text;
+  $("where-privacy").textContent = text;
 }
 
-settingsForm.addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  const state = $("settings-state");
-  try {
-    settings = readSettings();
-    await api.saveSettings(settings);
-    state.textContent = "Saved";
-    showWhere(settings);
-  } catch (e) {
-    state.textContent = String(e);
-  }
-  setTimeout(() => (state.textContent = ""), 2500);
+// Saved as it changes, like System Settings: no Save button. Text is saved shortly after the
+// typing stops, on Enter and when the window goes, not only when the field loses focus.
+let savedNote: number | undefined;
+let typing: number | undefined;
+let saving: Promise<void> = Promise.resolve();
+function save() {
+  window.clearTimeout(typing);
+  typing = undefined;
+  if (!loaded) return;
+  // One at a time, in order: a slower earlier save must not land last.
+  saving = saving.then(async () => {
+    const state = $("settings-state");
+    window.clearTimeout(savedNote);
+    try {
+      const next = readSettings();
+      await api.saveSettings(next);
+      settings = next;
+      // The value kept, where the field was rounded or clamped (step limit).
+      field("max_steps").value = String(next.max_steps);
+      state.textContent = "Saved";
+      state.classList.remove("error");
+      savedNote = window.setTimeout(() => (state.textContent = ""), 1500);
+      showWhere(next);
+    } catch (e) {
+      // Stays until a save goes through: nothing is saved meanwhile.
+      state.textContent = `Not saved: ${e}`;
+      state.classList.add("error");
+    }
+  });
+}
+const isText = (t: EventTarget | null): t is HTMLInputElement =>
+  t instanceof HTMLInputElement && t.id !== "api-key" && t.type !== "checkbox";
+settingsForm.addEventListener("change", (ev) => {
+  if ((ev.target as HTMLElement).id === "api-key") return;
+  save();
 });
+settingsForm.addEventListener("input", (ev) => {
+  if (!isText(ev.target)) return;
+  window.clearTimeout(typing);
+  typing = window.setTimeout(save, 700);
+});
+settingsForm.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && isText(ev.target)) save();
+});
+// Closing the window hides it: what was being typed is saved first.
+const flush = () => typing !== undefined && save();
+window.addEventListener("blur", flush);
+document.addEventListener("visibilitychange", flush);
+settingsForm.addEventListener("submit", (ev) => ev.preventDefault());
 
 $("key-save").onclick = async () => {
   const input = $<HTMLInputElement>("api-key");
@@ -101,7 +158,7 @@ $("key-save").onclick = async () => {
     await api.setApiKey(field("provider").value as ProviderKind, input.value);
     input.value = "";
   } catch (e) {
-    $("key-state").textContent = `· ${e}`;
+    $("key-state").textContent = String(e);
     return;
   }
   refreshKeyState();
@@ -130,14 +187,16 @@ async function loadHistory() {
     li.append(task, meta);
     list.append(li);
   }
-  if (!list.children.length) list.innerHTML = '<li class="muted">No runs yet.</li>';
+  if (!list.children.length) list.innerHTML = '<li class="empty">No runs yet.</li>';
 }
 
 async function init() {
   settings = await api.getSettings();
   fillSettings(settings);
+  loaded = true;
   showWhere(settings);
-  checkPermissions();
-  loadHistory();
+  await checkPermissions();
+  // A missing permission opens on General, where it is.
+  showPane($("perm-badge").hidden ? location.hash.slice(1) : "general");
 }
 init();

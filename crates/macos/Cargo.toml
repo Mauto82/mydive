@@ -15,6 +15,6 @@ core-graphics = { version = "0.25", features = ["highsierra"] }
 core-foundation = "0.10"
 xcap = "0.10"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL", "NSProcessInfo"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSEvent", "NSResponder", "NSPasteboard", "NSRunningApplication", "NSWorkspace", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL", "NSProcessInfo", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSEvent", "NSResponder", "NSPasteboard", "NSRunningApplication", "NSWorkspace", "NSWindow", "NSScreen", "block2"] }
 block2 = "0.6"
