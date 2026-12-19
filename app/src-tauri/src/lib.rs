@@ -224,7 +224,8 @@ fn start_task(app: AppHandle, state: State<AppState>, task: String) -> CmdResult
     show_hud(&app);
     std::thread::spawn(move || {
         let result = (|| -> anyhow::Result<RunResult> {
-            let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
+            let platform: Arc<dyn Platform> =
+                Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
             let screen = Screen::new(platform.clone(), settings.max_edge)?
                 .with_format(settings.image_format);
             let confirmer = Arc::new(HudConfirmer {

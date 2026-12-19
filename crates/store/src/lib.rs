@@ -74,6 +74,9 @@ pub struct Settings {
     pub max_edge: u32,
     /// Screenshot encoding sent to the model: JPEG is about a third of the bytes, same tokens.
     pub image_format: ImageFormat,
+    /// Apps kept out of every screenshot, as well as the app running myDive ("1Password",
+    /// "Messages"). The app, the CLI and the MCP server all apply them.
+    pub hidden_apps: Vec<String>,
 }
 
 impl Default for Settings {
@@ -92,6 +95,7 @@ impl Default for Settings {
             keep_run_logs: false,
             max_edge: 1280,
             image_format: ImageFormat::Jpeg,
+            hidden_apps: Vec::new(),
         }
     }
 }
@@ -351,6 +355,7 @@ mod tests {
             provider: ProviderKind::Openrouter,
             openrouter_eu: true,
             verify: 1,
+            hidden_apps: vec!["1Password".into(), "Messages".into()],
             ..Settings::default()
         };
         store.save_settings(&s).unwrap();
@@ -371,6 +376,7 @@ mod tests {
         let s = store.settings().unwrap();
         assert_eq!(s.verify, 0);
         assert_eq!(s.max_steps, Settings::default().max_steps);
+        assert!(s.hidden_apps.is_empty());
     }
 
     #[test]
