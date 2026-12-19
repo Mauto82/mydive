@@ -22,6 +22,8 @@ export interface Settings {
   voice: "off" | "hold" | "always";
   voice_locale: string;
   language: "auto" | "it" | "en";
+  /** The active profile's file; null: none. */
+  profile: string | null;
 }
 
 /** What the HUD hears from voice.rs. */
@@ -76,6 +78,17 @@ export interface ConfirmRequest {
   what: string;
 }
 
+export interface Profile {
+  name: string;
+  instructions: string;
+}
+export interface ProfileEntry {
+  file: string;
+  name: string;
+}
+/** The longest instructions the model gets (INSTRUCTIONS_MAX in the core). */
+export const INSTRUCTIONS_MAX = 4000;
+
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
@@ -98,6 +111,12 @@ export const api = {
   hudShows: (rects: [number, number, number, number][], focus = false) =>
     invoke<void>("hud_shows", { rects, focus }),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
+  listProfiles: () => invoke<ProfileEntry[]>("list_profiles"),
+  readProfile: (file: string) => invoke<Profile>("read_profile", { file }),
+  saveProfile: (file: string | null, profile: Profile) => invoke<string>("save_profile", { file, profile }),
+  deleteProfile: (file: string) => invoke<void>("delete_profile", { file }),
+  importProfile: (text: string, name: string) => invoke<string>("import_profile", { text, name }),
+  exportProfile: (file: string) => invoke<string>("export_profile", { file }),
 };
 
 export const onAgentEvent = (f: (e: AgentEvent) => void): Promise<UnlistenFn> =>

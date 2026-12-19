@@ -27,6 +27,37 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     voice: "hold",
     voice_locale: "",
     language: "auto",
+    profile: "call-center.md" as string | null,
+  };
+  // Profiles kept in memory, like the files in the app's profiles folder.
+  const profiles = new Map<string, { name: string; instructions: string }>([
+    ["call-center.md", { name: "Call center", instructions: "Le chiamate arrivano su Telefono. I ticket vanno in Note: titolo TICKET: e il nome del cliente." }],
+    ["casa.md", { name: "Casa", instructions: "Salva i documenti in ~/Documenti." }],
+  ]);
+  const freeFile = (name: string) => {
+    const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "profile";
+    let file = `${stem}.md`;
+    for (let n = 2; profiles.has(file); n++) file = `${stem}-${n}.md`;
+    return file;
+  };
+  const profileCommands: Record<string, (a: Record<string, unknown>) => unknown> = {
+    list_profiles: () => [...profiles].map(([file, p]) => ({ file, name: p.name })),
+    read_profile: (a) => profiles.get(String(a.file)),
+    save_profile: (a) => {
+      const p = a.profile as { name: string; instructions: string };
+      if ([...p.instructions].length > 4000) throw `the instructions are ${[...p.instructions].length} characters long, at most 4000: every step of every task sends them to the model`;
+      const file = (a.file as string | null) ?? freeFile(p.name);
+      profiles.set(file, p);
+      return file;
+    },
+    delete_profile: (a) => profiles.delete(String(a.file)),
+    import_profile: (a) => {
+      const file = freeFile(String(a.name).replace(/\.(md|txt)$/, ""));
+      profiles.set(file, { name: String(a.name), instructions: String(a.text) });
+      return file;
+    },
+    export_profile: (a) => `/Users/you/Downloads/mydive-${String(a.file)}`,
+    save_settings: (a) => Object.assign(settings, a.settings),
   };
   const answers: Record<string, unknown> = {
     ui_language: lang,
@@ -54,6 +85,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
         return Number(args.handler);
       }
       if (cmd === "plugin:event|unlisten") return null;
+      if (profileCommands[cmd]) return profileCommands[cmd](args);
       return answers[cmd] ?? null;
     },
   };

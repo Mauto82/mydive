@@ -54,7 +54,7 @@ body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden; u
 .ico { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; flex: none; }
 .ico svg { width: 14px; height: 14px; fill: #fff; }
 .ico.gray { background: #8e8e93; } .ico.purple { background: #af52de; } .ico.red { background: #ff375f; }
-.ico.blue { background: #007aff; } .ico.teal { background: #30b0c7; }
+.ico.blue { background: #007aff; } .ico.teal { background: #30b0c7; } .ico.orange { background: #ff9500; }
 .badge {
   margin-left: auto; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px;
   background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center;
@@ -132,3 +132,18 @@ input.switch:checked::after { transform: translateX(13px); }
 .history li .muted { color: var(--muted); font-size: 11.5px; }
 .history li.empty { padding-left: 12px; color: var(--muted); }
 .history li.empty::before { display: none; }
+
+/* Profile: the instructions take the whole row, under their label. */
+.row.column { flex-direction: column; align-items: stretch; gap: 6px; }
+textarea {
+  font: inherit; color: var(--text); width: 100%; box-sizing: border-box; resize: vertical; min-height: 160px;
+  padding: 7px 9px; border-radius: 6px; border: 1px solid var(--field-line); background: var(--field);
+  line-height: 1.45; user-select: text;
+}
+textarea:focus { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent); outline-offset: 0; border-color: var(--accent); }
+.counter { align-self: flex-end; color: var(--muted); font-size: 11px; }
+.counter.over { color: var(--bad); }
+.spacer { flex: 1; }
+.pane[data-pane="profile"] > .group + .group { margin-top: 14px; }
+button.danger { color: var(--bad); }
+#profile-state.error { color: #e0443e; }

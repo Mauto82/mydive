@@ -21,6 +21,10 @@
           <span class="ico purple"><svg viewBox="0 0 20 20"><path d="M10 2.5l1.6 4.4 4.4 1.6-4.4 1.6L10 14.5l-1.6-4.4L4 8.5l4.4-1.6L10 2.5Zm5 9 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z"/></svg></span>
           <span data-i18n="set.model">Model</span>
         </a>
+        <a href="#profile" class="pane-link" data-pane="profile">
+          <span class="ico orange"><svg viewBox="0 0 20 20"><path d="M6 2.5h6l3.5 3.5v10A1.5 1.5 0 0 1 14 17.5H6A1.5 1.5 0 0 1 4.5 16V4A1.5 1.5 0 0 1 6 2.5Zm5.5 1v3h3M7 10h6M7 12.6h6M7 15.2h4" fill="none" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg></span>
+          <span data-i18n="set.profile">Profile</span>
+        </a>
         <a href="#voice" class="pane-link" data-pane="voice">
           <span class="ico red"><svg viewBox="0 0 20 20"><path d="M10 2.5a2.6 2.6 0 0 0-2.6 2.6v4.6a2.6 2.6 0 0 0 5.2 0V5.1A2.6 2.6 0 0 0 10 2.5Zm-5 7.2h1.4a3.6 3.6 0 0 0 7.2 0H15a5 5 0 0 1-4.3 4.9V17H9.3v-2.4A5 5 0 0 1 5 9.7Z"/></svg></span>
           <span data-i18n="set.voice">Voice</span>
@@ -181,6 +185,42 @@
             <p class="foot" id="where-privacy"></p>
           </section>
         </form>
+
+        <!-- Profile: the user's own instructions, sent with every task. Outside the form: profiles
+             are files of their own, only the active one is a setting. -->
+        <section class="pane" data-pane="profile" hidden>
+          <div class="group">
+            <label class="row">
+              <span class="label"><span data-i18n="set.profileActive">Active profile</span><small data-i18n="set.profileActiveWhy">its instructions go with every task</small></span>
+              <select id="profile-active"></select>
+            </label>
+          </div>
+          <div class="group profile-edit" id="profile-edit" hidden>
+            <label class="row">
+              <span class="label"><span data-i18n="set.profileName">Name</span></span>
+              <input id="profile-name" spellcheck="false" maxlength="80" />
+            </label>
+            <div class="row column">
+              <label class="label" for="profile-text"><span data-i18n="set.profileText">Instructions</span><small data-i18n="set.profileTextWhy">How you work, which apps and folders you use, how your company does things. Written like a note to a new colleague.</small></label>
+              <textarea id="profile-text" rows="12" spellcheck="true" data-i18n-placeholder="set.profilePlaceholder" placeholder="Save documents in ~/Documents/Work. Tickets go in the Notes app: title TICKET: and the customer's name, the problem on the next line."></textarea>
+              <span class="counter" id="profile-count"></span>
+            </div>
+            <div class="row buttons">
+              <button type="button" class="plain danger" id="profile-delete" data-i18n="set.profileDelete">Delete</button>
+              <span class="spacer"></span>
+              <button type="button" id="profile-export" data-i18n="set.profileExport">Export…</button>
+            </div>
+          </div>
+          <div class="group">
+            <div class="row buttons">
+              <button type="button" id="profile-new" data-i18n="set.profileNew">New profile</button>
+              <button type="button" id="profile-import" data-i18n="set.profileImport">Import…</button>
+              <input type="file" id="profile-file" accept=".md,.txt,text/markdown,text/plain" hidden />
+            </div>
+          </div>
+          <p class="foot" data-i18n="set.profileFoot">A profile is a text file: export it to carry it to another Mac or to hand it to colleagues. It holds no keys or passwords. It is advice, not a lock: the model follows a profile, it is not bound by it.</p>
+          <p class="foot" id="profile-state" aria-live="polite"></p>
+        </section>
 
         <!-- History -->
         <section class="pane" data-pane="history" hidden>

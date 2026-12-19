@@ -1,5 +1,5 @@
 import "./dev-mock";
-import { api, onFinished, type ProviderKind, type Settings } from "./api";
+import { api, INSTRUCTIONS_MAX, onFinished, type ProviderKind, type Settings } from "./api";
 
 import { loadLanguage, said, statusLabel, t, when } from "./i18n";
 
@@ -12,7 +12,7 @@ let loaded = false;
 
 // --- panes -------------------------------------------------------------------
 // One pane at a time, like System Settings; the address keeps it (#voice).
-const PANES = ["general", "model", "voice", "privacy", "history"];
+const PANES = ["general", "model", "profile", "voice", "privacy", "history"];
 function showPane(name: string) {
   const pane = PANES.includes(name) ? name : "general";
   document.querySelectorAll<HTMLElement>("section.pane").forEach((s) => (s.hidden = s.dataset.pane !== pane));
@@ -20,6 +20,7 @@ function showPane(name: string) {
   const link = document.querySelector<HTMLElement>(`.pane-link[data-pane="${pane}"]`);
   $("pane-title").textContent = link?.textContent?.replace("!", "").trim() ?? "";
   if (pane === "history") loadHistory();
+  if (pane === "profile") loadProfiles();
 }
 window.addEventListener("hashchange", () => showPane(location.hash.slice(1)));
 
@@ -200,6 +201,146 @@ async function loadHistory() {
     list.append(empty);
   }
 }
+
+// --- profile -----------------------------------------------------------------
+// Profiles are files; the one being edited is the active one, or a new one until it is picked.
+let editing: string | null = null;
+let profileTyping: number | undefined;
+let profileSaving: Promise<void> = Promise.resolve();
+
+function profileNote(text: string, error = false) {
+  const el = $("profile-state");
+  el.textContent = text;
+  el.classList.toggle("error", error);
+}
+
+function countChars() {
+  const n = [...$<HTMLTextAreaElement>("profile-text").value].length;
+  const el = $("profile-count");
+  el.textContent = t("set.profileCount", { n, max: INSTRUCTIONS_MAX });
+  el.classList.toggle("over", n > INSTRUCTIONS_MAX);
+}
+
+async function loadProfiles(select: string | null = settings?.profile ?? null) {
+  const list = await api.listProfiles();
+  const active = $<HTMLSelectElement>("profile-active");
+  active.innerHTML = "";
+  const none = new Option(t("set.profileNone"), "");
+  active.append(none, ...list.map((p) => new Option(p.name, p.file)));
+  active.value = list.some((p) => p.file === select) ? select! : "";
+  await editProfile(active.value || null);
+}
+
+async function editProfile(file: string | null) {
+  editing = file;
+  $("profile-edit").hidden = !file;
+  if (!file) return;
+  const p = await api.readProfile(file);
+  $<HTMLInputElement>("profile-name").value = p.name;
+  $<HTMLTextAreaElement>("profile-text").value = p.instructions;
+  countChars();
+}
+
+/** The active profile is a setting: saved with the others, through the same queue. */
+async function activate(file: string | null) {
+  if (!loaded) return;
+  settings.profile = file;
+  save();
+  await saving;
+}
+
+function saveProfile() {
+  window.clearTimeout(profileTyping);
+  profileTyping = undefined;
+  const file = editing;
+  if (!file) return;
+  const profile = {
+    name: $<HTMLInputElement>("profile-name").value.trim() || t("set.profile"),
+    instructions: $<HTMLTextAreaElement>("profile-text").value,
+  };
+  profileSaving = profileSaving.then(async () => {
+    try {
+      await api.saveProfile(file, profile);
+      const option = [...$<HTMLSelectElement>("profile-active").options].find((o) => o.value === file);
+      if (option) option.text = profile.name;
+      profileNote(t("set.saved"));
+    } catch (e) {
+      profileNote(t("set.notSaved", { e: said(String(e)) }), true);
+    }
+  });
+}
+
+$("profile-active").addEventListener("change", async () => {
+  const file = $<HTMLSelectElement>("profile-active").value || null;
+  await activate(file);
+  await editProfile(file);
+  profileNote("");
+});
+for (const id of ["profile-name", "profile-text"]) {
+  $(id).addEventListener("input", () => {
+    if (id === "profile-text") countChars();
+    window.clearTimeout(profileTyping);
+    profileTyping = window.setTimeout(saveProfile, 700);
+  });
+  $(id).addEventListener("blur", () => profileTyping !== undefined && saveProfile());
+}
+$("profile-new").onclick = async () => {
+  const file = await api.saveProfile(null, { name: t("set.profileNewName"), instructions: "" });
+  await activate(file);
+  await loadProfiles(file);
+  $<HTMLInputElement>("profile-name").select();
+};
+// Deleting asks twice, in the button itself: a second click within 4 s confirms.
+let deleteArmed: number | undefined;
+$("profile-delete").onclick = async () => {
+  if (!editing) return;
+  const button = $("profile-delete");
+  const name = $<HTMLInputElement>("profile-name").value;
+  if (deleteArmed === undefined) {
+    button.textContent = t("set.profileDeleteAsk");
+    profileNote(t("set.profileDeleteWhy", { name }));
+    deleteArmed = window.setTimeout(() => {
+      deleteArmed = undefined;
+      button.textContent = t("set.profileDelete");
+      profileNote("");
+    }, 4000);
+    return;
+  }
+  window.clearTimeout(deleteArmed);
+  deleteArmed = undefined;
+  button.textContent = t("set.profileDelete");
+  await api.deleteProfile(editing);
+  settings.profile = null;
+  await loadProfiles(null);
+  profileNote(t("set.profileDeleted", { name }));
+};
+$("profile-export").onclick = async () => {
+  if (!editing) return;
+  if (profileTyping !== undefined) saveProfile();
+  await profileSaving;
+  try {
+    const path = await api.exportProfile(editing);
+    profileNote(t("set.profileExported", { path }));
+  } catch (e) {
+    profileNote(said(String(e)), true);
+  }
+};
+// The page reads the file the user picks: the app never sees where it was.
+$("profile-import").onclick = () => $<HTMLInputElement>("profile-file").click();
+$("profile-file").addEventListener("change", async () => {
+  const input = $<HTMLInputElement>("profile-file");
+  const f = input.files?.[0];
+  input.value = "";
+  if (!f) return;
+  try {
+    const file = await api.importProfile(await f.text(), f.name);
+    await activate(file);
+    await loadProfiles(file);
+    profileNote(t("set.profileImported", { name: $<HTMLInputElement>("profile-name").value }));
+  } catch (e) {
+    profileNote(said(String(e)), true);
+  }
+});
 
 /** The language changed: the marked text was redone by loadLanguage, the rest is redone here. */
 async function relanguage() {
