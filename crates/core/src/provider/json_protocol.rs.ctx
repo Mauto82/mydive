@@ -5,7 +5,8 @@ tensions:
   - "Broken JSON gets two retries. The first shows the model its error and keeps the bad reply; the second drops both bad replies and the correction and samples at temperature 0.3, because at 0 the model repeated the same broken reply (mostly unescaped double quotes)"
   - "A reply with done and actions is not done: the actions run and the model is asked again"
   - "A malformed action becomes Action::Invalid and fails at run time with a message the model reads, instead of failing the whole turn"
-  - "Action names match Claude's computer-use toolset, so a native computer-use provider maps onto the same Action type"
+  - "Action names match Claude's computer-use toolset, so a native computer-use provider maps onto the same Action type; open_app and open_settings are myDive's own, and such a provider would need them as extra tools"
+  - "open_settings lists its panes twice, as the schema enum and in the prompt line: a model that only reads the prompt still sees them (70 more tokens per step, experiments section 37)"
 
 conceptualTests:
   - name: "JSON retry"

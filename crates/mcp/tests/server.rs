@@ -360,6 +360,7 @@ async fn tools_listed_and_do_task_only_with_a_delegate() {
         "type_text",
         "press_key",
         "open_app",
+        "open_settings",
         "wait",
         "do_task",
     ] {
@@ -381,7 +382,7 @@ async fn tools_listed_and_do_task_only_with_a_delegate() {
         .map(|t| t.name.to_string())
         .collect();
     assert!(!names.contains(&"do_task".to_string()));
-    assert_eq!(names.len(), 10, "every eyes-and-hands tool: {names:?}");
+    assert_eq!(names.len(), 11, "every eyes-and-hands tool: {names:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

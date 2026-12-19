@@ -6,6 +6,42 @@ use serde::Serialize;
 
 use crate::screen::Shot;
 
+/// The System Settings panes open_settings opens, by a name that does not depend on the Mac's
+/// language: on an Italian Mac the model searched the settings for "schermo" and landed in
+/// Accessibility's display options instead of the displays pane (2026-12-19). Each platform maps
+/// the names to its own panes.
+pub const SETTINGS_PANES: [&str; 29] = [
+    "displays",
+    "sound",
+    "bluetooth",
+    "wifi",
+    "network",
+    "appearance",
+    "desktop_dock",
+    "wallpaper",
+    "keyboard",
+    "mouse",
+    "trackpad",
+    "battery",
+    "notifications",
+    "focus",
+    "about",
+    "software_update",
+    "date_time",
+    "language_region",
+    "accessibility",
+    "privacy_security",
+    "users_groups",
+    "lock_screen",
+    "screen_time",
+    "sharing",
+    "printers",
+    "menu_bar",
+    "siri",
+    "storage",
+    "login_items",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Point {
     pub x: i32,
@@ -79,6 +115,10 @@ pub enum Action {
     OpenApp {
         app: String,
     },
+    /// Open a System Settings pane by its name in [`SETTINGS_PANES`].
+    OpenSettings {
+        pane: String,
+    },
     /// The model asked for something malformed; running it reports `reason` back.
     Invalid {
         reason: String,
@@ -134,6 +174,7 @@ impl Action {
             Action::HoldKey { combo, secs } => format!("hold_key {combo} {secs}s"),
             Action::Wait { secs } => format!("wait {secs}s"),
             Action::OpenApp { app } => format!("open_app {app}"),
+            Action::OpenSettings { pane } => format!("open_settings {pane}"),
             Action::Invalid { reason } => format!("invalid ({})", truncate(reason, 60)),
         }
     }
