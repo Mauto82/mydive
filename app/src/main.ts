@@ -4,6 +4,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const settingsForm = $<HTMLFormElement>("settings");
 
 let settings: Settings;
+/** Until the form holds the saved settings nothing is saved: an empty form would overwrite them. */
+let loaded = false;
 
 // --- panes -------------------------------------------------------------------
 // One pane at a time, like System Settings; the address keeps it (#voice).
@@ -63,7 +65,7 @@ function readSettings(): Settings {
   s.openai_model = str("openai_model");
   s.verify = Number(str("verify"));
   s.confirm = str("confirm") as Settings["confirm"];
-  s.max_steps = Math.max(5, Math.min(100, Number(str("max_steps")) || 30));
+  s.max_steps = Math.max(5, Math.min(100, Math.round(Number(str("max_steps"))) || 30));
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
   s.voice = str("voice") as Settings["voice"];
@@ -100,25 +102,54 @@ async function showWhere(s: Settings) {
   $("where-privacy").textContent = text;
 }
 
-// Saved as it changes, like System Settings: no Save button.
+// Saved as it changes, like System Settings: no Save button. Text is saved shortly after the
+// typing stops, on Enter and when the window goes, not only when the field loses focus.
 let savedNote: number | undefined;
-async function save() {
-  const state = $("settings-state");
-  try {
-    settings = readSettings();
-    await api.saveSettings(settings);
-    state.textContent = "Saved";
-    showWhere(settings);
-  } catch (e) {
-    state.textContent = String(e);
-  }
-  window.clearTimeout(savedNote);
-  savedNote = window.setTimeout(() => (state.textContent = ""), 1500);
+let typing: number | undefined;
+let saving: Promise<void> = Promise.resolve();
+function save() {
+  window.clearTimeout(typing);
+  typing = undefined;
+  if (!loaded) return;
+  // One at a time, in order: a slower earlier save must not land last.
+  saving = saving.then(async () => {
+    const state = $("settings-state");
+    window.clearTimeout(savedNote);
+    try {
+      const next = readSettings();
+      await api.saveSettings(next);
+      settings = next;
+      // The value kept, where the field was rounded or clamped (step limit).
+      field("max_steps").value = String(next.max_steps);
+      state.textContent = "Saved";
+      state.classList.remove("error");
+      savedNote = window.setTimeout(() => (state.textContent = ""), 1500);
+      showWhere(next);
+    } catch (e) {
+      // Stays until a save goes through: nothing is saved meanwhile.
+      state.textContent = `Not saved: ${e}`;
+      state.classList.add("error");
+    }
+  });
 }
+const isText = (t: EventTarget | null): t is HTMLInputElement =>
+  t instanceof HTMLInputElement && t.id !== "api-key" && t.type !== "checkbox";
 settingsForm.addEventListener("change", (ev) => {
   if ((ev.target as HTMLElement).id === "api-key") return;
   save();
 });
+settingsForm.addEventListener("input", (ev) => {
+  if (!isText(ev.target)) return;
+  window.clearTimeout(typing);
+  typing = window.setTimeout(save, 700);
+});
+settingsForm.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && isText(ev.target)) save();
+});
+// Closing the window hides it: what was being typed is saved first.
+const flush = () => typing !== undefined && save();
+window.addEventListener("blur", flush);
+document.addEventListener("visibilitychange", flush);
 settingsForm.addEventListener("submit", (ev) => ev.preventDefault());
 
 $("key-save").onclick = async () => {
@@ -162,6 +193,7 @@ async function loadHistory() {
 async function init() {
   settings = await api.getSettings();
   fillSettings(settings);
+  loaded = true;
   showWhere(settings);
   await checkPermissions();
   // A missing permission opens on General, where it is.
