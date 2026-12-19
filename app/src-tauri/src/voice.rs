@@ -11,6 +11,7 @@
 //!
 //! The HUD follows along through `voice` events ([`Heard`]).
 
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -34,6 +35,10 @@ pub const HOLD_DELAY: Duration = Duration::from_millis(300);
 pub const HOLD_LIMIT: Duration = Duration::from_secs(60);
 /// The oldest macOS the helper runs on (SpeechAnalyzer).
 pub const MIN_MACOS: u32 = 26;
+/// After "stop", how long the helper gets to hand over what it heard before it is ended.
+pub const STOP_GRACE: Duration = Duration::from_secs(4);
+/// How long the microphone may take to open, a speech model download aside.
+pub const OPEN_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,6 +73,10 @@ pub enum Heard {
     Status {
         text: String,
     },
+    /// How loud the microphone is, 0 to 1: shown so the user sees it hears them.
+    Level {
+        level: f32,
+    },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
     Error {
@@ -98,6 +107,24 @@ pub struct Ears {
     counting: Mutex<Option<u64>>,
     /// Always-mode listenings in a row that ended soon after they started.
     quick_ends: AtomicU32,
+}
+
+/// The voice log (Logs/org.mydive.desktop/voice.log): what the helper said, minus the levels, so
+/// "it does not hear me" can be told apart from "it hears and does not understand".
+fn voice_log(app: &AppHandle) -> Option<std::fs::File> {
+    let dir = app.path().app_log_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("voice.log"))
+        .ok()
+}
+
+fn log_line(log: &mut Option<std::fs::File>, started: Instant, line: &str) {
+    if let Some(f) = log {
+        let _ = writeln!(f, "{:>6} ms  {line}", started.elapsed().as_millis());
+    }
 }
 
 /// A test audio file (MYDIVE_VOICE_FILE) already gave a command: it does not play again, or
@@ -341,16 +368,30 @@ impl Ears {
         let from_file = file.is_some();
         std::thread::spawn(move || {
             let started = Instant::now();
+            // Whether the microphone is open, and whether the helper said it is busy first (the
+            // speech model downloading): until one of them, OPEN_LIMIT runs.
+            let opened = Arc::new(AtomicBool::new(false));
+            let busy = Arc::new(AtomicBool::new(false));
+            let mut log = voice_log(&app);
+            log_line(&mut log, started, &format!("listen {purpose:?}"));
             let wake = Arc::new(Mutex::new(Wake::default()));
             // In always mode, when the words being spoken last changed: a pause settles them.
             let changed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
             {
                 let (ears, app, wake, changed) =
                     (ears.clone(), app.clone(), wake.clone(), changed.clone());
+                let (opened, busy) = (opened.clone(), busy.clone());
                 std::thread::spawn(move || {
                     let mut armed = false;
                     while ears.current() == Some(id) {
                         std::thread::sleep(Duration::from_millis(200));
+                        if !opened.load(Ordering::SeqCst)
+                            && !busy.load(Ordering::SeqCst)
+                            && started.elapsed() >= OPEN_LIMIT
+                        {
+                            // The microphone never opened: the reader reports it.
+                            ears.end(id);
+                        }
                         match purpose {
                             Purpose::Hold if started.elapsed() >= HOLD_LIMIT => {
                                 if ears.cancel_listening(id) {
@@ -387,14 +428,20 @@ impl Ears {
             let mut command: Option<String> = None;
             let mut error = None;
             let mut ready = false;
+            let mut done = false;
+            let mut loudest: f32 = 0.0;
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
+                if !line.contains("\"level\"") {
+                    log_line(&mut log, started, &line);
+                }
                 let Ok(l) = serde_json::from_str::<Line>(&line) else {
                     continue;
                 };
                 match (l.kind.as_str(), purpose) {
                     ("ready", _) => {
                         ready = true;
+                        opened.store(true, Ordering::SeqCst);
                         let _ = app.emit("voice", Heard::Listening { purpose });
                     }
                     ("partial", Purpose::Hold) => {
@@ -445,13 +492,44 @@ impl Ears {
                         }
                     }
                     ("status", _) => {
+                        busy.store(true, Ordering::SeqCst);
                         let _ = app.emit("voice", Heard::Status { text: l.text });
                     }
+                    ("level", _) => {
+                        if let Ok(level) = l.text.parse::<f32>() {
+                            loudest = loudest.max(level);
+                            let _ = app.emit("voice", Heard::Level { level });
+                        }
+                    }
                     ("error", _) => error = Some(l.text),
-                    ("done", _) => break,
+                    ("done", _) => {
+                        done = true;
+                        break;
+                    }
                     _ => {}
                 }
             }
+            if !done && error.is_none() {
+                // Ended from here (STOP_GRACE, OPEN_LIMIT) or crashed.
+                error = Some(if ready {
+                    "the voice helper did not finish: what was heard is dropped".to_string()
+                } else {
+                    "the microphone did not open: is myDive allowed in System Settings, \
+                     Privacy & Security, Microphone?"
+                        .to_string()
+                });
+            } else if ready && loudest == 0.0 && error.is_none() && !from_file {
+                error = Some(
+                    "no sound came from the microphone: check the input in System \
+                              Settings, Sound"
+                        .to_string(),
+                );
+            }
+            log_line(
+                &mut log,
+                started,
+                &format!("end: done {done}, loudest {loudest:.2}, error {error:?}"),
+            );
             let mut now = ears.now.lock().unwrap();
             if now.as_ref().map(|l| l.id) != Some(id) {
                 // Cancelled: what was heard goes nowhere.
@@ -502,10 +580,24 @@ impl Ears {
         });
     }
 
-    /// Ends listening; what was said so far still comes out.
-    pub fn stop(&self) {
+    /// Ends listening; what was said so far still comes out, if the helper hands it over within
+    /// STOP_GRACE. Past it the helper is ended: the orb must not stay listening.
+    pub fn stop(self: &Arc<Self>) {
         if let Some(id) = self.current() {
             self.send(id, "stop");
+            let ears = self.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(STOP_GRACE);
+                ears.end(id);
+            });
+        }
+    }
+
+    /// Ends the helper of listening `id`, if it is still the one running, and lets its reader
+    /// finish (it reports what went wrong).
+    fn end(&self, id: u64) {
+        if let Some(l) = self.now.lock().unwrap().as_mut().filter(|l| l.id == id) {
+            let _ = l.child.kill();
         }
     }
 

@@ -7,6 +7,7 @@
 //   {"kind":"final","text":"..."}       a phrase, settled
 //   {"kind":"engine","text":"..."}      which recognizer runs ("speech it_IT", "dictation it_IT")
 //   {"kind":"status","text":"..."}      something to tell the user meanwhile (a model download)
+//   {"kind":"level","text":"0.42"}      how loud the input is, 0 to 1, about 12 times a second
 //   {"kind":"error","text":"..."}       nothing more will come
 //   {"kind":"done"}                     the last line, after "stop" or the end of a file
 //
@@ -20,13 +21,18 @@ import AVFoundation
 import Foundation
 import Speech
 
+/// Lines come from the audio thread (levels) and from the recognizer's task: one at a time.
+let printing = NSLock()
+
 func emit(_ kind: String, _ text: String? = nil) {
     var obj: [String: String] = ["kind": kind]
     if let text { obj["text"] = text }
     if let data = try? JSONSerialization.data(withJSONObject: obj),
        let line = String(data: data, encoding: .utf8) {
+        printing.lock()
         print(line)
         fflush(stdout)
+        printing.unlock()
     }
 }
 
@@ -49,25 +55,64 @@ while let a = args.next() {
     }
 }
 
-/// Resolves when stdin says "stop" or closes.
-/// Reads stdin until "stop" or its end. "flush" settles the phrase being spoken (it comes out as
-/// final) and listening goes on: always-listening myDive looks for its name in settled phrases,
-/// since a partial can drop it ("ma Dive apri" was "Dive apri" until it settled).
-func waitForStop(flush: @escaping () -> Void) async {
-    nonisolated(unsafe) let flush = flush
-    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+/// Commands on stdin, read from the start: "stop" (or stdin closing) ends listening, "flush"
+/// settles the phrase being spoken (it comes out as final) and listening goes on: always-listening
+/// myDive looks for its name in settled phrases, since a partial can drop it ("ma Dive apri" was
+/// "Dive apri" until it settled). A stop that comes before the microphone is open ends the helper
+/// at once: whatever it waits for (the microphone permission, the speech model) may never come,
+/// and the app must not stay listening, nor this process outlive it.
+final class Commands: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = false
+    private var stopped = false
+    private var onStop: CheckedContinuation<Void, Never>?
+    var onFlush: (() -> Void)?
+
+    func start() {
         Thread.detachNewThread {
             while let line = readLine() {
                 switch line.trimmingCharacters(in: .whitespaces) {
-                case "stop": c.resume(); return
-                case "flush": flush()
+                case "stop": self.stop(); return
+                case "flush": self.lock.withLock { self.onFlush }?()
                 default: break
                 }
             }
-            c.resume()
+            self.stop()
+        }
+    }
+
+    private func stop() {
+        emit("stage", "stop")
+        lock.lock()
+        if !open {
+            emit("done")
+            exit(0)
+        }
+        stopped = true
+        let c = onStop
+        onStop = nil
+        lock.unlock()
+        c?.resume()
+    }
+
+    /// From now on a stop lets what was heard come out.
+    func opened() { lock.withLock { open = true } }
+
+    func waitForStop() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if stopped {
+                lock.unlock()
+                c.resume()
+            } else {
+                onStop = c
+                lock.unlock()
+            }
         }
     }
 }
+let commands = Commands()
+commands.start()
 
 /// Converts whatever the source gives into the format the transcriber wants.
 final class Feeder {
@@ -80,7 +125,23 @@ final class Feeder {
         self.sink = sink
     }
 
+    var lastLevel = Date.distantPast
+
+    /// How loud the input is, from -60 dBFS (0) to 0 dBFS (1): the HUD shows it, so the user
+    /// sees whether the microphone hears them.
+    func meter(_ buffer: AVAudioPCMBuffer) {
+        guard Date().timeIntervalSince(lastLevel) >= 0.08,
+              let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+        lastLevel = Date()
+        var sum: Float = 0
+        for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+        let rms = (sum / Float(buffer.frameLength)).squareRoot()
+        let db = 20 * log10(max(rms, 1e-7))
+        emit("level", String(format: "%.2f", min(max((db + 60) / 60, 0), 1)))
+    }
+
     func feed(_ buffer: AVAudioPCMBuffer) {
+        meter(buffer)
         if buffer.format == target {
             sink.yield(AnalyzerInput(buffer: buffer))
             return
@@ -109,7 +170,12 @@ final class Feeder {
     }
 }
 
-let wanted = localeId.isEmpty ? Locale.current : Locale(identifier: localeId)
+// No --locale: the user's first preferred language. Not Locale.current, which takes its language
+// from this tool's own localizations (English only) and gave en_IT, heard as en_US, on an
+// Italian Mac.
+let wanted = Locale(identifier: localeId.isEmpty
+    ? (Locale.preferredLanguages.first ?? Locale.current.identifier)
+    : localeId)
 
 /// The recognizer: SpeechTranscriber where the Mac has it (the newer model, measured in
 /// experiments section 33), else DictationTranscriber, the dictation model, which also runs where
@@ -147,6 +213,7 @@ if await AssetInventory.status(forModules: [module]) != .installed,
         fail("The speech model for \(language) could not be downloaded: \(error.localizedDescription)")
     }
 }
+emit("stage", "starting the recognizer")
 let analyzer = SpeechAnalyzer(modules: [module])
 if !words.isEmpty {
     // Names the recognizer would not know, like myDive itself (the wake word).
@@ -176,14 +243,14 @@ let results = Task {
     }
 }
 do { try await analyzer.start(inputSequence: stream) } catch { fail("Speech recognition did not start: \(error.localizedDescription)") }
-// Commands on stdin are read from now on, while the audio plays.
-let stopped = Task { await waitForStop { Task { try? await analyzer.finalize(through: nil) } } }
+commands.onFlush = { Task { try? await analyzer.finalize(through: nil) } }
 
 if let file {
     // Tests: the file plays at its own pace, as if spoken, then listening waits for "stop".
     guard let audio = try? AVAudioFile(forReading: URL(fileURLWithPath: file)) else {
         fail("cannot read \(file)")
     }
+    commands.opened()
     emit("ready")
     let chunk = AVAudioFrameCount(audio.processingFormat.sampleRate / 10)
     while let buf = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: chunk),
@@ -191,8 +258,9 @@ if let file {
         feeder.feed(buf)
         try? await Task.sleep(nanoseconds: 100_000_000)
     }
-    await stopped.value
+    await commands.waitForStop()
 } else {
+    emit("stage", "asking for the microphone")
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
         fail("myDive may not use the microphone: allow it in System Settings > Privacy & Security > Microphone.")
     }
@@ -203,12 +271,14 @@ if let file {
     input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { buf, _ in feeder.feed(buf) }
     engine.prepare()
     do { try engine.start() } catch { fail("The microphone did not start: \(error.localizedDescription)") }
-    emit("ready")
-    await stopped.value
+    commands.opened()
+    emit("ready", inFormat.description)
+    await commands.waitForStop()
     engine.stop()
     input.removeTap(onBus: 0)
 }
 
+emit("stage", "finishing")
 sink.finish()
 try? await analyzer.finalizeAndFinishThroughEndOfInput()
 await results.value

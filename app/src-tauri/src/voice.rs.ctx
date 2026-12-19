@@ -2,6 +2,10 @@ purpose: "Voice mode: turns what the mydive-listen helper hears into tasks, whil
 
 tensions:
   - "The recognizer is a separate Swift process, not a crate: SpeechAnalyzer has no Objective-C API. It talks JSON lines on stdout and takes 'stop' and 'flush' on stdin; Tauri ships it as the mydive-listen sidecar. Before starting it the app checks for macOS 26 (MIN_MACOS) and says so: the app itself runs on 11.0, the helper does not, and it used to fail in silence"
+  - "With no language set the helper takes the user's first preferred language, not Locale.current: the helper has only English strings, so Locale.current was en_IT on an Italian Mac and Italian speech was heard as English (2026-12-19, the developer's Mac)"
+  - "Listening always ends: the helper reads stdin from its first line and quits on a stop that comes before the microphone is open (the permission or the speech model may never come), the app ends a helper that has not opened the microphone in OPEN_LIMIT or has not finished STOP_GRACE after a stop, and says why. A helper stuck before the microphone opened kept the orb listening forever and outlived the app (2026-12-19, the developer's Mac)"
+  - "Every helper line but the levels goes to Logs/org.mydive.desktop/voice.log with the loudest level: the only way to tell 'it does not hear me' from 'it hears and does not understand' on someone's Mac"
+  - "The orb's bars and the bubble's meter show the real input level (the helper's level lines, RMS from -60 to 0 dBFS), not an animation: the user must see whether the microphone hears them"
   - "The helper uses SpeechTranscriber where the Mac has it and DictationTranscriber where it does not: SpeechTranscriber.isAvailable is false in the Tart VMs, and the dictation model is what the VM tests run on"
   - "Always mode decides only on settled phrases, never on partial results: Italian dictation heard 'ma Dive apri…' as 'Dive apri…' until the phrase settled. After SILENCE without new words the app sends 'flush'. Anything that is not a command is forgotten at once, so the words heard never pile up"
   - "The wake word counts only at the start of a settled phrase (Wake): anywhere in it, 'Stocks may dive…', 'My dive computer…' or someone talking about myDive started tasks. Speak after a pause: chatter and the command in one breath settle as one phrase and nothing runs. A bare 'myDive' makes the next phrase the command for WAKE_WINDOW (6 s), then is forgotten"
@@ -21,6 +25,12 @@ conceptualTests:
         expect: "the orb turns red and shows the words while they are spoken; on release the task runs and Calculator shows 69104"
       - action: "hold right Option and type ò (an @ on an Italian keyboard), then release"
         expect: "@ is typed; nothing runs"
+  - name: "Click to talk"
+    steps:
+      - action: "voice set to hold; click the orb once, say 'apri la calcolatrice e calcola 12 per 7', click the orb again"
+        expect: "the first click turns the orb red at once and the bubble's meter moves with the voice; the second click runs the task and Calculator shows 84"
+      - action: "click the orb, say something, click 'Type instead'"
+        expect: "nothing runs; the typing bubble opens"
   - name: "Always listening ignores other talk"
     steps:
       - action: "voice set to always; say 'che bella giornata oggi', pause, then 'myDive, apri la calcolatrice e calcola 12 per 7'"
