@@ -59,7 +59,9 @@ struct AppState {
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
-/// waits for `confirm_response` (60 s, then no) and shrinks back (`confirm-done`).
+/// waits for `confirm_response` and shrinks back (`confirm-done`). An action waits 60 s, then
+/// no; a pause (the user took the mouse) waits 10 minutes, since the user is busy elsewhere.
+/// The kill switch and the stop answer no.
 struct HudConfirmer {
     app: AppHandle,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
@@ -69,6 +71,8 @@ struct HudConfirmer {
 #[derive(Clone, Serialize)]
 struct ConfirmRequest {
     id: u64,
+    /// "action" (allow or deny `what`) or "resume" (go on after a pause).
+    kind: &'static str,
     what: String,
 }
 
@@ -77,8 +81,8 @@ struct ConfirmDone {
     allow: bool,
 }
 
-impl Confirmer for HudConfirmer {
-    fn confirm(&self, what: &str) -> bool {
+impl HudConfirmer {
+    fn request(&self, kind: &'static str, what: &str, wait: Duration) -> bool {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
@@ -89,14 +93,25 @@ impl Confirmer for HudConfirmer {
             "confirm-request",
             ConfirmRequest {
                 id,
+                kind,
                 what: what.to_string(),
             },
         );
-        let allow = rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
+        let allow = rx.recv_timeout(wait).unwrap_or(false);
         self.confirms.lock().unwrap().remove(&id);
         state.hud_asking.store(false, Ordering::SeqCst);
         let _ = self.app.emit("confirm-done", ConfirmDone { allow });
         allow
+    }
+}
+
+impl Confirmer for HudConfirmer {
+    fn confirm(&self, what: &str) -> bool {
+        self.request("action", what, Duration::from_secs(60))
+    }
+
+    fn resume(&self, cause: &str) -> bool {
+        self.request("resume", cause, Duration::from_secs(600))
     }
 }
 
@@ -455,6 +470,10 @@ fn recent_runs(state: State<AppState>) -> CmdResult<Vec<RunRow>> {
 #[tauri::command]
 fn stop_task(state: State<AppState>) {
     state.stop.store(true, Ordering::Relaxed);
+    // A question that is up (a pause asking whether to go on) is answered no.
+    for (_, tx) in state.confirms.lock().unwrap().drain() {
+        let _ = tx.send(false);
+    }
 }
 
 #[tauri::command]

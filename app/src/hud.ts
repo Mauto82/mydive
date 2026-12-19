@@ -403,11 +403,18 @@ onAgentEvent((e) => {
   }
 });
 
+// A pause (the user took the mouse) asks in the same bubble, in its own words: go on or stop.
 onConfirmRequest((r) => {
   pending = r.id;
-  $("confirm-what").textContent = r.what;
+  const resume = r.kind === "resume";
+  $("confirm-lead").textContent = t(resume ? "resume.text" : "confirm.text");
+  $("confirm-what").textContent = resume ? "" : r.what;
+  $("confirm-what").hidden = resume;
+  $("allow").textContent = t(resume ? "resume.go" : "confirm.allow");
+  $("deny").textContent = t(resume ? "resume.stop" : "confirm.deny");
   only(bubble);
-  show("ask", t("confirm.state", { what: r.what }));
+  if (resume) show("pause", t("resume.state"));
+  else show("ask", t("confirm.state", { what: r.what }));
 });
 onConfirmDone((r) => {
   pending = null;
