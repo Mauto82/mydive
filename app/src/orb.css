@@ -58,6 +58,9 @@
 .orb.s-listen .ripple.r2 { animation-delay: 0.75s; }
 .orb .bar { transform-box: fill-box; transform-origin: center; animation: orb-eq 0.9s ease-in-out infinite; }
 .orb .bar:nth-child(2) { animation-delay: 0.15s; }
+/* Once the microphone's level comes in, the bars follow it instead of a canned beat. */
+.orb.metered .bar { animation: none; transform: scaleY(calc(0.2 + var(--lvl, 0) * 0.8)); transition: transform 80ms linear; }
+.orb.metered .bar:nth-child(2) { transform: scaleY(calc(0.2 + var(--lvl, 0) * 0.95)); }
 .orb .live { animation: orb-live 1.2s ease-in-out infinite; }
 /* At rest the icon says how to give a task: keyboard, a mic to hold, or a red mic always on. */
 .orb .l-idle svg { display: none; }

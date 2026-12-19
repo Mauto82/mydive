@@ -30,6 +30,7 @@ export type Heard =
   | { kind: "countdown"; text: string; ms: number }
   | { kind: "run"; text: string }
   | { kind: "status"; text: string }
+  | { kind: "level"; level: number }
   | { kind: "off" }
   | { kind: "error"; text: string };
 
@@ -90,7 +91,11 @@ export const api = {
   showSettings: () => invoke<void>("show_settings"),
   voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),
   voiceCancel: () => invoke<void>("voice_cancel"),
-  hudSize: (width: number, height: number, focus = false) => invoke<void>("hud_size", { width, height, focus }),
+  voiceDrop: () => invoke<void>("voice_drop"),
+  hudDrag: () => invoke<void>("hud_drag"),
+  hudSide: () => invoke<HudSide>("hud_side"),
+  hudShows: (rects: [number, number, number, number][], focus = false) =>
+    invoke<void>("hud_shows", { rects, focus }),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
 };
 
@@ -100,6 +105,10 @@ export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
   listen<Finished>("agent-finished", (e) => f(e.payload));
 export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
   listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
+/** Which way the HUD opens from the orb: toward the middle of the screen (lib.rs place_hud). */
+export type HudSide = { left: boolean; up: boolean };
+export const onHudSide = (f: (s: HudSide) => void): Promise<UnlistenFn> =>
+  listen<HudSide>("hud-side", (e) => f(e.payload));
 export const onHeard = (f: (h: Heard) => void): Promise<UnlistenFn> =>
   listen<Heard>("voice", (e) => f(e.payload));
 export const onSettingsSaved = (f: (s: Settings) => void): Promise<UnlistenFn> =>

@@ -33,6 +33,7 @@
         "shadow": false,
         "acceptFirstMouse": true,
         "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
         "decorations": false,
         "resizable": false,
         "skipTaskbar": true,
