@@ -39,6 +39,12 @@ enum Cmd {
     Doctor {
         #[arg(long, default_value = DEFAULT_HOST)]
         ollama_host: String,
+        /// Keep this app out of the screenshots too (repeatable), as run and mcp do.
+        #[arg(long = "hide-app", value_name = "APP")]
+        hide_apps: Vec<String>,
+        /// Save the last screenshot, as the model would get it, to this file.
+        #[arg(long)]
+        save: Option<PathBuf>,
     },
 }
 
@@ -88,6 +94,10 @@ struct RunArgs {
     confirm: Confirm,
     #[arg(long, value_enum, default_value = "batch")]
     takeover: Takeover,
+    /// Keep this app out of every screenshot (repeatable): "1Password", "Messages". The apps
+    /// running myDive are always left out.
+    #[arg(long = "hide-app", value_name = "APP")]
+    hide_apps: Vec<String>,
     #[arg(long)]
     allow_terminal: bool,
     /// Long edge of the screenshots sent to the model.
@@ -129,11 +139,15 @@ struct McpArgs {
     /// `off`: never stop when the mouse moves (strict and batch are the same here).
     #[arg(long, value_enum, default_value = "batch")]
     takeover: Takeover,
+    /// Keep this app out of every screenshot (repeatable): "1Password", "Messages". The apps
+    /// running myDive are always left out.
+    #[arg(long = "hide-app", value_name = "APP")]
+    hide_apps: Vec<String>,
     #[arg(long)]
     allow_terminal: bool,
     #[arg(long, default_value_t = 1280)]
     max_edge: u32,
-    /// Screenshot encoding (png or jpeg). Default: the one set in the mydive app, else png.
+    /// Screenshot encoding (png or jpeg). Default: the one set in the myDive app, else jpeg.
     #[arg(long)]
     image_format: Option<ImageFormat>,
     /// Action tools return text only; the client asks for screenshots itself.
@@ -149,7 +163,11 @@ fn main() -> ExitCode {
     let out = match cli.cmd {
         Cmd::Run(args) => run(args),
         Cmd::Mcp(args) => mcp(args).map(|_| true),
-        Cmd::Doctor { ollama_host } => doctor(&ollama_host).map(|_| true),
+        Cmd::Doctor {
+            ollama_host,
+            hide_apps,
+            save,
+        } => doctor(&ollama_host, &hide_apps, save.as_deref()).map(|_| true),
     };
     match out {
         Ok(true) => ExitCode::SUCCESS,
@@ -197,7 +215,7 @@ fn run(a: RunArgs) -> Result<bool> {
         );
     }
     let mut provider = provider(&a)?;
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&a.hide_apps));
     let screen = Screen::new(platform.clone(), a.max_edge)?.with_format(a.image_format);
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
@@ -395,7 +413,7 @@ fn mcp(a: McpArgs) -> Result<()> {
         },
         delegate,
     };
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&a.hide_apps));
     let server = MydiveServer::new(platform, confirmer, cfg)?;
     eprintln!(
         "mydive mcp on stdio (do_task: {}, confirm: {:?})",
@@ -416,7 +434,7 @@ fn short(s: &str, n: usize) -> String {
     mydive_core::action::truncate(s, n)
 }
 
-fn doctor(ollama_host: &str) -> Result<()> {
+fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path>) -> Result<()> {
     let p = permissions();
     let mark = |ok: bool| if ok { "ok" } else { "MISSING" };
     println!("accessibility (input):          {}", mark(p.accessibility));
@@ -429,7 +447,7 @@ fn doctor(ollama_host: &str) -> Result<()> {
             "  grant them in System Settings > Privacy & Security to the app that runs myDive (your terminal), then restart it"
         );
     }
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new());
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(hide_apps));
     let screen = Screen::new(platform.clone(), 1280)?;
     println!(
         "display: {:.0}x{:.0} points, model sees {}x{}",
@@ -452,6 +470,9 @@ fn doctor(ollama_host: &str) -> Result<()> {
                 let shot = screen.capture()?;
                 times.push(t0.elapsed().as_secs_f64() * 1000.0);
                 size = shot.data.len();
+                if let Some(path) = save {
+                    std::fs::write(path.with_extension(format.ext()), &*shot.data)?;
+                }
             }
             times.sort_by(f64::total_cmp);
             println!(

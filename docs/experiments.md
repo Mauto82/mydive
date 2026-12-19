@@ -916,6 +916,47 @@ click, because the menu is gone after it. Menu clicks are a few per task at most
 small. An MCP test times a click on a menu item against a plain one and fails without the pause.
 Preview's Rotate Right was not replayed; it hung the same way in section 30.
 
+### 32. Screenshots without the app running myDive, and the hard suite with the new defaults
+
+Borrowed from DeskDive and Freefall, which keep their own windows and chosen apps out of what the
+model sees. Until now the model got the whole screen: myDive's own window and HUD, and the terminal
+or Claude app that started it, with the user's chat or shell history in plain view. The prompt only
+told the model to ignore them.
+
+**Change.** The capture composes the windows on screen minus those of the apps running myDive
+(`host_apps`) and of the apps the user names with `--hide-app` (run, mcp, doctor), so whatever is
+behind them shows instead. When none of them has a window on screen, the plain capture runs as
+before, which is the case in the eval VMs. `mydive doctor --save shot` writes a screenshot as the
+model would get it.
+
+**Checked in a disposable VM**, with screenshots in `mydive-media/screens/hidden-apps/`:
+
+- `--hide-app Terminal --hide-app Calculator`: both windows were gone. The VM's Terminal, which
+  every eval screenshot shows with its shell history and a `Password:` prompt, was replaced by
+  the desktop widgets behind it. The capture took 53 ms against 64 ms (JPEG, median of 5).
+- The host case: myDive started from a shell inside a copy of TextEdit that had a document open.
+  Seen from outside, the screenshot had TextEdit's windows; from inside, with no option, they
+  were left out. The real hosts (Terminal, the Claude app, myDive.app) could not be tried this way
+  in the VM, because only the guest agent there holds the Screen Recording permission.
+
+Hidden apps are still guarded: a click where a host window really is gets "Blocked" as before.
+
+**Hard suite** with everything since section 21 (JPEG, the title rule, "myDive", the pause after
+menu clicks, the new capture), glm-5.4, 2 passes:
+
+| | Succeeded | Median s/task | Median steps | Input tokens | Model latency per step |
+|---|---|---|---|---|---|
+| Hard, section 21 | 16/16 | 24.6 | 9.5 | 352k | – |
+| **Hard, now** | 14/16 | 25.4 | 9 | 470k (368k without the step-cap run) | 970 ms |
+
+Neither failure comes from the changes:
+
+- finder-move-pdfs hit the 30-step cap once, which alone used 102k tokens. It failed the same
+  way twice in section 13.
+- textedit-replace once: the model typed "colour", Tab, "color" and Return while the find bar was
+  not yet focused. A stray "color" line went into the document, the model saved it, and
+  verification read the text as right.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

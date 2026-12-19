@@ -1,4 +1,4 @@
-purpose: "macOS Platform: xcap capture, CGEvent input, frontmost window owner from CGWindowList, window signature from Accessibility, NSPasteboard"
+purpose: "macOS Platform: screen capture without the host apps, CGEvent input, frontmost window owner from CGWindowList, window signature from Accessibility, NSPasteboard"
 
 tensions:
   - "Key combos set every modifier flag on every event; arrows also carry the fn and numeric-pad flags. Posting modifiers as separate events and letting the system merge them lost shift in shift+Down and typed cmd+v as v (spike)"
@@ -8,6 +8,7 @@ tensions:
   - "focused_text reads the system-wide AXFocusedUIElement (value and AXSelectedTextRange), not the front app's: the Save panel runs in another process"
   - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
   - "opens_at and selection_opens read the AXURL of an item (Finder hands out file reference URLs, turned into paths) and ask Launch Services for its default app; an .app is its own. Only small item containers (group, cell, row, Dock item) are searched, so an empty spot in a folder does not name a file in it. active_app is NSWorkspace's frontmost application, the one that gets the keys. keyboard_panel is a Spotlight window on screen above layer 0: system-wide AXFocusedApplication fails under tart exec, the window list does not"
+  - "capture leaves out the windows of the apps running myDive (host_apps, read once) and of the apps the user hides (--hide-app): it composes the on-screen windows minus theirs (CGWindowListCreateImageFromArray), so what was behind them shows. The model does not need its own chat or shell, and they can hold secrets. When none of them has a window on screen the plain capture runs (xcap). Hidden apps stay clickable: the executor still guards the hosts, and a hidden app the user chose is only out of sight"
   - "host_apps walks the parent processes for .app bundles and adds myDive's own executable, so a development build outside a bundle is protected too"
   - "Permissions belong to the responsible process: the terminal for the CLI, myDive.app for the app, tart-guest-agent in the eval VMs"
   - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (myDive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"
