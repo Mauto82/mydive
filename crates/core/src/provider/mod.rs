@@ -2,8 +2,10 @@
 //!
 //! - [`ollama::OllamaProvider`]: Ollama's `/api/chat` (local models or Ollama cloud), JSON
 //!   constrained by a schema.
-//! - [`openai::OpenAiProvider`]: OpenAI-compatible chat completions (OpenRouter, LM Studio,
-//!   vLLM...), same JSON protocol.
+//! - [`openai::OpenAiProvider`]: OpenAI-compatible chat completions (OpenRouter, Google Gemini,
+//!   LM Studio, vLLM...), same JSON protocol.
+//! - [`anthropic::AnthropicProvider`]: Claude through the Messages API with an API key, same
+//!   JSON protocol through structured outputs.
 //!
 //! Both speak the protocol in [`json_protocol`]; a provider with a native computer-use tool
 //! (Claude) maps that tool's actions onto the same [`crate::Action`] type.
@@ -16,6 +18,7 @@ use serde::Serialize;
 use crate::action::{ActionResult, PlannedAction};
 use crate::screen::Shot;
 
+pub mod anthropic;
 pub mod json_protocol;
 pub mod ollama;
 pub mod openai;

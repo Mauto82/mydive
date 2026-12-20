@@ -14,8 +14,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 use mydive_core::executor::{
     ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
 };
+use mydive_core::provider::anthropic::{self, AnthropicConfig, AnthropicProvider};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
-use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::provider::openai::{GEMINI_DEFAULT_MODEL, OpenAiConfig, OpenAiProvider};
+
+/// --model's default: the best model in the spike's measurements, through Ollama.
+const DEFAULT_MODEL: &str = "glm-5.4:cloud";
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
 use mydive_macos::{DialogConfirmer, MacPlatform, permissions};
@@ -54,6 +58,10 @@ enum ProviderKind {
     Openrouter,
     /// Any OpenAI-compatible server (--base-url, key in OPENAI_API_KEY if needed).
     Openai,
+    /// Claude through Anthropic's API (key in ANTHROPIC_API_KEY).
+    Anthropic,
+    /// Gemini through Google's API (key in GEMINI_API_KEY).
+    Google,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -75,7 +83,7 @@ struct RunArgs {
     task: String,
     #[arg(long, value_enum, default_value = "ollama")]
     provider: ProviderKind,
-    #[arg(long, default_value = "glm-5.4:cloud")]
+    #[arg(long, default_value = DEFAULT_MODEL)]
     model: String,
     #[arg(long, default_value = DEFAULT_HOST)]
     ollama_host: String,
@@ -187,6 +195,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// --model left at its default (an Ollama model) means the provider's own default.
+fn own_model<'a>(model: &'a str, default: &'a str) -> &'a str {
+    if model == DEFAULT_MODEL {
+        default
+    } else {
+        model
+    }
+}
+
 fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
     Ok(match a.provider {
         ProviderKind::Ollama => {
@@ -198,6 +215,20 @@ fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
             let key = std::env::var("OPENROUTER_API_KEY").context("set OPENROUTER_API_KEY")?;
             Box::new(OpenAiProvider::new(OpenAiConfig::openrouter(
                 &a.model, key, a.eu,
+            ))?)
+        }
+        ProviderKind::Anthropic => {
+            let key = std::env::var("ANTHROPIC_API_KEY").context("set ANTHROPIC_API_KEY")?;
+            Box::new(AnthropicProvider::new(AnthropicConfig::new(
+                own_model(&a.model, anthropic::DEFAULT_MODEL),
+                key,
+            ))?)
+        }
+        ProviderKind::Google => {
+            let key = std::env::var("GEMINI_API_KEY").context("set GEMINI_API_KEY")?;
+            Box::new(OpenAiProvider::new(OpenAiConfig::gemini(
+                own_model(&a.model, GEMINI_DEFAULT_MODEL),
+                key,
             ))?)
         }
         ProviderKind::Openai => {
@@ -369,6 +400,8 @@ fn mcp_settings(a: &McpArgs) -> Settings {
             ProviderKind::Ollama => StoreKind::Ollama,
             ProviderKind::Openrouter => StoreKind::Openrouter,
             ProviderKind::Openai => StoreKind::OpenaiCompat,
+            ProviderKind::Anthropic => StoreKind::Anthropic,
+            ProviderKind::Google => StoreKind::Google,
         };
     }
     if let Some(m) = &a.model {
@@ -376,6 +409,8 @@ fn mcp_settings(a: &McpArgs) -> Settings {
             StoreKind::Ollama => s.ollama_model = m.clone(),
             StoreKind::Openrouter => s.openrouter_model = m.clone(),
             StoreKind::OpenaiCompat => s.openai_model = m.clone(),
+            StoreKind::Anthropic => s.anthropic_model = m.clone(),
+            StoreKind::Google => s.google_model = m.clone(),
         }
     }
     if let Some(h) = &a.ollama_host {
@@ -399,6 +434,8 @@ fn model_label(s: &Settings) -> String {
         StoreKind::Ollama => "ollama",
         StoreKind::Openrouter => "openrouter",
         StoreKind::OpenaiCompat => "openai",
+        StoreKind::Anthropic => "anthropic",
+        StoreKind::Google => "google",
     };
     format!("{provider}:{}", s.model())
 }

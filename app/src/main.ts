@@ -71,6 +71,8 @@ function readSettings(): Settings {
   s.openrouter_eu = (field("openrouter_eu") as HTMLInputElement).checked;
   s.openai_base_url = str("openai_base_url");
   s.openai_model = str("openai_model");
+  s.anthropic_model = str("anthropic_model");
+  s.google_model = str("google_model");
   s.verify = Number(str("verify"));
   s.confirm = str("confirm") as Settings["confirm"];
   s.max_steps = Math.max(5, Math.min(100, Math.round(Number(str("max_steps"))) || 30));
@@ -205,17 +207,30 @@ function showProviderFields() {
 }
 field("provider").addEventListener("change", showProviderFields);
 
+/** The keychain account of each provider's key, as the store names them. */
+const KEY_ACCOUNT: Record<Exclude<ProviderKind, "ollama">, string> = {
+  openrouter: "openrouter",
+  openai_compat: "openai-compat",
+  anthropic: "anthropic",
+  google: "google",
+};
+
 async function refreshKeyState() {
   const provider = field("provider").value as ProviderKind;
   if (provider === "ollama") return;
   const status = await api.keyStatus();
-  const account = provider === "openrouter" ? "openrouter" : "openai-compat";
+  const account = KEY_ACCOUNT[provider];
   $("key-state").textContent = status[account] ? t("set.keySaved") : t("set.keyNone");
 }
 
 async function showWhere(s: Settings) {
-  const model =
-    s.provider === "ollama" ? s.ollama_model : s.provider === "openrouter" ? s.openrouter_model : s.openai_model;
+  const model = {
+    ollama: s.ollama_model,
+    openrouter: s.openrouter_model,
+    openai_compat: s.openai_model,
+    anthropic: s.anthropic_model,
+    google: s.google_model,
+  }[s.provider];
   const text = t("set.where", { model: model || t("set.noModel"), where: said(await api.dataLocation(s)) });
   $("where").textContent = text;
   $("where-privacy").textContent = text;

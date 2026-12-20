@@ -467,12 +467,13 @@ onConfirmRequest((r) => {
   pending = r.id;
   shownAt = Date.now();
   const resume = r.kind === "resume";
-  const question = r.kind === "question";
+  const goOn = r.kind === "go_on";
+  const question = r.kind === "question" || goOn;
   $("confirm-lead").textContent = question ? said(r.what) : t(resume ? "resume.text" : "confirm.text");
   $("confirm-what").textContent = resume || question ? "" : r.what;
   $("confirm-what").hidden = resume || question;
-  $("allow").textContent = t(resume ? "resume.go" : "confirm.allow");
-  $("deny").textContent = t(resume ? "resume.stop" : "confirm.deny");
+  $("allow").textContent = t(resume ? "resume.go" : goOn ? "limit.go" : "confirm.allow");
+  $("deny").textContent = t(resume ? "resume.stop" : goOn ? "limit.stop" : "confirm.deny");
   only(bubble);
   if (resume) show("pause", t("resume.state"));
   else show("ask", question ? said(r.what) : t("confirm.state", { what: r.what }));

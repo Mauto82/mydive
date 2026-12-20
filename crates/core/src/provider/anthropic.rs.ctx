@@ -1,0 +1,17 @@
+purpose: "Claude through Anthropic's Messages API with the user's API key, speaking the same JSON protocol as every other provider"
+
+tensions:
+  - "Not Claude's native computer-use tool: the JSON protocol (json_protocol.rs) keeps one agent loop, one action type and one set of guards for every vendor. The reply is constrained with output_config.format (structured outputs), which needs additionalProperties false on every object, so the shared schema is closed here, not in json_protocol"
+  - "No temperature: API version 2026-10-21 refuses sampling parameters on every model, so the protocol's retry at 0.3 is not sent; the retry still drops the bad replies"
+  - "Thinking cannot be turned off on claude-opus-5-5, the default model; effort is set to medium explicitly and max_tokens is 16000 because thinking counts against it. Only text blocks are the reply; thinking and fallback blocks are left out"
+  - "fallbacks default with the server-side-fallback beta: when a safety classifier declines, the API runs the request again on another model instead of stopping the run. A decline that stands is stop_reason refusal and ends the run as Refusal"
+  - "Separate from the Claude driver (store Driver::Claude), which needs no key: there Claude Code or the Claude app plans and myDive only acts. This provider is for a user with an API key who wants myDive's own loop, the orb and the CLI on Claude"
+  - "Written and unit-tested without a key (December 2026): request and reply shapes follow Anthropic's documentation, not a live call. The first run with a key is still to do, and its numbers belong in docs/experiments.md"
+
+conceptualTests:
+  - name: "A request myDive sends"
+    steps:
+      - action: "the history is system, user, user, assistant"
+        expect: "system goes in its own field; the two user turns merge into one, so turns alternate user, assistant; no temperature in the body"
+      - action: "a reply with a thinking block and a text block, then one with stop_reason refusal"
+        expect: "the content is the text block only; the refusal is said as Claude declined, with the category when the API gives one"
