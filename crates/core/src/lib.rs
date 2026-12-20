@@ -15,7 +15,7 @@ pub mod run_lock;
 pub mod screen;
 
 pub use action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
-pub use agent::{Event, RunOptions, RunResult, RunStatus, run_task};
+pub use agent::{AtLimit, Event, RunOptions, RunResult, RunStatus, run_task};
 pub use executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 pub use platform::{Platform, WindowSig};
 pub use provider::{Decision, Provider, Usage};

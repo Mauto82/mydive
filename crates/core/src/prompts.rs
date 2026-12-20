@@ -125,6 +125,18 @@ static EXACT_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 
+const LIMIT_TEXT: &str = "\
+You have used every step allowed for this task, and your last planned actions were not run.
+Task: {task}
+Judge from the current screen whether the task is done. If every requirement is met, name the \
+evidence you can see for each and finish with your final answer. If not, say in one short \
+sentence what is still missing, then plan your next actions.";
+
+/// The question at the step limit, when the model judges whether it is done (RunOptions at_limit).
+pub fn limit_text(task: &str) -> String {
+    LIMIT_TEXT.replace("{task}", task)
+}
+
 /// The verification prompt. The character-by-character check only when the task quotes text:
 /// asked on every task it made the model re-check everything (+20% tokens in the spike).
 pub fn verify_text(task: &str) -> String {

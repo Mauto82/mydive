@@ -89,8 +89,19 @@
                 </select>
               </label>
               <label class="row">
-                <span class="label"><span data-i18n="set.steps">Step limit</span><small data-i18n="set.stepsWhy">a task stops after this many steps</small></span>
+                <span class="label"><span data-i18n="set.steps">Step limit</span><small data-i18n="set.stepsWhy">then myDive asks whether to go on</small></span>
                 <input name="max_steps" type="number" min="5" max="100" class="narrow" />
+              </label>
+              <label class="row">
+                <span class="label"><span data-i18n="set.atLimit">At the step limit</span><small data-i18n="set.atLimitWhy">who judges whether the task is done</small></span>
+                <select name="at_limit">
+                  <option value="user" data-i18n="set.atLimitUser">Ask me</option>
+                  <option value="model" data-i18n="set.atLimitModel">The model, then me</option>
+                </select>
+              </label>
+              <label class="row">
+                <span class="label"><span data-i18n="set.moreSteps">More steps</span><small data-i18n="set.moreStepsWhy">for each yes at the limit; 0 stops there</small></span>
+                <input name="more_steps" type="number" min="0" max="30" class="narrow" />
               </label>
             </div>
           </section>

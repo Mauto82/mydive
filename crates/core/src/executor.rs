@@ -321,6 +321,18 @@ impl Executor {
         !self.stopped()
     }
 
+    /// A question to the user in the middle of a run (going on past the step limit). A yes is an
+    /// answer, not a takeover, as after a pause.
+    pub fn ask_user(&mut self, question: &str) -> bool {
+        let before = self.keys_owner();
+        let yes = self.confirmer.ask(question);
+        if !yes || self.stopped() {
+            return false;
+        }
+        self.after_answer(before);
+        !self.stopped()
+    }
+
     /// Type in pieces, each Return on its own, and repeat the stop, takeover and host checks
     /// before every piece: a Return can bring another app to the front (Spotlight launching
     /// Terminal), and a long text must not outlast the user's move or the kill switch.

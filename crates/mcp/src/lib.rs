@@ -825,6 +825,8 @@ impl MydiveServer {
                 .as_ref()
                 .map(|root| root.join(run_dir_name())),
             instructions: self.cfg.run.instructions.clone(),
+            // A fixed limit: nobody to ask in the middle of a tool call.
+            ..RunOptions::default()
         };
         let mut on_event = |e: Event| {
             // A batch that went through adds nothing the next step does not say.

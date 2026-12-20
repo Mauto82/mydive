@@ -20,6 +20,8 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     openai_model: "",
     verify: 2,
     max_steps: 30,
+    more_steps: 10,
+    at_limit: "user",
     confirm: "risky",
     keep_run_logs: false,
     max_edge: 1280,

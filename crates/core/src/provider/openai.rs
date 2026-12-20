@@ -178,6 +178,10 @@ impl Provider for OpenAiProvider {
         self.agent.verify(task, shot)
     }
 
+    fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.agent.at_limit(task, shot)
+    }
+
     fn data_location(&self) -> String {
         if self.cfg.base_url.starts_with(OPENROUTER_EU) {
             "OpenRouter EU endpoint: processed and routed only within the EU/EEA, UK and Switzerland".into()

@@ -1362,6 +1362,32 @@ open_app), no shell in the VM, one run per task.
 The same tools pass every task with a stronger model. The gap in section 39 is the model's
 choice of actions, not what myDive lets it do.
 
+## 2026-12-20: going on past the step limit
+
+### 43. A question at the limit instead of a stop
+
+On the user's Mac a Blender task (model a dog) stopped at 30 steps unfinished. Now, in the app
+only, the run asks at the limit whether to go on, and a yes gives a few more steps (Settings:
+"More steps", 10 by default). Who judges first is a setting: the user, or the model, which looks
+at the screen and finishes if the task is done, and only otherwise lets the user be asked. The
+CLI, the evals and do_task keep a fixed limit. Checked in a disposable VM with glm-5.4 (cloud),
+the limit lowered to 2 steps and 3 more per yes:
+
+| Run | Judge | Result | Steps | Extensions |
+|---|---|---|---|---|
+| 12-line poem in TextEdit | user | done, no question: the model said done at the limit | 4 | 1 |
+| Four sums in Calculator, then TextEdit | user | asked; yes; asked again at 5, no answer in 2 min | 5 | 1 |
+| Same | model | the model judged it unfinished and named what was missing; asked; no | 2 | 0 |
+
+- The question shows the model's last words, so the user sees where it got to ("Calculator shows
+  12x7 = 84"). The model writes them in English even with the app in Italian.
+- In model mode the judge was honest: "the other three calculations and the TextEdit document
+  with the four results are still missing".
+- A done at the limit is not a question: it goes to the verification as usual.
+- Not measured: whether model judging ends runs early on tasks that are not done (no suite
+  reaches the limit). In the VM, myDive.app was started from the guest agent, since it has no
+  Accessibility grant of its own there and the takeover guard took its unmoved mouse for the user.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

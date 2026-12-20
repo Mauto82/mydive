@@ -90,6 +90,9 @@ pub trait Provider: Send {
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision>;
     /// The model said done: show it the current screen and ask it to check every requirement.
     fn verify(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
+    /// The run reached its step limit: show the model the current screen and ask whether the
+    /// task is done. Its last planned actions were not run.
+    fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
     /// Where the screenshots are processed, shown to the user (data residency).
     fn data_location(&self) -> String;
 }

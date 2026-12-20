@@ -28,6 +28,20 @@ pub struct RunOptions {
     pub log_dir: Option<PathBuf>,
     /// The user's own instructions (the active profile), sent with the task.
     pub instructions: Option<String>,
+    /// At the step limit, how many more steps a yes gives; 0 ends the run there (the CLI, the
+    /// evals and do_task keep a fixed limit).
+    pub more_steps: u32,
+    /// Who judges at the step limit whether the task is done.
+    pub at_limit: AtLimit,
+}
+
+/// At the step limit: the user is asked whether to go on, or the model first judges from the
+/// screen whether the task is done, and the user is asked only when it says no.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AtLimit {
+    #[default]
+    AskUser,
+    ModelJudges,
 }
 
 impl Default for RunOptions {
@@ -37,6 +51,8 @@ impl Default for RunOptions {
             verify: 2,
             log_dir: None,
             instructions: None,
+            more_steps: 0,
+            at_limit: AtLimit::AskUser,
         }
     }
 }
@@ -80,6 +96,8 @@ pub struct RunResult {
     pub json_retries: u32,
     /// Times the user took the mouse and then let the run go on.
     pub resumed: u32,
+    /// How many times the run went on past its step limit.
+    pub extended: u32,
     pub log_dir: Option<PathBuf>,
 }
 
@@ -139,6 +157,7 @@ pub fn run_task(
         action_errors: 0,
         json_retries: 0,
         resumed: 0,
+        extended: 0,
         log_dir: opts.log_dir.clone(),
     };
     let mut log = Log::open(opts.log_dir.as_ref());
@@ -189,9 +208,38 @@ fn run_loop(
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
     let mut checked = false;
 
-    for step in 1..=opts.max_steps {
+    let mut limit = opts.max_steps;
+    let mut step = 0;
+    loop {
+        step += 1;
         if ex.stopped() {
             return Err(End::Abort(Abort::Stopped));
+        }
+        if step > limit {
+            if opts.more_steps == 0 {
+                break;
+            }
+            if !decision.done && opts.at_limit == AtLimit::ModelJudges {
+                ex.settle();
+                let shot = ex.screen.capture_still(STILL_MAX)?;
+                res.capture_s += shot.capture_ms / 1000.0;
+                log.shot(&format!("step{step:02}.limit.png"), &shot);
+                account(res, &decision);
+                on_event(Event::Note {
+                    text: "step limit: is the task done?".into(),
+                });
+                decision = provider.at_limit(task, &shot)?;
+                // Its own check of the screen: a done here is final.
+                checked = decision.done;
+            }
+            // A done goes on to be checked and accepted; anything else needs the user's yes.
+            if !decision.done
+                && !ex.ask_user(&limit_question(limit, opts.more_steps, &decision.message))
+            {
+                break;
+            }
+            limit += opts.more_steps;
+            res.extended += 1;
         }
         res.steps = step;
         account(res, &decision);
@@ -333,6 +381,19 @@ fn run_loop(
     }
     res.status = RunStatus::MaxSteps;
     Ok(())
+}
+
+/// The question at the step limit; the model's last words say where it got to.
+fn limit_question(used: u32, more: u32, message: &str) -> String {
+    let last: String = message.trim().chars().take(300).collect();
+    let last = if last.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nLast step: {last}")
+    };
+    format!(
+        "myDive used its {used} steps and the task is not finished.{last}\n\nGo on for {more} more steps?"
+    )
 }
 
 fn account(res: &mut RunResult, d: &Decision) {

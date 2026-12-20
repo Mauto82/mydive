@@ -235,6 +235,9 @@ impl Provider for Script {
     fn verify(&mut self, _: &str, _: &Shot) -> Result<Decision> {
         Ok(decision(vec![], true, "Verified: TextEdit is open"))
     }
+    fn at_limit(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+        anyhow::bail!("do_task keeps a fixed step limit")
+    }
     fn data_location(&self) -> String {
         "this test".into()
     }
@@ -275,8 +278,7 @@ async fn setup(
         run: RunOptions {
             max_steps: 10,
             verify: 1,
-            log_dir: None,
-            instructions: None,
+            ..RunOptions::default()
         },
         delegate: delegate.map(|build| Delegate {
             label: "delegate-label".into(),

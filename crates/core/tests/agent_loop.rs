@@ -12,7 +12,7 @@ use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, T
 use mydive_core::platform::{Display, Platform, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
-use mydive_core::{Event, RunOptions, RunStatus, Screen, Shot, run_task};
+use mydive_core::{AtLimit, Event, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
 struct Fake {
@@ -219,6 +219,10 @@ impl Provider for Script {
         self.seen.lock().unwrap().push("verify".into());
         Ok(self.decisions.remove(0))
     }
+    fn at_limit(&mut self, _: &str, _: &Shot) -> Result<Decision> {
+        self.seen.lock().unwrap().push("at_limit".into());
+        Ok(self.decisions.remove(0))
+    }
     fn data_location(&self) -> String {
         "nowhere".into()
     }
@@ -260,16 +264,24 @@ fn run(
     verify: u32,
 ) -> (mydive_core::RunResult, Vec<String>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut p = Script {
+    let p = Script {
         decisions,
         seen: seen.clone(),
     };
     let opts = RunOptions {
         max_steps: 10,
         verify,
-        log_dir: None,
-        instructions: None,
+        ..RunOptions::default()
     };
+    run_opts(p, ex, opts, seen)
+}
+
+fn run_opts(
+    mut p: Script,
+    ex: &mut Executor,
+    opts: RunOptions,
+    seen: Arc<Mutex<Vec<String>>>,
+) -> (mydive_core::RunResult, Vec<String>) {
     let res = run_task("the task", &mut p, ex, &opts, &mut |_: Event| {});
     let seen = seen.lock().unwrap().clone();
     (res, seen)
@@ -766,6 +778,95 @@ fn max_steps() {
     let (res, _) = run((0..11).map(|_| wait()).collect(), &mut ex, 0);
     assert_eq!(res.status, RunStatus::MaxSteps);
     assert_eq!(res.steps, 10);
+}
+
+/// Answers questions from a list and records them.
+struct Answers(Mutex<Vec<bool>>, Mutex<Vec<String>>);
+impl Confirmer for Answers {
+    fn confirm(&self, _: &str) -> bool {
+        true
+    }
+    fn ask(&self, q: &str) -> bool {
+        self.1.lock().unwrap().push(q.into());
+        self.0.lock().unwrap().remove(0)
+    }
+}
+
+fn limited(
+    decisions: Vec<Decision>,
+    answers: Vec<bool>,
+    at_limit: AtLimit,
+) -> (mydive_core::RunResult, Vec<String>, Vec<String>) {
+    let confirmer = Arc::new(Answers(Mutex::new(answers), Mutex::new(vec![])));
+    let (_, mut ex, _) = setup_with(Fake::default(), ConfirmMode::None, confirmer.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let p = Script {
+        decisions,
+        seen: seen.clone(),
+    };
+    let opts = RunOptions {
+        max_steps: 3,
+        verify: 0,
+        more_steps: 2,
+        at_limit,
+        ..RunOptions::default()
+    };
+    let (res, seen) = run_opts(p, &mut ex, opts, seen);
+    let asked = confirmer.1.lock().unwrap().clone();
+    (res, seen, asked)
+}
+
+fn wait(msg: &str) -> Decision {
+    decide(vec![Action::Wait { secs: 0.0 }], false, msg)
+}
+
+#[test]
+fn at_the_limit_a_yes_gives_more_steps_and_a_no_ends_the_run() {
+    // 3 steps, then the user says yes (2 more), then no.
+    let (res, _, asked) = limited(
+        (0..6).map(|i| wait(&format!("adding leg {i}"))).collect(),
+        vec![true, false],
+        AtLimit::AskUser,
+    );
+    assert_eq!(res.status, RunStatus::MaxSteps);
+    assert_eq!(res.steps, 5);
+    assert_eq!(res.extended, 1);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(
+        asked[0],
+        "myDive used its 3 steps and the task is not finished.\n\nLast step: adding leg 3\n\nGo on for 2 more steps?"
+    );
+    assert!(asked[1].starts_with("myDive used its 5 steps"));
+}
+
+#[test]
+fn at_the_limit_a_done_needs_no_question() {
+    // The model says done right at the limit: the run ends as done, nobody is asked.
+    let mut d: Vec<Decision> = (0..3).map(|_| wait("")).collect();
+    d.push(decide(vec![], true, "the dog is modelled"));
+    let (res, _, asked) = limited(d, vec![], AtLimit::AskUser);
+    assert_eq!(res.status, RunStatus::Done);
+    assert!(asked.is_empty());
+}
+
+#[test]
+fn the_model_judges_first_and_asks_only_when_not_done() {
+    // It judges the task done: done, no question.
+    let mut d: Vec<Decision> = (0..4).map(|_| wait("")).collect();
+    d.push(decide(vec![], true, "every requirement is on screen"));
+    let (res, seen, asked) = limited(d, vec![], AtLimit::ModelJudges);
+    assert_eq!(res.status, RunStatus::Done);
+    assert_eq!(res.message, "every requirement is on screen");
+    assert!(seen.contains(&"at_limit".to_string()));
+    assert!(asked.is_empty());
+
+    // It judges it not done: the user is asked, with the judge's words, and says no.
+    let mut d: Vec<Decision> = (0..4).map(|_| wait("")).collect();
+    d.push(wait("the tail is missing"));
+    let (res, _, asked) = limited(d, vec![false], AtLimit::ModelJudges);
+    assert_eq!(res.status, RunStatus::MaxSteps);
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("Last step: the tail is missing"));
 }
 
 fn executor_with(

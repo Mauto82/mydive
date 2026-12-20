@@ -648,6 +648,11 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
                 log_dir,
                 instructions: Profiles::app()
                     .and_then(|ps| ps.instructions(settings.profile.as_deref())),
+                more_steps: settings.more_steps,
+                at_limit: match settings.at_limit {
+                    mydive_store::AtLimit::User => mydive_core::AtLimit::AskUser,
+                    mydive_store::AtLimit::Model => mydive_core::AtLimit::ModelJudges,
+                },
             };
             let emitter = app.clone();
             let mut on_event = move |e: Event| {

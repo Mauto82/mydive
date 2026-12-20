@@ -47,6 +47,16 @@ impl ProviderKind {
     }
 }
 
+/// At the step limit: the user is asked whether to go on (user), or the model first judges from
+/// the screen whether the task is done and the user is asked only when it says no (model). The
+/// user trusts some models with this and not others, so it is a choice, user by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AtLimit {
+    User,
+    Model,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confirm {
@@ -107,6 +117,10 @@ pub struct Settings {
     /// Checks of a "done" against a fresh screenshot before it is accepted.
     pub verify: u32,
     pub max_steps: u32,
+    /// At the step limit, how many more steps a yes gives; 0 ends the run there.
+    pub more_steps: u32,
+    /// At the step limit, who judges whether the task is done first.
+    pub at_limit: AtLimit,
     pub confirm: Confirm,
     /// Keep screenshots and steps of each run on disk (they show whatever was on screen).
     pub keep_run_logs: bool,
@@ -140,6 +154,8 @@ impl Default for Settings {
             openai_model: String::new(),
             verify: 2,
             max_steps: 30,
+            more_steps: 10,
+            at_limit: AtLimit::User,
             confirm: Confirm::Risky,
             keep_run_logs: false,
             max_edge: 1280,
