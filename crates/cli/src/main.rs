@@ -274,6 +274,7 @@ fn run(a: RunArgs) -> Result<bool> {
             }
             None => None,
         },
+        ..RunOptions::default()
     };
     let mut on_event = |e: Event| match e {
         Event::Started {
@@ -455,6 +456,7 @@ fn mcp(a: McpArgs) -> Result<()> {
             // do_task works like the app: with the profile active there.
             instructions: mydive_store::profiles::Profiles::app()
                 .and_then(|ps| ps.instructions(settings.profile.as_deref())),
+            ..RunOptions::default()
         },
         delegate,
     };

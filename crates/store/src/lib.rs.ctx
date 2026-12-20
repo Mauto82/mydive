@@ -1,6 +1,7 @@
 purpose: "Settings and run history in SQLite, API keys in the system keychain, and building the configured Provider"
 
 tensions:
+  - "more_steps and at_limit belong to the app only: the CLI, the evals and do_task keep a fixed step limit, since nobody is there to ask (or a yes from an eval's confirmer would never end the run). The user wanted small extensions (5-10 steps, not another 30) and to decide per model whether it may judge its own work (2026-12-20)"
   - "The programs allowed to use the Mac through the app's MCP socket are in the keychain (allowed_clients), not in the database: any program of the user can write the database, and adding itself to the list would skip the question the app asks"
   - "driver says whether the user also lets Claude plan the steps through myDive's MCP server (claude) or only myDive's agent with the provider set here (model); the orb always uses the provider. It defaults to auto, which only the settings window replaces (app drivers.rs); a database from before it existed reads as auto and gets a choice the next time the settings open"
   - "displays (all or main) is a setting the app, the CLI's MCP mode and do_task share; all is the default because with one display it changes nothing"

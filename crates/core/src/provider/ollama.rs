@@ -148,6 +148,10 @@ impl Provider for OllamaProvider {
         self.agent.verify(task, shot)
     }
 
+    fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.agent.at_limit(task, shot)
+    }
+
     fn data_location(&self) -> String {
         let local = ["127.0.0.1", "localhost", "[::1]"]
             .iter()

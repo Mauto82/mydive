@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::action::{
     Action, ActionResult, Button, Direction, PlannedAction, Point, SETTINGS_PANES,
 };
-use crate::prompts::{COMMON_RULES, opening, today, verify_text};
+use crate::prompts::{COMMON_RULES, limit_text, opening, today, verify_text};
 use crate::provider::{Decision, Stop, Usage};
 use crate::screen::Shot;
 
@@ -180,6 +180,11 @@ impl<T: Transport> JsonAgent<T> {
             format!("{}\nCurrent screen:", verify_text(task)),
             Some(shot),
         );
+        self.call(0)
+    }
+
+    pub fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
+        self.add_user(format!("{}\nCurrent screen:", limit_text(task)), Some(shot));
         self.call(0)
     }
 

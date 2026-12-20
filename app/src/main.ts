@@ -74,6 +74,9 @@ function readSettings(): Settings {
   s.verify = Number(str("verify"));
   s.confirm = str("confirm") as Settings["confirm"];
   s.max_steps = Math.max(5, Math.min(100, Math.round(Number(str("max_steps"))) || 30));
+  const more = Math.round(Number(str("more_steps")));
+  s.more_steps = Number.isFinite(more) ? Math.max(0, Math.min(30, more)) : 10;
+  s.at_limit = str("at_limit") as Settings["at_limit"];
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
   s.displays = str("displays") as Settings["displays"];
@@ -235,6 +238,7 @@ function save() {
       if (relabel) await relanguage();
       // The value kept, where the field was rounded or clamped (step limit).
       field("max_steps").value = String(next.max_steps);
+      field("more_steps").value = String(next.more_steps);
       state.textContent = t("set.saved");
       state.classList.remove("error");
       savedNote = window.setTimeout(() => (state.textContent = ""), 1500);

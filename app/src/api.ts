@@ -18,6 +18,9 @@ export interface Settings {
   openai_model: string;
   verify: number;
   max_steps: number;
+  /** At the step limit: more steps per yes (0 stops there), and who judges first. */
+  more_steps: number;
+  at_limit: "user" | "model";
   confirm: "risky" | "all";
   keep_run_logs: boolean;
   max_edge: number;

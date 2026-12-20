@@ -1,6 +1,7 @@
 purpose: "One protocol for every model without a native computer-use tool: one screenshot per turn, one JSON object back (observation, up to 5 actions, done, message), retries for broken JSON"
 
 tensions:
+  - "at_limit adds a user message after a reply whose actions were never run; the protocol has no tool calls to answer, so that is valid, and the limit prompt says the last actions were not run"
   - "A screenshot's note (the displays and where the mouse is, several displays only) goes in the same user message, right after Current screen:, so it travels with its image; the system prompt's size is the first screenshot's, and the note gives the size again when the displays change"
   - "start builds the first user message with prompts::opening: the local date, the active profile's instructions, then the task. The system prompt stays fixed, so it is the same for every user and every day"
   - "Only the latest image stays in the history: small context windows overflowed with every screenshot kept. The image keeps its format (Shot), so providers send the right MIME type"
