@@ -229,6 +229,26 @@ pub fn app_db_path() -> Option<PathBuf> {
     Some(base.join("org.mydive.desktop").join("mydive.db"))
 }
 
+/// The programs the user allowed to use the Mac through the myDive app's MCP socket (an .app
+/// path, or an executable when no app is behind them). In the keychain, not in the database: any
+/// program of the user can write the database, and adding itself here would skip the question.
+pub fn allowed_clients(keys: &dyn KeyStore) -> Vec<String> {
+    keys.get(CLIENTS_ACCOUNT)
+        .ok()
+        .flatten()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_allowed_clients(keys: &dyn KeyStore, clients: &[String]) -> Result<()> {
+    if clients.is_empty() {
+        return keys.delete(CLIENTS_ACCOUNT);
+    }
+    keys.set(CLIENTS_ACCOUNT, &serde_json::to_string(clients)?)
+}
+
+const CLIENTS_ACCOUNT: &str = "mcp-clients";
+
 /// API keys. [`Keychain`] in the app; tests use an in-memory store.
 pub trait KeyStore: Send + Sync {
     fn get(&self, account: &str) -> Result<Option<String>>;
@@ -439,6 +459,22 @@ mod tests {
             self.0.lock().unwrap().remove(a);
             Ok(())
         }
+    }
+
+    #[test]
+    fn allowed_clients_live_in_the_key_store() {
+        let keys = MemKeys(Mutex::new(HashMap::new()));
+        assert!(allowed_clients(&keys).is_empty());
+        save_allowed_clients(&keys, &["/Applications/Claude.app".into()]).unwrap();
+        assert_eq!(
+            allowed_clients(&keys),
+            vec!["/Applications/Claude.app".to_string()]
+        );
+        save_allowed_clients(&keys, &[]).unwrap();
+        assert!(keys.0.lock().unwrap().is_empty());
+        // Not JSON (written by something else): nobody is allowed.
+        keys.set(CLIENTS_ACCOUNT, "/tmp/evil").unwrap();
+        assert!(allowed_clients(&keys).is_empty());
     }
 
     #[test]

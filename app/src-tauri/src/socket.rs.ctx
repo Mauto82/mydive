@@ -1,0 +1,35 @@
+purpose: "myDive's MCP server inside the app: Claude's relay (mydive-app mcp) connects to a socket here, so the screen and the input use myDive.app's permissions, HUD and kill switch"
+
+tensions:
+  - "The app lends its Screen Recording and Accessibility to whoever connects, so the first connection of each program asks the user in the orb, naming the app behind it and its path. A yes is kept in the keychain (mydive_store allowed_clients, removable in Settings), never in the database any program of the user can write. A no is kept for that program until the app restarts and quiets every new program for 10 minutes, so new names cannot keep raising the question until a habitual click lands"
+  - "The program is found from the connection's peer pid, and its process chain from the kernel (mydive_macos ancestors: executable paths and parent pids), never from argv[0], which a process chooses, nor from anything the relay says. The nearest .app is the key (Terminal for Claude Code in a terminal, Claude for the Claude app), else the topmost executable"
+  - "Everything started from an allowed app counts as it, which the question says: allowing Terminal is as wide as giving Terminal the permissions itself, since any program of the user can run a script in Terminal, but narrower in what it does, because myDive's safety rules apply. A key with no app behind it (tmux, a shell under launchd) is shared by all that runs that way"
+  - "No myDive relay is ever the client, this copy of the app or another (a VM test ran one from /tmp and the orb asked whether myDive could use the Mac): what started it is. A chain with nothing else behind it is refused"
+  - "A connection question is asked only when the orb's bubble is free, and questions take turns there (lib.rs BUBBLE), so an answer always goes to the question shown; the HUD also ignores clicks in the first half second of a question"
+  - "Each connection gets its own server whose platform has the client's apps as hosts (MacPlatform with_hosts): their windows stay out of the screenshots and out of reach. All servers and the app's own run share one turn, so two never act at once"
+  - "The kill switch interrupts every live server and marks their programs: a new connection of a marked program starts paused, so reconnecting does not skip the question. Screenshots still work while paused: looking is not acting"
+  - "The socket is mcp.sock next to the settings database, mode 0600. Another copy of this app answering keeps it; anything else on it is replaced. The relay talks only to this same executable (lib.rs reach_app) and the bundle's relay never serves by itself, or a program starting it as its own process would get myDive.app's permissions with no question"
+  - "The server here has no do_task and the CLI's safety defaults (ask before risky actions, stop on a mouse move, no terminals); questions go to the HUD, never to a dialog the client could click"
+
+workflows:
+  connect: "relay connects → peer pid → process chain → Client (key, name, hosts) → allowed list, or a no from earlier, or ask in the orb → server with the client's hosts and the shared turn → serve until the client goes → drop it from the live list"
+
+conceptualTests:
+  - name: "Who is behind a connection"
+    steps:
+      - action: "the chain is the relay, claude, -zsh, login, Terminal.app's executable"
+        expect: "key /System/Applications/Utilities/Terminal.app, name Terminal, hosts that app"
+      - action: "the chain is the relay, Claude Helper inside Claude.app, Claude.app's executable"
+        expect: "key /Applications/Claude.app, name Claude"
+      - action: "the chain is the relay, /bin/sh, tart-guest-agent"
+        expect: "key the tart-guest-agent path, no hosts"
+      - action: "the relay is another copy of myDive, started by /bin/sh under tart-guest-agent"
+        expect: "key the tart-guest-agent path, no hosts"
+      - action: "the chain has only myDive's own binary"
+        expect: "no client: the connection is refused"
+  - name: "The user decides"
+    steps:
+      - action: "a program not on the list connects and the user answers Deny"
+        expect: "the connection closes; its next connection closes at once with no question"
+      - action: "a program connects and the user answers Allow"
+        expect: "it is served now and next time without a question, until removed in Settings"

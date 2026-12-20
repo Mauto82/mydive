@@ -102,3 +102,4 @@
 @media (prefers-reduced-motion: reduce) {
   .orb, .orb * { animation: none !important; transition: none !important; }
 }
+#confirm-lead { white-space: pre-line; }

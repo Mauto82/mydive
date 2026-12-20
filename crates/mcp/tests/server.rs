@@ -243,6 +243,7 @@ impl Provider for Script {
 struct Setup {
     fake: Arc<Fake>,
     answer: Arc<Answer>,
+    server: MydiveServer,
     client: RunningService<RoleClient, ()>,
 }
 
@@ -290,6 +291,7 @@ async fn setup(
         }),
     };
     let server = MydiveServer::new(fake.clone(), answer.clone(), cfg).unwrap();
+    let handle = server.clone();
     let (server_io, client_io) = tokio::io::duplex(1 << 22);
     tokio::spawn(async move {
         let running = server.serve(server_io).await.unwrap();
@@ -299,6 +301,7 @@ async fn setup(
     Setup {
         fake,
         answer,
+        server: handle,
         client,
     }
 }
@@ -618,6 +621,37 @@ async fn takeover_pauses_until_the_user_allows() {
     assert!(!is_error(&r), "{}", text(&r));
     assert!(s.fake.calls().contains(&"type hello".to_string()));
     // The pause is over: the next action does not ask again.
+    let r = call(&s, "press_key", json!({"keys": "Return"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_kill_switch_pauses_until_the_user_allows() {
+    let s = setup(Fake::default(), ConfirmMode::Risky, false, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    let before = s.fake.calls().len();
+    s.server.interrupt();
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(text(&r).starts_with("Paused"), "{}", text(&r));
+    let q = s.answer.last();
+    assert!(
+        q.starts_with("myDive stopped because you pressed ⌘⇧⎋"),
+        "{q}"
+    );
+    assert_eq!(
+        s.fake.calls().len(),
+        before,
+        "nothing ran after the kill switch"
+    );
+
+    // The user lets it go on: the action runs and the switch is spent.
+    let s = setup(Fake::default(), ConfirmMode::Risky, true, None).await;
+    call(&s, "open_app", json!({"name": "TextEdit"})).await;
+    s.server.interrupt();
+    let r = call(&s, "type_text", json!({"text": "hello"})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert!(s.fake.calls().contains(&"type hello".to_string()));
     let r = call(&s, "press_key", json!({"keys": "Return"})).await;
     assert!(!is_error(&r), "{}", text(&r));
     assert_eq!(s.answer.asked.load(Ordering::Relaxed), 1);

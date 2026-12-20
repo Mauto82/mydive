@@ -17,7 +17,7 @@ mydive-core.workspace = true
 mydive-macos.workspace = true
 mydive-store.workspace = true
 mydive-mcp.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "time", "io-util"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

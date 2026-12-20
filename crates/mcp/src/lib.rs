@@ -91,6 +91,12 @@ pub struct MydiveServer {
     cfg: Arc<Config>,
     desktop: Arc<Mutex<Desktop>>,
     stop: Arc<AtomicBool>,
+    /// Set by `interrupt` (the app's kill switch): the running action stops and the server
+    /// pauses until the user allows it to go on.
+    interrupted: Arc<AtomicBool>,
+    /// Held around every call. The app serves one server per client and gives them one turn,
+    /// so two clients never act at once.
+    turn: Arc<Mutex<()>>,
     ids: Arc<AtomicU64>,
     /// Without do_task when there is no delegate: `#[tool_handler]` must use this one, not a
     /// fresh `Self::tool_router()`.
@@ -251,6 +257,13 @@ impl Pause {
         }
     }
 
+    fn killed() -> Self {
+        Pause {
+            reason: "the user pressed the kill switch (⌘⇧⎋)".into(),
+            cause: "you pressed ⌘⇧⎋".into(),
+        }
+    }
+
     fn denied(why: &str) -> Self {
         let action = why.strip_prefix("the user did not allow: ").unwrap_or(why);
         Pause {
@@ -301,6 +314,8 @@ impl MydiveServer {
                 last_action: None,
             })),
             stop,
+            interrupted: Arc::new(AtomicBool::new(false)),
+            turn: Arc::new(Mutex::new(())),
             ids: Arc::new(AtomicU64::new(1)),
             tool_router,
         })
@@ -311,6 +326,30 @@ impl MydiveServer {
         let service = self.serve(rmcp::transport::stdio()).await?;
         service.waiting().await?;
         Ok(())
+    }
+
+    /// Serve on any byte stream (the myDive app's socket) until the client disconnects.
+    pub async fn serve_io<R, W>(self, read: R, write: W) -> anyhow::Result<()>
+    where
+        R: tokio::io::AsyncRead + Send + Unpin + 'static,
+        W: tokio::io::AsyncWrite + Send + Unpin + 'static,
+    {
+        let service = self.serve((read, write)).await?;
+        service.waiting().await?;
+        Ok(())
+    }
+
+    /// Take turns with other servers: a call waits while one of theirs runs.
+    pub fn sharing_turn(mut self, turn: Arc<Mutex<()>>) -> Self {
+        self.turn = turn;
+        self
+    }
+
+    /// The kill switch: the running action stops before its next event, and every later action
+    /// first asks the user whether to go on.
+    pub fn interrupt(&self) {
+        self.interrupted.store(true, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
     }
 
     #[tool(
@@ -504,6 +543,8 @@ impl MydiveServer {
     {
         let desktop = self.desktop.clone();
         let stop = self.stop.clone();
+        let turn = self.turn.clone();
+        let interrupted = self.interrupted.clone();
         // The stop flag is shared by every call: only the call that holds the desktop may set it,
         // or cancelling a call still queued for the lock would stop the one running.
         let owns = Arc::new(AtomicBool::new(false));
@@ -519,11 +560,17 @@ impl MydiveServer {
             }
         });
         let out = tokio::task::spawn_blocking(move || {
+            let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
             // owns before reading the token: a cancel that lands in between is seen by the
             // watcher or by this read.
             owns.store(true, Ordering::SeqCst);
             stop.store(ct.is_cancelled(), Ordering::SeqCst);
+            // The kill switch was pressed between calls. Read after the stop flag is reset, so a
+            // press that lands in between keeps its stop and pauses the next call.
+            if interrupted.swap(false, Ordering::SeqCst) {
+                d.paused = Some(Pause::killed());
+            }
             let out = f(&mut d);
             owns.store(false, Ordering::SeqCst);
             out
@@ -679,6 +726,12 @@ impl MydiveServer {
                 error_result(format!(
                     "Refused: {why}. Do not try it another way; ask the user. Further actions wait for the user's permission."
                 ))
+            }
+            Abort::Stopped if self.interrupted.swap(false, Ordering::SeqCst) => {
+                d.paused = Some(Pause::killed());
+                error_result(
+                    "Stopped: the user pressed the kill switch (⌘⇧⎋). Do not continue on this desktop; ask the user.",
+                )
             }
             Abort::Stopped => error_result("Cancelled."),
         }

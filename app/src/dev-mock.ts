@@ -72,6 +72,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     ],
     data_location: "Ollama cloud (ollama.com servers): screenshots leave this computer",
     key_status: {},
+    list_clients: [["Terminal", "/System/Applications/Utilities/Terminal.app"]],
     detect_drivers: {
       ollama: { installed: true, running: true },
       claude_code: { installed: true, link: "other", other: "tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp'" },

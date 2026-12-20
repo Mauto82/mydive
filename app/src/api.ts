@@ -93,8 +93,9 @@ export interface Finished {
 
 export interface ConfirmRequest {
   id: number;
-  /** "action": allow or deny `what`; "resume": go on after the user took the mouse. */
-  kind: "action" | "resume";
+  /** "action": allow or deny `what`; "resume": go on after the user took the mouse;
+   *  "question": `what` is the whole question (a program asking to use the Mac, a pause). */
+  kind: "action" | "resume" | "question";
   what: string;
 }
 
@@ -139,6 +140,9 @@ export const api = {
   exportProfile: (file: string) => invoke<string>("export_profile", { file }),
   detectDrivers: () => invoke<Drivers>("detect_drivers"),
   connectClaude: (target: "code" | "app") => invoke<void>("connect_claude", { target }),
+  /** The programs allowed to use the Mac through myDive: [name, path]. */
+  listClients: () => invoke<[string, string][]>("list_clients"),
+  forgetClient: (path: string) => invoke<void>("forget_client", { path }),
 };
 
 export const onAgentEvent = (f: (e: AgentEvent) => void): Promise<UnlistenFn> =>

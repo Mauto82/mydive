@@ -19,16 +19,18 @@ use mydive_macos::{
 };
 use mydive_store::profiles::{Profile, ProfileEntry, Profiles};
 use mydive_store::{
-    Confirm, Driver, HudPosition, KeyStore, Keychain, Language, ProviderKind, RunRow, Settings,
-    Store, Voice,
+    Confirm, HudPosition, KeyStore, Keychain, Language, ProviderKind, RunRow, Settings, Store,
+    Voice,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tokio::io::AsyncWriteExt;
 
 mod drivers;
+mod socket;
 mod voice;
 
 type CmdResult<T> = Result<T, String>;
@@ -57,6 +59,8 @@ struct AppState {
     hud_acting: AtomicBool,
     hud_asking: AtomicBool,
     hud_takes_clicks: AtomicBool,
+    /// Programs using the Mac through the app's MCP socket (socket.rs).
+    clients: socket::Clients,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -66,13 +70,19 @@ struct AppState {
 struct HudConfirmer {
     app: AppHandle,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
-    next: AtomicU64,
 }
+
+/// Question ids, unique across confirmers: a run and the socket's clients may ask at once.
+static NEXT_QUESTION: AtomicU64 = AtomicU64::new(1);
+
+/// The HUD has one bubble: questions take turns, so an answer always goes to the question shown.
+static BUBBLE: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Serialize)]
 struct ConfirmRequest {
     id: u64,
-    /// "action" (allow or deny `what`) or "resume" (go on after a pause).
+    /// "action" (allow or deny `what`), "resume" (go on after a pause) or "question" (`what` is
+    /// the whole question).
     kind: &'static str,
     what: String,
 }
@@ -83,8 +93,30 @@ struct ConfirmDone {
 }
 
 impl HudConfirmer {
+    fn new(app: &AppHandle) -> Self {
+        Self {
+            app: app.clone(),
+            confirms: app.state::<AppState>().confirms.clone(),
+        }
+    }
+
     fn request(&self, kind: &'static str, what: &str, wait: Duration) -> bool {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let _bubble = BUBBLE.lock().unwrap_or_else(|p| p.into_inner());
+        self.request_shown(kind, what, wait)
+    }
+
+    /// A question only if no other is up: None when the bubble is busy.
+    fn ask_if_free(&self, question: &str) -> Option<bool> {
+        let _bubble = match BUBBLE.try_lock() {
+            Ok(b) => b,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        Some(self.request_shown("question", question, Duration::from_secs(120)))
+    }
+
+    fn request_shown(&self, kind: &'static str, what: &str, wait: Duration) -> bool {
+        let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
         // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
@@ -109,6 +141,10 @@ impl HudConfirmer {
 impl Confirmer for HudConfirmer {
     fn confirm(&self, what: &str) -> bool {
         self.request("action", what, Duration::from_secs(60))
+    }
+
+    fn ask(&self, question: &str) -> bool {
+        self.request("question", question, Duration::from_secs(120))
     }
 
     fn resume(&self, cause: &str) -> bool {
@@ -492,6 +528,20 @@ fn connect_claude(target: String) -> CmdResult<()> {
     .map_err(err)
 }
 
+/// The programs allowed to use the Mac through myDive: (name, path).
+#[tauri::command]
+fn list_clients() -> CmdResult<Vec<(String, String)>> {
+    Ok(socket::names(&mydive_store::allowed_clients(&Keychain)))
+}
+
+/// Takes a program off the list: its next connection asks again.
+#[tauri::command]
+fn forget_client(path: String) -> CmdResult<()> {
+    let mut list = mydive_store::allowed_clients(&Keychain);
+    list.retain(|c| c != &path);
+    mydive_store::save_allowed_clients(&Keychain, &list).map_err(err)
+}
+
 #[tauri::command]
 fn recent_runs(state: State<AppState>) -> CmdResult<Vec<RunRow>> {
     state.store.lock().unwrap().recent_runs(20).map_err(err)
@@ -518,19 +568,12 @@ fn start_task(app: AppHandle, task: String) -> CmdResult<()> {
     begin_task(&app, task)
 }
 
-/// The orb's answer while Claude is the one using the Mac (Settings > Model).
-const CLAUDE_DRIVES: &str =
-    "myDive is set for Claude: give the task in Claude Code or the Claude app";
-
 fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
     let app = app.clone();
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
     if task.is_empty() {
         return Err("type a task first".into());
-    }
-    if state.store.lock().unwrap().settings().map_err(err)?.driver == Driver::Claude {
-        return Err(CLAUDE_DRIVES.into());
     }
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("a task is already running".into());
@@ -577,6 +620,9 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
     show_hud(&app);
     std::thread::spawn(move || {
         let _desktop = desktop;
+        // Claude's calls through the socket wait while the app's own run acts.
+        let turn = app.state::<AppState>().clients.turn();
+        let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
         let result = (|| -> anyhow::Result<RunResult> {
             let platform: Arc<dyn Platform> =
                 Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
@@ -586,7 +632,6 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
             let confirmer = Arc::new(HudConfirmer {
                 app: app.clone(),
                 confirms,
-                next: AtomicU64::new(1),
             });
             let opts = ExecutorOptions {
                 confirm: match settings.confirm {
@@ -847,12 +892,81 @@ fn hud_dropped(app: &AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-/// `mydive-app mcp`: this binary as myDive's MCP server on stdio, the way the settings window
-/// registers it in Claude (drivers.rs). Claude plans every step, so there is no do_task and no
-/// second model; the safety rules are the CLI's defaults: ask before risky actions, stop when
-/// the user moves the mouse, no terminals. No window opens and nothing but the protocol goes to
-/// stdout.
+/// `mydive-app mcp`, what Claude starts (drivers.rs registers it): a relay between Claude's
+/// stdio and the running myDive app's socket (socket.rs), so the app's permissions, HUD and kill
+/// switch apply. The app is opened when it is not running. Only a development build outside a
+/// bundle serves itself when no app answers: the bundle's binary never does, or anything able to
+/// start it as its own process (open, a launch agent) would get myDive.app's permissions with no
+/// question.
 pub fn serve_mcp() -> anyhow::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let out = rt.block_on(async {
+        if let Some(stream) = reach_app().await {
+            let (mut from_app, mut to_app) = stream.into_split();
+            let up = async {
+                let _ = tokio::io::copy(&mut tokio::io::stdin(), &mut to_app).await;
+                let _ = to_app.shutdown().await;
+            };
+            let down = async {
+                let _ = tokio::io::copy(&mut from_app, &mut tokio::io::stdout()).await;
+            };
+            // Done when the app closes (the client was not allowed, or the app quit).
+            tokio::select! {
+                _ = down => {}
+                _ = async { up.await; std::future::pending::<()>().await } => {}
+            }
+            eprintln!("myDive mcp: the myDive app closed the connection");
+            return Ok(());
+        }
+        let exe = std::env::current_exe().unwrap_or_default();
+        if exe.to_string_lossy().contains(".app/") {
+            anyhow::bail!("myDive mcp: the myDive app did not answer; open myDive and try again");
+        }
+        eprintln!("myDive mcp: no myDive app (development build); serving from this process");
+        serve_here().await
+    });
+    // The read of stdin never returns while Claude keeps the pipe open: do not wait for it.
+    rt.shutdown_background();
+    out
+}
+
+/// A connection to the app's socket, opening the app first if it is not running. Only this
+/// same app answers: something else on the socket would see Claude's calls and could answer with
+/// made-up screens.
+async fn reach_app() -> Option<tokio::net::UnixStream> {
+    let path = socket::path()?;
+    let me = socket::me();
+    let ours = |s: &tokio::net::UnixStream| socket::peer_exe(s).is_some_and(|e| e == me);
+    if let Ok(s) = tokio::net::UnixStream::connect(&path).await {
+        if ours(&s) {
+            return Some(s);
+        }
+        eprintln!(
+            "myDive mcp: something other than this myDive answers on {}",
+            path.display()
+        );
+    }
+    let bundle = &me[..me.find(".app/")? + 4];
+    std::process::Command::new("/usr/bin/open")
+        .args(["-g", bundle])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if let Ok(s) = tokio::net::UnixStream::connect(&path).await
+            && ours(&s)
+        {
+            return Some(s);
+        }
+    }
+    None
+}
+
+async fn serve_here() -> anyhow::Result<()> {
     let perms = mac_permissions();
     if !perms.accessibility || !perms.screen_recording {
         eprintln!(
@@ -881,10 +995,7 @@ pub fn serve_mcp() -> anyhow::Result<()> {
     let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
     let server =
         mydive_mcp::MydiveServer::new(platform, Arc::new(mydive_macos::DialogConfirmer), cfg)?;
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?
-        .block_on(server.serve_stdio())
+    server.serve_stdio().await
 }
 
 pub fn run() {
@@ -902,6 +1013,8 @@ pub fn run() {
                     }
                     if shortcut == &kill {
                         state.stop.store(true, Ordering::Relaxed);
+                        // Claude's actions through the socket stop too, and wait for the user.
+                        state.clients.interrupt();
                         // Voice too: what is being heard, and a spoken command not started yet
                         // (begin_task would clear the stop flag).
                         state.ears.cancel();
@@ -941,8 +1054,10 @@ pub fn run() {
                 hud_acting: AtomicBool::new(false),
                 hud_takes_clicks: AtomicBool::new(true),
                 hud_side: Mutex::new((true, true)),
+                clients: socket::Clients::default(),
             });
             app.global_shortcut().register(kill)?;
+            socket::listen(app.handle().clone());
 
             let handle = app.handle();
             let settings =
@@ -1047,6 +1162,8 @@ pub fn run() {
             export_profile,
             detect_drivers,
             connect_claude,
+            list_clients,
+            forget_client,
         ])
         .build(tauri::generate_context!())
         .expect("error while building myDive")
