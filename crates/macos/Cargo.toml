@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 mydive-core.workspace = true
 anyhow.workspace = true
+libc = "0.2.191"
 image.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

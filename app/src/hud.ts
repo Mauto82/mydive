@@ -406,15 +406,17 @@ onAgentEvent((e) => {
 // A pause (the user took the mouse) asks in the same bubble, in its own words: go on or stop.
 onConfirmRequest((r) => {
   pending = r.id;
+  shownAt = Date.now();
   const resume = r.kind === "resume";
-  $("confirm-lead").textContent = t(resume ? "resume.text" : "confirm.text");
-  $("confirm-what").textContent = resume ? "" : r.what;
-  $("confirm-what").hidden = resume;
+  const question = r.kind === "question";
+  $("confirm-lead").textContent = question ? said(r.what) : t(resume ? "resume.text" : "confirm.text");
+  $("confirm-what").textContent = resume || question ? "" : r.what;
+  $("confirm-what").hidden = resume || question;
   $("allow").textContent = t(resume ? "resume.go" : "confirm.allow");
   $("deny").textContent = t(resume ? "resume.stop" : "confirm.deny");
   only(bubble);
   if (resume) show("pause", t("resume.state"));
-  else show("ask", t("confirm.state", { what: r.what }));
+  else show("ask", question ? said(r.what) : t("confirm.state", { what: r.what }));
 });
 onConfirmDone((r) => {
   pending = null;
@@ -422,8 +424,12 @@ onConfirmDone((r) => {
   show(r.allow ? "act" : "pause", r.allow ? t("confirm.yes") : t("confirm.no"));
 });
 
+// When the question was shown: a click right after is a click meant for what was there before
+// (a double click, or a bubble that appeared under the cursor), not an answer.
+let shownAt = 0;
+
 function answer(allow: boolean) {
-  if (pending === null) return;
+  if (pending === null || Date.now() - shownAt < 500) return;
   api.confirmResponse(pending, allow);
 }
 $("allow").onclick = () => answer(true);

@@ -1,13 +1,13 @@
 purpose: "Who can use the Mac through myDive: finds Ollama, Claude Code and the Claude app, and registers this app as the mydive MCP server in Claude"
 
 tensions:
-  - "myDive registers its own app binary with the argument mcp (lib.rs serve_mcp), not the CLI: the bundle has no CLI and the user installs nothing else. The server there has no do_task, since Claude plans the steps, and keeps the CLI's safety defaults: ask before risky actions, stop on a mouse move, no terminals"
+  - "myDive registers its own app binary with the argument mcp (lib.rs serve_mcp), not the CLI: the bundle has no CLI and the user installs nothing else. That process is a relay to the running app's socket (socket.rs), opening the app if needed, so the app's permissions, HUD and kill switch apply; only a development build outside a bundle serves itself when no app answers"
   - "Detection reads files and paths only, plus a TCP connect to the Ollama address with a 500 ms limit: the settings window must not wait on a slow shell or a login script. An app started from the Dock has a short PATH, so the usual install places are tried before PATH"
   - "Claude Code is changed only through its own CLI (claude mcp add --scope user); its config file is read, never written. PATH gets the claude binary's folder, /opt/homebrew/bin and /usr/local/bin, because an npm install is a node script"
   - "The Claude app's config is edited in place: everything but mcpServers.mydive stays, a file that is not valid JSON is left untouched with an error, and the new file is written beside it and renamed so a crash never leaves half a file"
   - "A mydive entry that runs something else (another build, the CLI, a VM) is shown with its command and replaced only on the user's click (Use this app): it may be a setup the user wants"
   - "Driver auto is replaced once, by the settings window: Claude when Claude Code or the Claude app is installed (13 of 13 everyday tasks, docs/experiments.md section 42), a model otherwise. After that only the user changes it"
-  - "With driver claude the orb refuses tasks with a message saying where to give them: the app's own agent would need a model the user did not choose"
+  - "The driver only says which part the settings show; the orb always takes tasks with the configured model. Refusing them with driver claude (the first version) left a user whose auto choice became Claude with an orb that said no to everything"
 
 conceptualTests:
   - name: "The Claude app's config survives"

@@ -90,8 +90,8 @@ function readSettings(): Settings {
 // --- who uses the Mac ---------------------------------------------------------
 function showDriverParts() {
   const claude = field("driver").value === "claude";
+  // The orb always works with the model, so its settings always show.
   $("claude-part").hidden = !claude;
-  $("model-part").hidden = claude;
 }
 field("driver").addEventListener("change", showDriverParts);
 
@@ -124,6 +124,7 @@ async function loadDrivers(): Promise<Drivers> {
   o.className = `state ${d.ollama.running ? "ok" : d.ollama.installed ? "" : "no"}`;
   claudeRow("found-code", "connect-code", d.claude_code);
   claudeRow("found-app", "connect-app", d.claude_app);
+  loadClients();
   if (settings.driver === "auto") {
     // Claude did every everyday task through myDive's tools (docs/experiments.md section 42).
     field("driver").value = d.claude_code.installed || d.claude_app.installed ? "claude" : "model";
@@ -131,6 +132,43 @@ async function loadDrivers(): Promise<Drivers> {
     save();
   }
   return d;
+}
+
+/** The programs the user allowed in the orb, each with a button that takes it off. */
+async function loadClients() {
+  const box = $("clients");
+  box.innerHTML = "";
+  const list = await api.listClients();
+  for (const [name, path] of list) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const label = document.createElement("span");
+    label.className = "label";
+    const strong = document.createElement("span");
+    strong.textContent = name;
+    const small = document.createElement("small");
+    small.textContent = path;
+    label.append(strong, small);
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plain";
+    b.textContent = t("set.clientRemove");
+    b.onclick = async () => {
+      await api.forgetClient(path);
+      loadClients();
+    };
+    row.append(label, b);
+    box.append(row);
+  }
+  if (!list.length) {
+    const row = document.createElement("div");
+    row.className = "row text";
+    const label = document.createElement("span");
+    label.className = "label";
+    label.textContent = t("set.clientsNone");
+    row.append(label);
+    box.append(row);
+  }
 }
 
 async function connect(target: "code" | "app") {
