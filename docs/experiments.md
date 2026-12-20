@@ -1326,6 +1326,42 @@ reported the file saved and right), reminder at 9 2/3 (the failure was run at 00
 "tomorrow" moved), copy and edit 1/1. Not enough to say the fixes help; the wall-time cost of
 `capture_still` was not measured.
 
+## 2026-12-20: the same suite, three drivers
+
+### 42. myDive with glm, Freefall with glm, Claude through myDive's MCP server
+
+The user pointed at Freefall and DeskDive as better projects made in half a day. DeskDive could
+not run unattended: its safety review for Return, Delete, Cmd+W and the like has no auto-approve
+(a click on its HUD or a physical Ctrl+Enter within 10 s). Freefall (MIT, v0.3.0, commit 67d3757)
+ran through `spike/scripts/freefall-agent.sh`, an adapter used as `MYDIVE_BIN`: its brain
+(`freefall serve`, same glm-5.4 on Ollama cloud) plus its Swift client in drive mode, with
+confirmations approved as myDive's eval does. The plain `freefall run` CLI has no open command.
+
+Claude (Opus 5.5, in a Claude Code session) drove a fresh clone through `mydive mcp --no-delegate
+--confirm none`: only myDive's tools (screenshot, zoom, click, drag, type_text, press_key,
+open_app), no shell in the VM, one run per task.
+
+| driver | runs | passed | wall time |
+|---|---|---|---|
+| myDive agent + glm-5.4 (section 39) | 24 | 18 (75%) | |
+| Freefall + glm-5.4 | 26 | 4 (15%) | 16 min |
+| Claude through myDive's MCP tools | 13 | 13 (100%) | 11 min, 216 tool calls |
+
+- Freefall passed note 2/2, sort 1/2 and copy-edit 1/2. Its client failed to `open` the sandbox
+  folder and the files (`open_not_found`), and Freefall stops a task at the first failed
+  command, so both renames and the replace ended at step one. Its one sort pass typed `mkdir` and
+  `mv` into the Terminal window left open in the VM. Freefall's own benchmarks use GPT and Claude
+  Haiku; it was never measured with an Ollama model, so this is glm on a harness tuned for others.
+- Claude's calls per task went from 5 (price, note) to 36 (rename three, after clicks on the
+  same row while the list re-sorted). Two recoveries: Notes was not ready for cmd+n on first
+  launch, and `open_app "Anteprima"` returned an error on Preview's first launch, then worked.
+  Reminders showed two first-run sheets (welcome, iCloud, notifications), each closed by a click.
+- Not blind: Claude wrote the suite and had read the setup and check commands. It still used
+  only what the screen showed for the answers (price, agency report).
+
+The same tools pass every task with a stronger model. The gap in section 39 is the model's
+choice of actions, not what myDive lets it do.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
