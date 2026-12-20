@@ -60,7 +60,9 @@ const IDLE_HINT: Record<Settings["voice"], Key> = {
   hold: "idle.hold",
   always: "idle.always",
 };
-const idleHint = () => t(IDLE_HINT[voice]);
+/** The hints name the wake word the user chose. */
+let wakeName = "myDive";
+const idleHint = () => t(IDLE_HINT[voice]).replace("myDive", wakeName);
 let pending: number | null = null;
 /** What the model said it was doing with its last batch. */
 let intent = "";
@@ -157,15 +159,16 @@ function idle() {
   show("idle", idleHint());
 }
 
-function setVoice(v: Settings["voice"]) {
+function setVoice(v: Settings["voice"], word: Settings["wake_word"] = "my_dive") {
   voice = v;
+  wakeName = word === "computer" ? "Computer" : "myDive";
   document.body.dataset.voice = v;
   if (orb.classList.contains("s-idle")) show("idle", idleHint());
 }
-api.getSettings().then((s) => setVoice(s.voice));
+api.getSettings().then((s) => setVoice(s.voice, s.wake_word));
 onSettingsSaved(async (s) => {
   await loadLanguage();
-  setVoice(s.voice);
+  setVoice(s.voice, s.wake_word);
   if (orb.classList.contains("s-idle")) show("idle", idleHint());
 });
 
@@ -383,7 +386,7 @@ const release = () => {
 orb.addEventListener("pointerup", release);
 orb.addEventListener("pointercancel", release);
 
-// The grip over the orb moves it; lib.rs remembers where it was put.
+// The rim around the orb moves it; lib.rs remembers where it was put.
 $("grip").addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
   ev.preventDefault();
@@ -480,6 +483,9 @@ onConfirmDone((r) => {
   show(r.allow ? "act" : "pause", r.allow ? t("confirm.yes") : t("confirm.no"));
 });
 
+/** How long a finished task's answer stays in always mode before the orb listens again. */
+const DONE_SHOWN_MS = 8000;
+
 // When the question was shown: a click right after is a click meant for what was there before
 // (a double click, or a bubble that appeared under the cursor), not an answer.
 let shownAt = 0;
@@ -506,7 +512,17 @@ onFinished((r) => {
   const state: OrbState = r.status === "done" ? "done" : PAUSED.has(r.status) ? "pause" : "block";
   // Done: the model's own words. Stopped: how, in plain words, and why underneath. Otherwise the
   // message, which says what went wrong.
-  if (state === "done") speak(state, r.message || statusLabel(r.status));
+  if (state === "done") {
+    speak(state, r.message || statusLabel(r.status));
+    // Always listening: the answer goes after a while and the orb shows it listens again, so the
+    // next command needs no click on the check (it heard anyway, but it looked finished).
+    if (voice === "always") {
+      const shown = $("say-text").textContent;
+      window.setTimeout(() => {
+        if (!running && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
+      }, DONE_SHOWN_MS);
+    }
+  }
   else if (state === "pause") speak(state, statusLabel(r.status), false, r.status === "denied" ? said(r.message) : "");
   else speak(state, r.message ? said(r.message) : statusLabel(r.status), false, r.message ? statusLabel(r.status) : "");
 });

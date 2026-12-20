@@ -16,8 +16,15 @@
 // part of the Rust app (experiments section 33).
 //
 //   mydive-listen [--locale it_IT] [--word myDive]... [--file clip.wav]
+//                 [--device <CoreAudio UID>] [--gain 1.5]
+//   mydive-listen --list-devices        one {"kind":"device","uid","name","default"} per input
+//
+// --device picks an input instead of the system's (gone: the system's, said in a stage line);
+// --gain multiplies the samples before the meter and the recognizer, for a quiet microphone,
+// without changing the system's input volume.
 
 import AVFoundation
+import CoreAudio
 import Foundation
 import Speech
 
@@ -42,15 +49,145 @@ func fail(_ text: String) -> Never {
     exit(1)
 }
 
+// --- input devices (CoreAudio) ---------------------------------------------------------------
+
+func stringProperty(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String {
+    var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var value: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr,
+          let value else { return "" }
+    return value.takeRetainedValue() as String
+}
+
+/// The devices with at least one input channel.
+func inputDevices() -> [AudioObjectID] {
+    var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+                                          mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr else { return [] }
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &ids) == noErr else { return [] }
+    return ids.filter { id in
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                           mScope: kAudioDevicePropertyScopeInput,
+                                           mElement: kAudioObjectPropertyElementMain)
+        var sz: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &sz) == noErr, sz > 0 else { return false }
+        let list = UnsafeMutableRawPointer.allocate(byteCount: Int(sz), alignment: 16)
+        defer { list.deallocate() }
+        guard AudioObjectGetPropertyData(id, &a, 0, nil, &sz, list) == noErr else { return false }
+        let buffers = UnsafeMutableAudioBufferListPointer(list.assumingMemoryBound(to: AudioBufferList.self))
+        return buffers.contains { $0.mNumberChannels > 0 }
+    }
+}
+
+func defaultInput() -> AudioObjectID {
+    var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                          mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var id = AudioObjectID(0)
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+    return id
+}
+
+func listDevices() {
+    let def = defaultInput()
+    for id in inputDevices() {
+        let obj: [String: Any] = ["kind": "device", "uid": stringProperty(id, kAudioDevicePropertyDeviceUID),
+                                  "name": stringProperty(id, kAudioObjectPropertyName), "default": id == def]
+        if let data = try? JSONSerialization.data(withJSONObject: obj),
+           let line = String(data: data, encoding: .utf8) {
+            print(line)
+        }
+    }
+    fflush(stdout)
+}
+
+/// Points the engine's input at the chosen device, if it is there.
+func useDevice(_ input: AVAudioInputNode) {
+    guard !deviceUID.isEmpty else { return }
+    guard var id = inputDevices().first(where: { stringProperty($0, kAudioDevicePropertyDeviceUID) == deviceUID }),
+          let unit = input.audioUnit else {
+        emit("stage", "the chosen microphone is not connected: using the system's")
+        return
+    }
+    let err = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                   &id, UInt32(MemoryLayout<AudioObjectID>.size))
+    emit("stage", err == noErr ? "microphone: \(stringProperty(id, kAudioObjectPropertyName))"
+                               : "the chosen microphone could not be used (\(err)): using the system's")
+}
+
+/// The microphone through AVAudioEngine. macOS stops the engine when the audio setup changes
+/// (AirPods switching to their microphone mode as it opens, headphones in or out, sleep, another
+/// app taking the input), and no buffer comes again. Starting the same engine again gave no audio
+/// with AirPods (2026-12-20): a new engine is made each time.
+final class Mic {
+    struct NoInput: LocalizedError {
+        var errorDescription: String? { "no microphone" }
+    }
+
+    private var engine = AVAudioEngine()
+    private var observer: NSObjectProtocol?
+    private let lock = NSLock()
+
+    func start() throws -> AVAudioFormat {
+        let input = engine.inputNode
+        useDevice(input)
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 else { throw NoInput() }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buf, _ in feeder.feed(buf) }
+        engine.prepare()
+        try engine.start()
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in self?.restart() }
+        return format
+    }
+
+    func stop() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        engine.stop()
+        engine.inputNode.removeTap(onBus: 0)
+    }
+
+    /// If it fails, the app hears no level lines and tells the user.
+    private func restart() {
+        emit("stage", "the audio setup changed: starting the microphone again")
+        stop()
+        lock.lock()
+        defer { lock.unlock() }
+        engine = AVAudioEngine()
+        do {
+            let format = try start()
+            emit("stage", "microphone started again: \(format.description)")
+        } catch {
+            emit("stage", "the microphone did not start again: \(error.localizedDescription)")
+        }
+    }
+}
+
 var localeId = ""
 var words: [String] = []
 var file: String?
+var deviceUID = ""
+var gain: Float = 1
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
     switch a {
     case "--locale": localeId = args.next() ?? ""
     case "--word": if let w = args.next() { words.append(w) }
     case "--file": file = args.next()
+    case "--device": deviceUID = args.next() ?? ""
+    case "--gain": gain = min(max(Float(args.next() ?? "") ?? 1, 0.1), 8)
+    case "--list-devices": listDevices(); exit(0)
     default: fail("unknown argument \(a)")
     }
 }
@@ -141,6 +278,13 @@ final class Feeder {
     }
 
     func feed(_ buffer: AVAudioPCMBuffer) {
+        if gain != 1, let channels = buffer.floatChannelData {
+            for c in 0..<Int(buffer.format.channelCount) {
+                for i in 0..<Int(buffer.frameLength) {
+                    channels[c][i] = min(max(channels[c][i] * gain, -1), 1)
+                }
+            }
+        }
         meter(buffer)
         if buffer.format == target {
             sink.yield(AnalyzerInput(buffer: buffer))
@@ -269,18 +413,17 @@ if let file {
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
         fail("myDive may not use the microphone: allow it in System Settings > Privacy & Security > Microphone.")
     }
-    let engine = AVAudioEngine()
-    let input = engine.inputNode
-    let inFormat = input.outputFormat(forBus: 0)
-    guard inFormat.sampleRate > 0 else { fail("no microphone") }
-    input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { buf, _ in feeder.feed(buf) }
-    engine.prepare()
-    do { try engine.start() } catch { fail("The microphone did not start: \(error.localizedDescription)") }
+    // Allowed: if the microphone still does not open, the app knows it is not the permission.
+    emit("stage", "microphone allowed")
+    let mic = Mic()
+    let inFormat: AVAudioFormat
+    do { inFormat = try mic.start() } catch {
+        fail("The microphone did not start: \(error.localizedDescription)")
+    }
     commands.opened()
     emit("ready", inFormat.description)
     await commands.waitForStop()
-    engine.stop()
-    input.removeTap(onBus: 0)
+    mic.stop()
 }
 
 emit("stage", "finishing")

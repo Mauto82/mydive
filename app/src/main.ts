@@ -1,5 +1,5 @@
 import "./dev-mock";
-import { api, INSTRUCTIONS_MAX, onFinished, type ClaudeFound, type Drivers, type ProviderKind, type Settings } from "./api";
+import { api, INSTRUCTIONS_MAX, onFinished, onMicTest, type ClaudeFound, type Drivers, type ProviderKind, type Settings } from "./api";
 
 import { loadLanguage, said, statusLabel, t, when } from "./i18n";
 
@@ -82,6 +82,10 @@ function readSettings(): Settings {
   s.displays = str("displays") as Settings["displays"];
   s.voice = str("voice") as Settings["voice"];
   s.voice_locale = str("voice_locale");
+  // Until the list has come, the select holds only "the system's": keep the saved choice.
+  s.mic = micsLoaded ? str("mic") : settings.mic;
+  s.wake_word = str("wake_word") as Settings["wake_word"];
+  s.mic_gain = Math.max(25, Math.min(400, Math.round(Number(str("mic_gain"))) || 100));
   s.language = str("language") as Settings["language"];
   s.hidden_apps = str("hidden_apps")
     .split(",")
@@ -461,11 +465,90 @@ async function relanguage() {
   refreshKeyState();
 }
 
+// --- microphone ------------------------------------------------------------------
+let micsLoaded = false;
+/** The system's inputs in the select; the saved one stays chosen, marked when unplugged. */
+async function loadMics() {
+  const select = field("mic") as HTMLSelectElement;
+  let mics: Awaited<ReturnType<typeof api.listMics>> = [];
+  try {
+    mics = await api.listMics();
+  } catch (e) {
+    // Shown where the test reports, so a stuck audio service is not silent.
+    const said_ = $("mic-said");
+    said_.className = "bad";
+    said_.textContent = said(String(e));
+    return;
+  }
+  const chosen = micsLoaded ? select.value : settings.mic;
+  const system = mics.find((m) => m.default);
+  $("mic-system").textContent = system ? t("set.micSystemNamed", { name: system.name }) : t("set.micSystem");
+  select.querySelectorAll("option:not(#mic-system)").forEach((o) => o.remove());
+  for (const m of mics) select.add(new Option(m.name, m.uid));
+  if (chosen && !mics.some((m) => m.uid === chosen)) select.add(new Option(t("set.micGone"), chosen));
+  select.value = chosen;
+  micsLoaded = true;
+}
+const gainValue = () => ($("mic-gain-value").textContent = `${field("mic_gain").value}%`);
+field("mic_gain").addEventListener("input", gainValue);
+window.addEventListener("focus", () => loaded && loadMics());
+
+let testing = false;
+function testEnded() {
+  testing = false;
+  $("mic-test").textContent = t("set.micTestStart");
+  $("mic-level").style.width = "0";
+}
+$("mic-test").onclick = async () => {
+  if (testing) return api.micTestStop();
+  const said_ = $("mic-said");
+  said_.className = "";
+  said_.textContent = t("set.micTestSpeak");
+  try {
+    await api.micTestStart(
+      // Until the list loads the select has only the system's input: test the saved one.
+      micsLoaded ? field("mic").value : settings.mic,
+      Number(field("mic_gain").value),
+      field("voice_locale").value,
+      field("wake_word").value as Settings["wake_word"],
+    );
+    testing = true;
+    $("mic-test").textContent = t("set.micTestStop");
+  } catch (e) {
+    said_.className = "bad";
+    said_.textContent = said(String(e));
+  }
+};
+onMicTest((m) => {
+  const said_ = $("mic-said");
+  switch (m.kind) {
+    case "level":
+      $("mic-level").style.width = `${Math.round(m.level * 100)}%`;
+      return;
+    case "words":
+      said_.className = m.wake ? "wake" : "heard";
+      said_.textContent = m.wake ? `✓ ${m.text}` : `“${m.text}”`;
+      said_.title = m.wake ? t("set.micWake") : t("set.micNoWake");
+      return;
+    case "note":
+      if (said_.className !== "heard" && said_.className !== "wake") said_.textContent = said(m.text);
+      return;
+    case "error":
+      said_.className = "bad";
+      said_.textContent = said(m.text);
+      return;
+    case "end":
+      return testEnded();
+  }
+});
+
 async function init() {
   await loadLanguage();
   settings = await api.getSettings();
   fillSettings(settings);
+  gainValue();
   loaded = true;
+  loadMics();
   showWhere(settings);
   loadDrivers();
   await checkPermissions();

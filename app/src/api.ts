@@ -29,6 +29,9 @@ export interface Settings {
   hidden_apps: string[];
   voice: "off" | "hold" | "always";
   voice_locale: string;
+  mic: string;
+  mic_gain: number;
+  wake_word: "my_dive" | "computer";
   language: "auto" | "it" | "en";
   /** The active profile's file; null: none. */
   profile: string | null;
@@ -136,6 +139,10 @@ export const api = {
   hudSide: () => invoke<HudSide>("hud_side"),
   hudShows: (rects: [number, number, number, number][], focus = false) =>
     invoke<void>("hud_shows", { rects, focus }),
+  listMics: () => invoke<Mic[]>("list_mics"),
+  micTestStart: (mic: string, gain: number, locale: string, word: Settings["wake_word"]) =>
+    invoke<void>("mic_test_start", { mic, gain, locale, word }),
+  micTestStop: () => invoke<void>("mic_test_stop"),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
   listProfiles: () => invoke<ProfileEntry[]>("list_profiles"),
   readProfile: (file: string) => invoke<Profile>("read_profile", { file }),
@@ -160,6 +167,19 @@ export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<Unlist
 export type HudSide = { left: boolean; up: boolean };
 export const onHudSide = (f: (s: HudSide) => void): Promise<UnlistenFn> =>
   listen<HudSide>("hud-side", (e) => f(e.payload));
+export interface Mic {
+  uid: string;
+  name: string;
+  default: boolean;
+}
+export type MicTested =
+  | { kind: "level"; level: number }
+  | { kind: "words"; text: string; wake: boolean }
+  | { kind: "note"; text: string }
+  | { kind: "error"; text: string }
+  | { kind: "end" };
+export const onMicTest = (f: (m: MicTested) => void): Promise<UnlistenFn> =>
+  listen<MicTested>("mic-test", (e) => f(e.payload));
 export const onHeard = (f: (h: Heard) => void): Promise<UnlistenFn> =>
   listen<Heard>("voice", (e) => f(e.payload));
 export const onSettingsSaved = (f: (s: Settings) => void): Promise<UnlistenFn> =>

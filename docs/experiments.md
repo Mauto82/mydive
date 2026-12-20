@@ -1422,6 +1422,49 @@ further along); the ring was right. Not checked in the VM: the Done button (cove
 test), a typed word long enough for the 2 s quiet to cut in, several displays. In the 4 runs the
 model never asked for a zoom or a screenshot.
 
+## 2026-12-20: always listening on the developer's Mac
+
+### 45. The wake word the Italian recognizer does not hear
+
+The developer reported that of about 15 spoken "myDive, …" commands, about 2 ran. Three causes,
+each seen on the developer's own Mac (AirPods, macOS 27, recognizer it_IT); no task was run there
+for these checks, only the recognizer and the microphone.
+
+1. **coreaudiod stuck.** The system's audio service sat at 120-140% CPU; CoreAudio calls hung, the
+   app froze at start while listing the inputs, and listening never opened. `sudo killall
+   coreaudiod` brought it back to about 16-23%. The app now lists inputs off its main thread with a
+   3 s limit and names the audio service instead of the microphone permission.
+2. **AirPods switching mode.** Opening the microphone makes the AirPods change their audio setup;
+   macOS stops the engine, and starting the same engine again gave no audio: 0 level lines in 5 s,
+   in 3 listenings in a row. The helper now builds a new engine on each change, and the app says
+   when no sound comes for 5 s and listens again by itself.
+3. **"myDive" is not an Italian word.** The developer said "my dive, cerca informazioni sulla
+   Salernitana su internet" into the settings' microphone test: the recognizer gave back "Cerca
+   informazioni sulla Salernitana su Internet." with no wake word at all, so always mode ignored it.
+
+Synthetic Italian voices (macOS `say`, Alice and Luca) through the helper with each candidate wake
+word before the same command, one try each:
+
+| Wake word said | Alice heard | Luca heard |
+|---|---|---|
+| My dive | Mai dive | Mai vive |
+| Mai dive | Mai dive | Mai vive |
+| Ehi myDive | Dive | I |
+| Ehi Dive | (dropped) | il dive |
+| Ok Dive | Dive | Ok Dive |
+| Tuffo | (dropped) | Tuffo |
+| Ehi computer | i computer | Il computer |
+| Computer | Computer | Computer |
+
+Earlier runs with Alice: "My Dive" kept 3 times in 5, "Mai dai" 2 in 5; extra recognizer hints
+("Mai Daiv", "My Dive") changed nothing.
+
+What changed: "Mai vive" counts as myDive; a wake word seen in the words being spoken counts when
+the settled phrase drops it but starts with the same command word; and the settings offer Computer
+as the wake word, the only one both voices kept every time. "Dive" alone was tried and taken out
+again: a review found it wakes on talk ("Dive computers are on sale"). The live check with the developer's voice
+is still to do.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
