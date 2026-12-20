@@ -118,6 +118,18 @@ input.switch:checked::after { transform: translateX(13px); }
 .perms .state.ok { color: var(--on); }
 .perms .state.no { color: var(--bad); }
 
+/* Microphone: the gain slider with its value, and the test's level bar (green, then amber and red
+   near the top, like a call app's). */
+.slider-box { display: flex; align-items: center; gap: 8px; flex: none; width: 240px; }
+.slider-box input[type="range"] { width: auto; flex: 1; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.slider-box output { width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.mic-test .level { width: 120px; height: 8px; border-radius: 4px; background: var(--field-line); overflow: hidden; flex: none; }
+.mic-test .level i { display: block; height: 100%; width: 0; border-radius: 4px; transition: width 0.08s linear;
+  background: linear-gradient(90deg, var(--on) 0 70%, #f5a623 70% 88%, #e0443e 88%); background-size: 120px 100%; }
+.mic-test small.heard { color: var(--text); }
+.mic-test small.wake { color: var(--on); }
+.mic-test small.bad { color: var(--bad); }
+
 .foot { margin: 8px 10px 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
 .saved { position: fixed; right: 18px; bottom: 12px; margin: 0; color: var(--muted); font-size: 11.5px; }
 .saved.error { color: #e0443e; }

@@ -203,6 +203,13 @@
                 </select>
               </label>
               <label class="row">
+                <span class="label"><span data-i18n="set.wakeWord">Wake word</span><small data-i18n="set.wakeWordWhy">said first, in always mode</small></span>
+                <select name="wake_word">
+                  <option value="my_dive">myDive</option>
+                  <option value="computer" data-i18n="set.wakeComputer">Computer (heard best in Italian)</option>
+                </select>
+              </label>
+              <label class="row">
                 <span class="label" data-i18n="set.voiceLang">Spoken language</span>
                 <select name="voice_locale">
                   <option value="" data-i18n="set.voiceLangSystem">The system's</option>
@@ -211,6 +218,22 @@
                   <option value="en_GB">English (UK)</option>
                 </select>
               </label>
+            </div>
+            <h2 data-i18n="set.micHead">Microphone</h2>
+            <div class="group">
+              <label class="row">
+                <span class="label"><span data-i18n="set.mic">Input</span><small data-i18n="set.micWhy">the microphone myDive listens with</small></span>
+                <select name="mic"><option value="" id="mic-system" data-i18n="set.micSystem">The system's</option></select>
+              </label>
+              <label class="row">
+                <span class="label"><span data-i18n="set.micGain">Input volume</span><small data-i18n="set.micGainWhy">for myDive only: the Mac's input volume stays as it is</small></span>
+                <span class="slider-box"><input type="range" name="mic_gain" min="25" max="400" step="5" /><output id="mic-gain-value">100%</output></span>
+              </label>
+              <div class="row mic-test">
+                <span class="label"><span data-i18n="set.micTest">Test</span><small id="mic-said" data-i18n="set.micTestWhy">say “myDive, apri le note”: you see the level and the words, nothing runs</small></span>
+                <span class="level" aria-hidden="true"><i id="mic-level"></i></span>
+                <button type="button" id="mic-test" data-i18n="set.micTestStart">Test</button>
+              </div>
             </div>
             <p class="foot" data-i18n="set.voiceFoot">Heard on this Mac by macOS (version 26 or later); nothing is recorded. Click the orb, speak, click it again to run what it heard; ✕ Cancel drops it.</p>
           </section>

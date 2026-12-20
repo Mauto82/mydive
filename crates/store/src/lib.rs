@@ -90,6 +90,16 @@ pub enum Voice {
     Always,
 }
 
+/// The word always mode waits for at the start of a phrase. The Italian recognizer often drops
+/// "myDive", an English name it does not know, and keeps "Computer" (2026-12-20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeWord {
+    #[default]
+    MyDive,
+    Computer,
+}
+
 /// Who plans the steps: myDive's own agent with the model set here, or Claude through myDive's
 /// MCP server (the task is given in Claude Code or the Claude app).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -135,6 +145,12 @@ pub struct Settings {
     pub voice: Voice,
     /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
     pub voice_locale: String,
+    /// The microphone voice listens with, by its CoreAudio UID; empty: the system's input.
+    pub mic: String,
+    /// How much voice amplifies the microphone, in percent (100: as it comes). Only myDive's
+    /// copy of the sound: the system's input volume stays as it is.
+    pub mic_gain: u32,
+    pub wake_word: WakeWord,
     pub language: Language,
     /// The active profile's file in the profiles folder ([`profiles::Profiles`]); none: no
     /// instructions.
@@ -164,6 +180,9 @@ impl Default for Settings {
             hidden_apps: Vec::new(),
             voice: Voice::Off,
             voice_locale: String::new(),
+            mic: String::new(),
+            mic_gain: 100,
+            wake_word: WakeWord::MyDive,
             language: Language::Auto,
             profile: None,
         }
@@ -525,6 +544,38 @@ mod tests {
         assert_eq!(s.verify, 0);
         assert_eq!(s.max_steps, Settings::default().max_steps);
         assert!(s.hidden_apps.is_empty());
+    }
+
+    #[test]
+    fn microphone_settings_default_to_the_system_input_at_full_gain() {
+        let d = Settings::default();
+        assert_eq!((d.mic.as_str(), d.mic_gain), ("", 100));
+        assert_eq!(d.wake_word, WakeWord::MyDive);
+        // A database from before these fields: myDive hears, it does not read a gain of 0.
+        let store = Store::in_memory().unwrap();
+        store
+            .db
+            .execute(
+                "INSERT INTO settings VALUES ('settings', '{\"verify\": 0}')",
+                [],
+            )
+            .unwrap();
+        let s = store.settings().unwrap();
+        assert_eq!((s.mic.as_str(), s.mic_gain), ("", 100));
+        assert_eq!(s.wake_word, WakeWord::MyDive);
+    }
+
+    #[test]
+    fn wake_word_names_match_the_settings_page() {
+        // app/index.html sends these; a renamed variant would reset every setting.
+        assert_eq!(
+            serde_json::to_string(&WakeWord::MyDive).unwrap(),
+            "\"my_dive\""
+        );
+        assert_eq!(
+            serde_json::to_string(&WakeWord::Computer).unwrap(),
+            "\"computer\""
+        );
     }
 
     #[test]

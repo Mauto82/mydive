@@ -30,6 +30,9 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     hidden_apps: [],
     voice: "hold",
     voice_locale: "",
+    mic: "",
+    mic_gain: 100,
+    wake_word: "my_dive",
     language: "auto",
     profile: "call-center.md" as string | null,
   };
@@ -45,6 +48,12 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     return file;
   };
   const profileCommands: Record<string, (a: Record<string, unknown>) => unknown> = {
+    list_mics: () => [
+      { uid: "airpods", name: "AirPods", default: true },
+      { uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone", default: false },
+    ],
+    mic_test_start: () => undefined,
+    mic_test_stop: () => undefined,
     list_profiles: () => [...profiles].map(([file, p]) => ({ file, name: p.name })),
     read_profile: (a) => profiles.get(String(a.file)),
     save_profile: (a) => {
@@ -99,6 +108,21 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
       return answers[cmd] ?? null;
     },
   };
+  // A preview, never the app: say so on the page, or its stand-in answers (Accessibility not
+  // allowed, buttons that do nothing) pass for the real settings (2026-12-20).
+  if (location.pathname !== "/hud.html") {
+    document.title = `[preview] ${document.title}`;
+    const note = document.createElement("div");
+    note.textContent =
+      lang === "it"
+        ? "Anteprima di sviluppo: dati finti, i pulsanti non fanno niente. Le impostazioni vere sono nell'app myDive."
+        : "Development preview: made-up data, buttons do nothing. The real settings are in the myDive app.";
+    note.style.cssText =
+      "position:fixed;left:0;right:0;bottom:0;z-index:99;padding:6px 12px;font:12px system-ui;" +
+      "background:#f5a623;color:#1d1d1f;text-align:center;pointer-events:none";
+    document.addEventListener("DOMContentLoaded", () => document.body.append(note));
+    if (document.body) document.body.append(note);
+  }
   (window as unknown as Record<string, unknown>).mydiveEmit = (event: string, payload: unknown) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, payload, id });
   };

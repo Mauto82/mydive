@@ -46,6 +46,8 @@ struct AppState {
     running: AtomicBool,
     confirms: Arc<Mutex<HashMap<u64, Sender<bool>>>>,
     ears: Arc<voice::Ears>,
+    /// The microphone test in the settings; voice is closed while it runs.
+    mic_test: Arc<voice::MicTest>,
     hold_key: Mutex<voice::HoldKey>,
     /// Where the orb sits (the user can drag it), and whether a drag is going on.
     hud_at: Mutex<HudPosition>,
@@ -161,15 +163,33 @@ fn get_settings(state: State<AppState>) -> CmdResult<Settings> {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> CmdResult<()> {
-    state
-        .store
-        .lock()
-        .unwrap()
-        .save_settings(&settings)
-        .map_err(err)?;
-    // The microphone follows the voice setting at once.
-    if settings.voice != Voice::Always && state.ears.purpose() == Some(voice::Purpose::Always) {
+    let before = {
+        let store = state.store.lock().unwrap();
+        let before = store.settings().unwrap_or_default();
+        store.save_settings(&settings).map_err(err)?;
+        before
+    };
+    // The microphone follows the voice settings at once: off, or another input or gain.
+    let other_mic = (
+        &before.mic,
+        before.mic_gain,
+        &before.voice_locale,
+        before.wake_word,
+    ) != (
+        &settings.mic,
+        settings.mic_gain,
+        &settings.voice_locale,
+        settings.wake_word,
+    );
+    if (settings.voice != Voice::Always || other_mic)
+        && state.ears.purpose() == Some(voice::Purpose::Always)
+    {
         state.ears.cancel();
+    }
+    // A spoken command still counting down no longer holds the microphone: turning voice off
+    // cancels it too.
+    if settings.voice != Voice::Always {
+        state.ears.cancel_countdown();
     }
     listen_always(&app);
     let _ = app.emit("settings-saved", &settings);
@@ -319,7 +339,7 @@ fn listen_always(app: &AppHandle) {
     let state = app.state::<AppState>();
     let (mode, locale) = voice::mode(app);
     if mode == Voice::Always {
-        let may = || !state.running.load(Ordering::SeqCst);
+        let may = || !state.running.load(Ordering::SeqCst) && !state.mic_test.running();
         state
             .ears
             .listen(app, voice::Purpose::Always, &locale, may, on_heard);
@@ -337,7 +357,7 @@ fn hold_to_talk(app: &AppHandle, down: bool) {
     }
     let (mode, locale) = voice::mode(app);
     if mode == Voice::Hold {
-        let may = || !state.running.load(Ordering::SeqCst);
+        let may = || !state.running.load(Ordering::SeqCst) && !state.mic_test.running();
         state
             .ears
             .listen(app, voice::Purpose::Hold, &locale, may, on_heard);
@@ -399,6 +419,51 @@ fn voice_drop(app: AppHandle) {
         state.ears.cancel();
         let _ = app.emit("voice", voice::Heard::Off);
     }
+}
+
+/// The system's microphones, for the settings.
+/// Async, so off the main thread: CoreAudio can hang, and a sync command would freeze the app.
+#[tauri::command]
+async fn list_mics() -> CmdResult<Vec<voice::Mic>> {
+    tauri::async_runtime::spawn_blocking(voice::list_mics)
+        .await
+        .map_err(err)?
+}
+
+/// The settings' microphone test with the input and gain on screen (maybe not saved yet). Voice
+/// closes meanwhile, so a test "myDive, …" runs nothing, and reopens when the test ends.
+#[tauri::command]
+fn mic_test_start(
+    app: AppHandle,
+    mic: String,
+    gain: u32,
+    locale: String,
+    word: mydive_store::WakeWord,
+) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    if state.running.load(Ordering::SeqCst) {
+        return Err("a task is running: test the microphone when it ends".into());
+    }
+    state.mic_test.opening();
+    state.ears.cancel();
+    let _ = app.emit("voice", voice::Heard::Off);
+    let started = state.mic_test.start(
+        &app,
+        &mic,
+        gain.clamp(25, 400),
+        &locale,
+        word,
+        listen_always,
+    );
+    if started.is_err() {
+        listen_always(&app);
+    }
+    started
+}
+
+#[tauri::command]
+fn mic_test_stop(state: State<AppState>) {
+    state.mic_test.stop();
 }
 
 /// The HUD cancels a spoken command counting down (a click on the orb, Esc).
@@ -629,6 +694,7 @@ fn begin_task(app: &AppHandle, task: String, guide: bool) -> CmdResult<()> {
     }
     // The microphone closes while a task runs: an always-listening myDive must not hear the run.
     state.ears.cancel();
+    state.mic_test.stop();
     // One run on the desktop at a time, also against the CLI and the MCP server.
     let desktop = match RunLock::take() {
         Ok(Some(lock)) => lock,
@@ -1120,6 +1186,7 @@ pub fn run() {
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
+                mic_test: Arc::new(voice::MicTest::default()),
                 hold_key: Mutex::new(voice::HoldKey::default()),
                 hud_at: Mutex::new(hud_at),
                 hud_dragging: AtomicBool::new(false),
@@ -1232,6 +1299,9 @@ pub fn run() {
             voice_hold,
             voice_cancel,
             voice_drop,
+            list_mics,
+            mic_test_start,
+            mic_test_stop,
             hud_drag,
             hud_side,
             ui_language,

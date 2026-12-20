@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mydive_store::Voice;
+use mydive_store::{Voice, WakeWord};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -41,6 +41,11 @@ pub const STOP_GRACE: Duration = Duration::from_secs(4);
 pub const OPEN_LIMIT: Duration = Duration::from_secs(10);
 /// Level lines (about 12 a second) a listening must have had before silence counts as "no sound".
 const SILENT_LEVELS: u32 = 6;
+/// With the microphone open, level lines come about 12 times a second whatever the loudness. A
+/// gap this long means the input stopped (the audio setup changed and did not come back).
+const MIC_GAP: Duration = Duration::from_secs(5);
+/// What the user is told when the microphone stops; i18n.ts translates it.
+pub const MIC_LOST: &str = "the microphone stopped sending sound";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +104,8 @@ struct Listening {
     child: Child,
     stdin: ChildStdin,
     purpose: Purpose,
+    /// "stop" was sent: the input closes on purpose, a gap in the levels is not a lost microphone.
+    stopping: bool,
 }
 
 #[derive(Default)]
@@ -150,12 +157,21 @@ fn log_line(log: &mut Option<std::fs::File>, started: Instant, line: &str) {
 /// always mode would run that command forever.
 static FILE_SPENT: AtomicBool = AtomicBool::new(false);
 
-/// How "myDive" comes out of the recognizers: "My Dive" (SpeechTranscriber), "ma Dive"
-/// (Italian dictation), "ma i dive" (Italian SpeechTranscriber), "mai daiv" (said the Italian
-/// way). One word, two, or "ma i" and the second. Only forms seen in the tests: each one more is
-/// a phrase more that wakes myDive ("may dive" is everyday English).
-const WAKE_FIRST: [&str; 3] = ["my", "mai", "ma"];
-const WAKE_SECOND: [&str; 3] = ["dive", "daiv", "daive"];
+/// How "myDive" comes out of the recognizers, as a first and a second part: "My Dive"
+/// (SpeechTranscriber), "ma Dive" (Italian dictation), "ma i dive" and "Mai dive" (Italian
+/// SpeechTranscriber), "mai daiv" (said the Italian way), and from the 2026-12-20 runs on the
+/// developer's Mac "Mai dai", "Mi dive" and "My dave". One word, two, or "ma i" and the second.
+/// Only forms seen in the tests: each one more is a phrase more that wakes myDive ("may dive" is
+/// everyday English, "ma dai" and "mi dai" everyday Italian, so "dai" follows only my and mai).
+fn wake_pair(first: &str, second: &str) -> bool {
+    match second {
+        "dive" | "daiv" | "daive" => matches!(first, "my" | "mai" | "ma" | "mi"),
+        "dai" | "dave" => matches!(first, "my" | "mai"),
+        // "my dive" in an Italian voice (2026-12-20); "vive" alone is everyday Italian.
+        "vive" => first == "mai",
+        _ => false,
+    }
+}
 
 /// The words of a phrase, lowercase, with where each ends; a hyphen splits ("My-Dive").
 fn words(text: &str) -> Vec<(String, usize)> {
@@ -176,36 +192,47 @@ fn words(text: &str) -> Vec<(String, usize)> {
         .collect()
 }
 
-/// Where "myDive" ends, when the phrase starts with it. Only at the start: a phrase that merely
-/// mentions myDive ("I use My Dive at work") is not talking to it.
-fn wake_end(text: &str) -> Option<usize> {
+/// Where the chosen wake word ends, when the phrase starts with it. Only at the start: a phrase
+/// that merely mentions myDive ("I use My Dive at work") is not talking to it.
+fn wake_end_for(word: WakeWord, text: &str) -> Option<usize> {
+    let end = wake_word_end(word, text)?;
+    // "Computer's frozen", "My Dive's price": a possessive, not a call.
+    (!text[end..].starts_with(['\'', '\u{2019}'])).then_some(end)
+}
+
+fn wake_word_end(word: WakeWord, text: &str) -> Option<usize> {
     let w = words(text);
-    let second = |k: usize| {
-        w.get(k)
-            .is_some_and(|(s, _)| WAKE_SECOND.contains(&s.as_str()))
-    };
     let (first, end) = w.first()?;
-    if WAKE_FIRST.iter().any(|f| {
-        first
-            .strip_prefix(f)
-            .is_some_and(|r| WAKE_SECOND.contains(&r))
-    }) {
+    if word == WakeWord::Computer {
+        return (first == "computer").then_some(*end);
+    }
+    let joined =
+        (1..first.len()).any(|k| first.is_char_boundary(k) && wake_pair(&first[..k], &first[k..]));
+    if joined {
         return Some(*end);
     }
-    if WAKE_FIRST.contains(&first.as_str()) && second(1) {
+    if w.get(1).is_some_and(|(s, _)| wake_pair(first, s)) {
         return Some(w[1].1);
     }
-    if first == "ma" && w.get(1).is_some_and(|(s, _)| s == "i") && second(2) {
-        return Some(w[2].1);
+    if first == "ma"
+        && w.get(1).is_some_and(|(s, _)| s == "i")
+        && let Some((_, e)) = w.get(2).filter(|(s, _)| wake_pair("ma", s))
+    {
+        return Some(*e);
     }
     None
 }
 
-/// The command in a phrase that starts with "myDive" (see [`WAKE_FIRST`]): what follows it,
+/// The command in a phrase that starts with "myDive" (see [`wake_pair`]): what follows it,
 /// without the comma or colon after it. None when the phrase does not start with the wake word
 /// or nothing follows it.
+#[cfg(test)]
 pub fn wake_command(text: &str) -> Option<String> {
-    let rest = text[wake_end(text)?..]
+    wake_command_for(WakeWord::MyDive, text)
+}
+
+pub fn wake_command_for(word: WakeWord, text: &str) -> Option<String> {
+    let rest = text[wake_end_for(word, text)?..]
         .trim_start_matches(|c: char| c.is_whitespace() || ",.:;!?-".contains(c))
         .trim();
     (!rest.is_empty()).then(|| rest.to_string())
@@ -225,18 +252,43 @@ pub enum Settled {
 /// The wake word over settled phrases (always mode).
 #[derive(Default)]
 pub struct Wake {
+    pub word: WakeWord,
     /// When a bare "myDive" was heard.
     armed: Option<Instant>,
+    /// The phrase being spoken started with the wake word and a command while it was being
+    /// heard: the command's first word, and when. The Italian recognizer can drop the wake word
+    /// when the phrase settles ("My Dive cerca…" settles as "Cerca…"); the phrase still counts if
+    /// it starts with that same word, within WAKE_WINDOW. A partial "Mi dive un" that settles as
+    /// "Mi diverto un sacco" does not: its first word is not the command's.
+    in_partial: Option<(String, Instant)>,
 }
 
 impl Wake {
+    /// Words of the phrase still being spoken.
+    pub fn hearing(&mut self, partial: &str) {
+        let first = wake_command_for(self.word, partial)
+            .and_then(|c| words(&c).into_iter().next().map(|(w, _)| w));
+        if let Some(first) = first {
+            self.in_partial = Some((first, Instant::now()));
+        }
+    }
+
+    /// The words being spoken started with the wake word and a command.
+    pub fn heard_wake(&self) -> bool {
+        self.in_partial.is_some()
+    }
+
     pub fn settle(&mut self, phrase: &str, now: Instant) -> Settled {
-        let was_armed = self.armed(now);
+        let in_partial = self.in_partial.take().is_some_and(|(first, seen)| {
+            now.saturating_duration_since(seen) <= WAKE_WINDOW
+                && words(phrase).first().is_some_and(|(w, _)| *w == first)
+        });
+        let was_armed = self.armed(now) || in_partial;
         self.armed = None;
-        if let Some(command) = wake_command(phrase) {
+        if let Some(command) = wake_command_for(self.word, phrase) {
             return Settled::Command(command);
         }
-        if wake_end(phrase).is_some() {
+        if wake_end_for(self.word, phrase).is_some() {
             self.armed = Some(now);
             return Settled::Armed;
         }
@@ -318,6 +370,14 @@ fn helper_path() -> Option<std::path::PathBuf> {
 }
 
 impl Ears {
+    fn stopping(&self, id: u64) -> bool {
+        self.now
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l.id == id && l.stopping)
+    }
+
     fn current(&self) -> Option<u64> {
         self.now.lock().unwrap().as_ref().map(|l| l.id)
     }
@@ -351,6 +411,12 @@ impl Ears {
         if !locale.is_empty() {
             cmd.args(["--locale", locale]);
         }
+        let (mic, gain) = mic(app);
+        cmd.args(mic_args(&mic, gain));
+        let word = wake_word(app);
+        if word == WakeWord::Computer {
+            cmd.args(["--word", "Computer"]);
+        }
         // Tests in a VM without a microphone: an audio file plays as if spoken, until it has
         // given a command once.
         let file = std::env::var("MYDIVE_VOICE_FILE").ok();
@@ -379,6 +445,7 @@ impl Ears {
             child,
             stdin,
             purpose,
+            stopping: false,
         });
         drop(now);
 
@@ -391,24 +458,47 @@ impl Ears {
             // speech model downloading): until one of them, OPEN_LIMIT runs.
             let opened = Arc::new(AtomicBool::new(false));
             let busy = Arc::new(AtomicBool::new(false));
+            // From when the microphone has OPEN_LIMIT to open: the start, then again once the
+            // helper says it is allowed (a download or the permission prompt is over).
+            let opening = Arc::new(Mutex::new(started));
+            // The helper said the microphone is allowed: a microphone that then does not open is
+            // the audio service, not the permission.
+            let mut allowed = false;
+            // The last level line, and whether listening was ended because none came for MIC_GAP.
+            let sound = Arc::new(Mutex::new(Instant::now()));
+            let lost = Arc::new(AtomicBool::new(false));
             let mut log = voice_log(&app);
             log_line(&mut log, started, &format!("listen {purpose:?}"));
-            let wake = Arc::new(Mutex::new(Wake::default()));
+            let wake = Arc::new(Mutex::new(Wake {
+                word,
+                ..Wake::default()
+            }));
             // In always mode, when the words being spoken last changed: a pause settles them.
             let changed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
             {
                 let (ears, app, wake, changed) =
                     (ears.clone(), app.clone(), wake.clone(), changed.clone());
-                let (opened, busy) = (opened.clone(), busy.clone());
+                let (opened, busy, opening) = (opened.clone(), busy.clone(), opening.clone());
+                let (sound, lost) = (sound.clone(), lost.clone());
                 std::thread::spawn(move || {
                     let mut armed = false;
                     while ears.current() == Some(id) {
                         std::thread::sleep(Duration::from_millis(200));
                         if !opened.load(Ordering::SeqCst)
                             && !busy.load(Ordering::SeqCst)
-                            && started.elapsed() >= OPEN_LIMIT
+                            && opening.lock().unwrap().elapsed() >= OPEN_LIMIT
                         {
                             // The microphone never opened: the reader reports it.
+                            ears.end(id);
+                        }
+                        if opened.load(Ordering::SeqCst)
+                            && !from_file
+                            && !ears.stopping(id)
+                            && sound.lock().unwrap().elapsed() >= MIC_GAP
+                        {
+                            // The input went quiet: not silence (that still sends levels), no
+                            // audio at all. The reader reports it.
+                            lost.store(true, Ordering::SeqCst);
                             ears.end(id);
                         }
                         match purpose {
@@ -462,6 +552,7 @@ impl Ears {
                 match (l.kind.as_str(), purpose) {
                     ("ready", _) => {
                         ready = true;
+                        *sound.lock().unwrap() = Instant::now();
                         opened.store(true, Ordering::SeqCst);
                         let _ = app.emit("voice", Heard::Listening { purpose });
                     }
@@ -481,18 +572,27 @@ impl Ears {
                     ("partial", Purpose::Always) => {
                         *changed.lock().unwrap() = Some(Instant::now());
                         // Shown live, but only a settled phrase decides.
-                        let shown = wake_command(&l.text).or_else(|| {
-                            wake.lock()
-                                .unwrap()
-                                .armed(Instant::now())
-                                .then(|| l.text.clone())
-                        });
+                        let shown = {
+                            let mut w = wake.lock().unwrap();
+                            w.hearing(&l.text);
+                            wake_command_for(w.word, &l.text).or_else(|| {
+                                (w.armed(Instant::now()) || w.heard_wake()).then(|| l.text.clone())
+                            })
+                        };
                         if let Some(text) = shown {
                             let _ = app.emit("voice", Heard::Words { text });
                         }
                     }
                     ("final", Purpose::Always) => {
                         let settled = wake.lock().unwrap().settle(&l.text, Instant::now());
+                        // How each phrase was taken, never its words: "heard, not for myDive" and
+                        // "not heard" look alike to the user.
+                        let taken = match &settled {
+                            Settled::Command(_) => "command",
+                            Settled::Armed => "myDive alone, waiting for the command",
+                            Settled::Forget => "no myDive at the start: ignored",
+                        };
+                        log_line(&mut log, started, &format!("settled: {taken}"));
                         match settled {
                             Settled::Command(text) => {
                                 let _ = app.emit("voice", Heard::Words { text: text.clone() });
@@ -512,18 +612,31 @@ impl Ears {
                             }
                         }
                     }
+                    ("stage", _) if l.text == "microphone allowed" => {
+                        allowed = true;
+                        *opening.lock().unwrap() = Instant::now();
+                        busy.store(false, Ordering::SeqCst);
+                    }
                     ("status", _) => {
                         busy.store(true, Ordering::SeqCst);
                         let _ = app.emit("voice", Heard::Status { text: l.text });
                     }
                     ("level", _) => {
                         if let Ok(level) = l.text.parse::<f32>() {
+                            *sound.lock().unwrap() = Instant::now();
                             levels += 1;
                             loudest = loudest.max(level);
                             let _ = app.emit("voice", Heard::Level { level });
                         }
                     }
-                    ("error", _) => error = Some(l.text),
+                    ("error", _) => {
+                        error = Some(l.text);
+                        // The helper can go on sending levels after its recognizer failed: the
+                        // meter would move while nothing is understood. End it and say so.
+                        if purpose == Purpose::Always {
+                            ears.end(id);
+                        }
+                    }
                     ("done", _) => {
                         done = true;
                         break;
@@ -531,10 +644,18 @@ impl Ears {
                     _ => {}
                 }
             }
-            if !done && error.is_none() {
+            let lost = lost.load(Ordering::SeqCst);
+            if lost {
+                error = Some(match purpose {
+                    Purpose::Always => format!("{MIC_LOST}: myDive listens again in a moment"),
+                    Purpose::Hold => format!("{MIC_LOST}: try again"),
+                });
+            } else if !done && error.is_none() {
                 // Ended from here (STOP_GRACE, OPEN_LIMIT) or crashed.
                 error = Some(if ready {
                     "the voice helper did not finish: what was heard is dropped".to_string()
+                } else if allowed {
+                    format!("{AUDIO_STUCK}: restart the Mac, or run sudo killall coreaudiod")
                 } else {
                     "the microphone did not open: is myDive allowed in System Settings, \
                      Privacy & Security, Microphone?"
@@ -583,6 +704,24 @@ impl Ears {
                 (Some(text), _) => then(&app, text, purpose),
                 (None, Some(text)) => {
                     let _ = app.emit("voice", Heard::Error { text });
+                    // A lost microphone, or an audio service that did not answer: once the
+                    // user restarts it (or the input comes back), always mode is listening again.
+                    // Not when myDive may not use the microphone or this Mac cannot recognize:
+                    // trying again would only repeat it.
+                    let retry = lost || allowed || ready;
+                    if retry && purpose == Purpose::Always {
+                        // The warning stays on screen; listening comes back by itself, slower
+                        // each time it fails again soon. A listening that worked for a minute
+                        // starts the count again: an AirPods switch an hour later waits little.
+                        let quick = if ready && started.elapsed() >= Duration::from_secs(60) {
+                            ears.quick_ends.store(1, Ordering::Relaxed);
+                            1
+                        } else {
+                            ears.quick_ends.fetch_add(1, Ordering::Relaxed) + 1
+                        };
+                        std::thread::sleep(relisten_delay(quick));
+                        then(&app, String::new(), purpose);
+                    }
                 }
                 (None, None) if purpose == Purpose::Always && !ready => {
                     let _ = app.emit(
@@ -634,6 +773,7 @@ impl Ears {
     /// A command for the helper ("stop", "flush"), if listening `id` is still the one running.
     fn send(&self, id: u64, line: &str) {
         if let Some(l) = self.now.lock().unwrap().as_mut().filter(|l| l.id == id) {
+            l.stopping |= line == "stop";
             let _ = writeln!(l.stdin, "{line}");
             let _ = l.stdin.flush();
         }
@@ -686,6 +826,292 @@ impl Ears {
     }
 }
 
+/// The wake word chosen in the settings.
+pub fn wake_word(app: &AppHandle) -> WakeWord {
+    let state = app.state::<crate::AppState>();
+    state
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .unwrap_or_default()
+        .wake_word
+}
+
+/// The microphone chosen in the settings (empty: the system's) and its gain in percent.
+pub fn mic(app: &AppHandle) -> (String, u32) {
+    let state = app.state::<crate::AppState>();
+    let s = state.store.lock().unwrap().settings().unwrap_or_default();
+    (s.mic, s.mic_gain)
+}
+
+fn mic_args(mic: &str, gain: u32) -> Vec<String> {
+    let mut args = Vec::new();
+    if !mic.is_empty() {
+        args.extend(["--device".to_string(), mic.to_string()]);
+    }
+    if gain != 100 {
+        args.extend(["--gain".to_string(), format!("{:.2}", gain as f32 / 100.0)]);
+    }
+    args
+}
+
+/// An input the system has, as the helper lists it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Mic {
+    pub uid: String,
+    pub name: String,
+    pub default: bool,
+}
+
+/// How long listing the inputs may take. CoreAudio can hang when the system's audio service
+/// (coreaudiod) is stuck: the helper then never answers (2026-12-20, the developer's Mac).
+pub const LIST_LIMIT: Duration = Duration::from_secs(3);
+/// What the user is told then; i18n.ts translates it.
+pub const AUDIO_STUCK: &str = "the Mac's audio service (coreaudiod) does not answer";
+
+/// The system's inputs, the one it uses now marked default. Never waits past LIST_LIMIT.
+pub fn list_mics() -> Result<Vec<Mic>, String> {
+    let path = helper_path().ok_or("the voice helper (mydive-listen) is missing from the app")?;
+    let mut child = Command::new(path)
+        .arg("--list-devices")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not list the microphones: {e}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("could not list the microphones")?;
+    let reader = std::thread::spawn(move || {
+        BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|l| serde_json::from_str::<Mic>(&l).ok())
+            .collect::<Vec<_>>()
+    });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < LIST_LIMIT => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AUDIO_STUCK.into());
+            }
+        }
+    }
+    reader
+        .join()
+        .map_err(|_| "could not list the microphones".to_string())
+}
+
+/// What the settings window's microphone test is told ("mic-test").
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Tested {
+    Level {
+        level: f32,
+    },
+    /// The words heard; `wake` when they start with myDive as always mode would take it.
+    Words {
+        text: String,
+        wake: bool,
+    },
+    /// What the helper said about the microphone (the one in use, a change).
+    Note {
+        text: String,
+    },
+    Error {
+        text: String,
+    },
+    End,
+}
+
+/// How long a microphone test listens.
+pub const TEST_LIMIT: Duration = Duration::from_secs(20);
+
+/// The microphone test in the settings: the chosen input and gain, its level and the words
+/// heard, nothing run. Voice is closed meanwhile, or "myDive, …" said as a test would run.
+#[derive(Default)]
+pub struct MicTest {
+    now: Mutex<Option<(u64, Child)>>,
+    next: AtomicU64,
+    /// From the click to the helper running: voice must not reopen in between (a cancelled
+    /// countdown, the previous test ending, the kill switch).
+    opening: AtomicBool,
+}
+
+impl MicTest {
+    pub fn running(&self) -> bool {
+        self.opening.load(Ordering::SeqCst) || self.now.lock().unwrap().is_some()
+    }
+
+    /// Called before closing voice for a test; `start` clears it, whatever its outcome.
+    pub fn opening(&self) {
+        self.opening.store(true, Ordering::SeqCst);
+    }
+
+    pub fn start(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        mic: &str,
+        gain: u32,
+        locale: &str,
+        word: WakeWord,
+        ended: impl Fn(&AppHandle) + Send + 'static,
+    ) -> Result<(), String> {
+        self.opening();
+        let started = self.spawn(app, mic, gain, locale, word, ended);
+        self.opening.store(false, Ordering::SeqCst);
+        started
+    }
+
+    fn spawn(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        mic: &str,
+        gain: u32,
+        locale: &str,
+        word: WakeWord,
+        ended: impl Fn(&AppHandle) + Send + 'static,
+    ) -> Result<(), String> {
+        self.stop();
+        let path =
+            helper_path().ok_or("the voice helper (mydive-listen) is missing from the app")?;
+        let mut cmd = Command::new(path);
+        cmd.args(["--word", WAKE_WORD]);
+        if !locale.is_empty() {
+            cmd.args(["--locale", locale]);
+        }
+        if word == WakeWord::Computer {
+            cmd.args(["--word", "Computer"]);
+        }
+        let mut child = cmd
+            .args(mic_args(mic, gain))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not listen: {e}"))?;
+        let stdout = child.stdout.take().ok_or("could not listen")?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.now.lock().unwrap() = Some((id, child));
+        let test = self.clone();
+        let app = app.clone();
+        let sound = Arc::new(Mutex::new(None::<Instant>));
+        {
+            let (test, app, sound) = (test.clone(), app.clone(), sound.clone());
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                while test.is(id) {
+                    std::thread::sleep(Duration::from_millis(200));
+                    let quiet = sound
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|t| t.elapsed() >= MIC_GAP);
+                    if quiet {
+                        let _ = app.emit(
+                            "mic-test",
+                            Tested::Error {
+                                text: MIC_LOST.into(),
+                            },
+                        );
+                    }
+                    if quiet || started.elapsed() >= TEST_LIMIT {
+                        test.end(id);
+                    }
+                }
+            });
+        }
+        std::thread::spawn(move || {
+            let emit = |t: Tested| {
+                let _ = app.emit("mic-test", t);
+            };
+            // As always mode decides: the wake word in the words being spoken counts.
+            let mut wake = Wake {
+                word,
+                ..Wake::default()
+            };
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let Ok(l) = serde_json::from_str::<Line>(&line) else {
+                    continue;
+                };
+                match l.kind.as_str() {
+                    "ready" => *sound.lock().unwrap() = Some(Instant::now()),
+                    "level" => {
+                        if let Ok(level) = l.text.parse::<f32>() {
+                            *sound.lock().unwrap() = Some(Instant::now());
+                            emit(Tested::Level { level });
+                        }
+                    }
+                    "partial" => {
+                        wake.hearing(&l.text);
+                        emit(Tested::Words {
+                            wake: wake.heard_wake(),
+                            text: l.text,
+                        })
+                    }
+                    "final" => {
+                        let taken = wake.settle(&l.text, Instant::now());
+                        emit(Tested::Words {
+                            wake: !matches!(taken, Settled::Forget),
+                            text: l.text,
+                        })
+                    }
+                    "stage"
+                        if l.text.starts_with("microphone")
+                            || l.text.starts_with("the microphone")
+                            || l.text.starts_with("no microphone")
+                            || l.text.starts_with("the chosen")
+                            || l.text.starts_with("the audio setup") =>
+                    {
+                        emit(Tested::Note { text: l.text })
+                    }
+                    "status" => emit(Tested::Note { text: l.text }),
+                    "error" => emit(Tested::Error { text: l.text }),
+                    "done" => break,
+                    _ => {}
+                }
+            }
+            test.end(id);
+            emit(Tested::End);
+            ended(&app);
+        });
+        Ok(())
+    }
+
+    fn is(&self, id: u64) -> bool {
+        self.now
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(i, _)| *i == id)
+    }
+
+    fn end(&self, id: u64) {
+        let mut now = self.now.lock().unwrap();
+        if now.as_ref().is_some_and(|(i, _)| *i == id)
+            && let Some((_, mut child)) = now.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    pub fn stop(&self) {
+        if let Some((_, mut child)) = self.now.lock().unwrap().take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// The voice setting as it is now.
 pub fn mode(app: &AppHandle) -> (Voice, String) {
     let state = app.state::<crate::AppState>();
@@ -728,6 +1154,164 @@ mod tests {
             wake_command("Mydive open Notes").as_deref(),
             Some("open Notes")
         );
+        // How the developer's Mac heard it on 2026-12-20.
+        assert_eq!(
+            wake_command("Mai dai, che tempo fa a Milano").as_deref(),
+            Some("che tempo fa a Milano")
+        );
+        assert_eq!(
+            wake_command("Mi dive, scrivi una nota").as_deref(),
+            Some("scrivi una nota")
+        );
+        assert_eq!(
+            wake_command("Mai dive apri le note").as_deref(),
+            Some("apri le note")
+        );
+        assert_eq!(
+            wake_command("my dave, apri la calcolatrice").as_deref(),
+            Some("apri la calcolatrice")
+        );
+    }
+
+    #[test]
+    fn the_voice_log_never_holds_the_words() {
+        let line = r#"{"kind":"final","text":"myDive apri le note"}"#;
+        let parsed: Line = serde_json::from_str(line).unwrap();
+        let kept = loggable(line, Some(&parsed)).unwrap();
+        assert_eq!(kept, "final: 19 characters");
+        assert!(!kept.contains("note"));
+        let line = r#"{"kind":"partial","text":"apri"}"#;
+        let parsed: Line = serde_json::from_str(line).unwrap();
+        assert_eq!(
+            loggable(line, Some(&parsed)).unwrap(),
+            "partial: 4 characters"
+        );
+        let line = r#"{"kind":"level","text":"0.3"}"#;
+        let parsed: Line = serde_json::from_str(line).unwrap();
+        assert_eq!(loggable(line, Some(&parsed)), None);
+    }
+
+    #[test]
+    fn the_system_microphone_and_full_gain_send_no_argument() {
+        assert!(mic_args("", 100).is_empty());
+        assert_eq!(
+            mic_args("BuiltInMicrophoneDevice", 255),
+            ["--device", "BuiltInMicrophoneDevice", "--gain", "2.55"]
+        );
+        assert_eq!(mic_args("", 50), ["--gain", "0.50"]);
+    }
+
+    #[test]
+    fn a_wake_set_to_computer_takes_only_computer() {
+        let t = Instant::now();
+        let mut wake = Wake {
+            word: WakeWord::Computer,
+            ..Wake::default()
+        };
+        assert_eq!(wake.settle("myDive apri le note", t), Settled::Forget);
+        wake.hearing("myDive apri");
+        assert_eq!(wake.settle("apri le note", t), Settled::Forget);
+        wake.hearing("Computer apri");
+        assert_eq!(
+            wake.settle("apri le note", t),
+            Settled::Command("apri le note".into())
+        );
+        assert_eq!(wake.settle("Computer.", t), Settled::Armed);
+        // Under myDive, "computer" is just a word.
+        assert_eq!(
+            Wake::default().settle("Computer, apri le note", t),
+            Settled::Forget
+        );
+    }
+
+    #[test]
+    fn a_partial_wake_word_counts_only_for_the_same_command() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        // "Mi diverto un sacco" guessed as "Mi dive un" while it was being said.
+        wake.hearing("Mi dive un");
+        assert!(wake.heard_wake());
+        assert_eq!(
+            wake.settle("Mi diverto un sacco con questo gioco", t),
+            Settled::Forget
+        );
+        // A guess thrown away (no settled phrase) is not carried to a phrase much later.
+        wake.hearing("Mai dive cerca");
+        let later = Instant::now() + WAKE_WINDOW + Duration::from_secs(1);
+        assert_eq!(wake.settle("cerca casa al mare", later), Settled::Forget);
+    }
+
+    #[test]
+    fn a_wake_word_mid_phrase_while_speaking_does_not_count() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        wake.hearing("ieri my dive");
+        assert_eq!(wake.settle("ieri my dive era lento", t), Settled::Forget);
+    }
+
+    #[test]
+    fn a_wake_word_heard_while_armed_does_not_leak_into_the_next_phrase() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        assert_eq!(wake.settle("myDive", t), Settled::Armed);
+        wake.hearing("myDive apri");
+        assert_eq!(
+            wake.settle("myDive apri le note", t),
+            Settled::Command("apri le note".into())
+        );
+        assert_eq!(wake.settle("che bella giornata", t), Settled::Forget);
+    }
+
+    #[test]
+    fn wake_forms_that_only_my_and_mai_take() {
+        assert_eq!(wake_command("ma dave apri"), None);
+        assert_eq!(wake_command("mi vive bene"), None);
+        assert_eq!(wake_command("Daiv apri Safari"), None);
+        assert_eq!(wake_command("my vive"), None);
+        assert_eq!(wake_command("My Dive's price went up"), None);
+        assert_eq!(
+            wake_command_for(WakeWord::Computer, "Computer's frozen again"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_italian_recognizer_s_halves_and_computer() {
+        // "myDive" kept only as its second half, or as "Mai vive" (2026-12-20).
+        // "Dive" alone is not it: "Dive computers are on sale" is talk.
+        assert_eq!(
+            wake_command("Dive cerca informazioni sulla Salernitana"),
+            None
+        );
+        assert_eq!(wake_command("Dive computers are on sale this week"), None);
+        assert_eq!(
+            wake_command("Mai vive cerca il meteo").as_deref(),
+            Some("cerca il meteo")
+        );
+        let c = WakeWord::Computer;
+        assert_eq!(
+            wake_command_for(c, "Computer, cerca il meteo di Roma").as_deref(),
+            Some("cerca il meteo di Roma")
+        );
+        assert_eq!(wake_command_for(c, "My Dive, cerca il meteo"), None);
+        assert_eq!(wake_command_for(c, "il computer si è bloccato"), None);
+        assert_eq!(wake_command_for(c, "computer"), None);
+    }
+
+    #[test]
+    fn a_wake_word_heard_while_speaking_counts_when_the_phrase_drops_it() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        wake.hearing("My");
+        wake.hearing("My Dive cerca");
+        assert_eq!(
+            wake.settle("Cerca informazioni sulla Salernitana su Internet.", t),
+            Settled::Command("Cerca informazioni sulla Salernitana su Internet.".into())
+        );
+        // The next phrase starts afresh.
+        assert_eq!(wake.settle("che bella giornata", t), Settled::Forget);
+        wake.hearing("che bella");
+        assert_eq!(wake.settle("che bella giornata", t), Settled::Forget);
     }
 
     #[test]
@@ -737,6 +1321,11 @@ mod tests {
         assert_eq!(wake_command("amy dive"), None);
         assert_eq!(wake_command("ma dove vai"), None);
         assert_eq!(wake_command("ma i dati"), None);
+        // Everyday Italian that is close to the new forms.
+        assert_eq!(wake_command("ma dai, non ci credo"), None);
+        assert_eq!(wake_command("mi dai una mano"), None);
+        assert_eq!(wake_command("ma i dai"), None);
+        assert_eq!(wake_command("my day was long"), None);
         assert_eq!(wake_command("le dive del cinema"), None);
         assert_eq!(wake_command("così è, mà dive"), None);
         assert_eq!(wake_command("My Dive,"), None);
@@ -865,6 +1454,7 @@ mod tests {
             child,
             stdin,
             purpose: Purpose::Hold,
+            stopping: false,
         });
         assert!(
             !ears.cancel_listening(6),
