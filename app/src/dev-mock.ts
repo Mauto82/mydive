@@ -10,6 +10,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
   let next = 1;
   const lang = new URLSearchParams(location.search).get("lang") ?? "it";
   const settings = {
+    driver: "auto",
     provider: "ollama",
     ollama_host: "http://127.0.0.1:11434",
     ollama_model: "glm-5.4:cloud",
@@ -71,6 +72,11 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     ],
     data_location: "Ollama cloud (ollama.com servers): screenshots leave this computer",
     key_status: {},
+    detect_drivers: {
+      ollama: { installed: true, running: true },
+      claude_code: { installed: true, link: "other", other: "tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp'" },
+      claude_app: { installed: false, link: "none", other: null },
+    },
   };
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "dev" }, currentWebview: { windowLabel: "dev", label: "dev" } },

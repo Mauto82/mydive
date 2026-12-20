@@ -4,7 +4,11 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type ProviderKind = "ollama" | "openrouter" | "openai_compat";
 
+/** Who plans the steps; "auto" until the settings window picks one from what is installed. */
+export type Driver = "auto" | "model" | "claude";
+
 export interface Settings {
+  driver: Driver;
   provider: ProviderKind;
   ollama_host: string;
   ollama_model: string;
@@ -37,6 +41,19 @@ export type Heard =
   | { kind: "level"; level: number }
   | { kind: "off" }
   | { kind: "error"; text: string };
+
+/** What drivers.rs found on this Mac. */
+export interface ClaudeFound {
+  installed: boolean;
+  /** "this_app": myDive's server in Claude is this app; "other": another command (in `other`). */
+  link: "none" | "this_app" | "other";
+  other: string | null;
+}
+export interface Drivers {
+  ollama: { installed: boolean; running: boolean };
+  claude_code: ClaudeFound;
+  claude_app: ClaudeFound;
+}
 
 export interface Permissions {
   accessibility: boolean;
@@ -120,6 +137,8 @@ export const api = {
   deleteProfile: (file: string) => invoke<void>("delete_profile", { file }),
   importProfile: (text: string, name: string) => invoke<string>("import_profile", { text, name }),
   exportProfile: (file: string) => invoke<string>("export_profile", { file }),
+  detectDrivers: () => invoke<Drivers>("detect_drivers"),
+  connectClaude: (target: "code" | "app") => invoke<void>("connect_claude", { target }),
 };
 
 export const onAgentEvent = (f: (e: AgentEvent) => void): Promise<UnlistenFn> =>

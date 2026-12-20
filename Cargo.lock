@@ -2701,12 +2701,14 @@ dependencies = [
  "anyhow",
  "mydive-core",
  "mydive-macos",
+ "mydive-mcp",
  "mydive-store",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
+ "tokio",
 ]
 
 [[package]]

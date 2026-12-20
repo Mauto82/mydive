@@ -80,9 +80,22 @@ pub enum Voice {
     Always,
 }
 
+/// Who plans the steps: myDive's own agent with the model set here, or Claude through myDive's
+/// MCP server (the task is given in Claude Code or the Claude app).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Driver {
+    /// Not chosen yet: the settings window picks one from what is installed and saves it.
+    #[default]
+    Auto,
+    Model,
+    Claude,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub driver: Driver,
     pub provider: ProviderKind,
     pub ollama_host: String,
     pub ollama_model: String,
@@ -117,6 +130,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            driver: Driver::Auto,
             provider: ProviderKind::Ollama,
             ollama_host: DEFAULT_HOST.into(),
             ollama_model: "glm-5.4:cloud".into(),

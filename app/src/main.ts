@@ -1,5 +1,5 @@
 import "./dev-mock";
-import { api, INSTRUCTIONS_MAX, onFinished, type ProviderKind, type Settings } from "./api";
+import { api, INSTRUCTIONS_MAX, onFinished, type ClaudeFound, type Drivers, type ProviderKind, type Settings } from "./api";
 
 import { loadLanguage, said, statusLabel, t, when } from "./i18n";
 
@@ -21,6 +21,7 @@ function showPane(name: string) {
   $("pane-title").textContent = link?.textContent?.replace("!", "").trim() ?? "";
   if (pane === "history") loadHistory();
   if (pane === "profile") loadProfiles();
+  if (pane === "model" && loaded) loadDrivers();
 }
 window.addEventListener("hashchange", () => showPane(location.hash.slice(1)));
 
@@ -55,11 +56,14 @@ function fillSettings(s: Settings) {
     else el.value = String(v);
   }
   showProviderFields();
+  showDriverParts();
 }
 
 function readSettings(): Settings {
   const s = { ...settings };
   const str = (k: keyof Settings) => (field(k).value ?? "").trim();
+  // Empty until a driver is picked (auto): keep the saved one.
+  s.driver = (str("driver") || settings.driver) as Settings["driver"];
   s.provider = str("provider") as ProviderKind;
   s.ollama_host = str("ollama_host");
   s.ollama_model = str("ollama_model");
@@ -82,6 +86,70 @@ function readSettings(): Settings {
     .filter(Boolean);
   return s;
 }
+
+// --- who uses the Mac ---------------------------------------------------------
+function showDriverParts() {
+  const claude = field("driver").value === "claude";
+  $("claude-part").hidden = !claude;
+  $("model-part").hidden = claude;
+}
+field("driver").addEventListener("change", showDriverParts);
+
+function claudeRow(id: string, button: string, c: ClaudeFound) {
+  const state = $(id);
+  const linked = c.link === "this_app";
+  state.textContent = !c.installed
+    ? t("set.notFound")
+    : linked
+      ? t("set.claudeLinked")
+      : c.link === "other"
+        ? t("set.claudeOther")
+        : t("set.claudeNotLinked");
+  state.title = c.other ?? "";
+  state.className = `state ${linked ? "ok" : c.installed ? "" : "no"}`;
+  const b = $(button);
+  b.hidden = !c.installed || linked;
+  b.textContent = c.link === "other" ? t("set.reconnect") : t("set.connect");
+}
+
+/** Shows what is installed; the first time, picks who uses the Mac from it and saves. */
+async function loadDrivers(): Promise<Drivers> {
+  const d = await api.detectDrivers();
+  const o = $("found-ollama");
+  o.textContent = d.ollama.installed
+    ? t(d.ollama.running ? "set.ollamaRunning" : "set.ollamaStopped")
+    : d.ollama.running
+      ? t("set.ollamaAnswers")
+      : t("set.notFound");
+  o.className = `state ${d.ollama.running ? "ok" : d.ollama.installed ? "" : "no"}`;
+  claudeRow("found-code", "connect-code", d.claude_code);
+  claudeRow("found-app", "connect-app", d.claude_app);
+  if (settings.driver === "auto") {
+    // Claude did every everyday task through myDive's tools (docs/experiments.md section 42).
+    field("driver").value = d.claude_code.installed || d.claude_app.installed ? "claude" : "model";
+    showDriverParts();
+    save();
+  }
+  return d;
+}
+
+async function connect(target: "code" | "app") {
+  const note = $("connect-note");
+  note.classList.remove("error");
+  try {
+    await api.connectClaude(target);
+    note.textContent = t(target === "code" ? "set.connectedCode" : "set.connectedApp");
+    field("driver").value = "claude";
+    showDriverParts();
+    save();
+  } catch (e) {
+    note.textContent = said(String(e));
+    note.classList.add("error");
+  }
+  loadDrivers();
+}
+$("connect-code").onclick = () => connect("code");
+$("connect-app").onclick = () => connect("app");
 
 function showProviderFields() {
   const provider = field("provider").value;
@@ -357,6 +425,7 @@ async function init() {
   fillSettings(settings);
   loaded = true;
   showWhere(settings);
+  loadDrivers();
   await checkPermissions();
   // A missing permission opens on General, where it is.
   showPane($("perm-badge").hidden ? location.hash.slice(1) : "general");
