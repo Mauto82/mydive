@@ -132,6 +132,23 @@ Judge from the current screen whether the task is done. If every requirement is 
 evidence you can see for each and finish with your final answer. If not, say in one short \
 sentence what is still missing, then plan your next actions.";
 
+/// Guide mode: the user does every action; the model shows them one at a time.
+const GUIDE_TEXT: &str = "Guide mode: I do every action myself, you show me how. Nothing you \
+plan is run, except screenshot and zoom, which you may still use to look closer. Plan exactly one \
+action per turn, the next one I should do, with its coordinates as usual, so it can be pointed \
+out on my screen: a turn without an action shows me nothing, so actions is empty only when the \
+task is done. Prefer an action with a place (click the app in the Dock rather than open_app), \
+so there is something to point at. In message write the instruction for me in {language}: one short sentence in \
+plain words that names what to click or press and where (for example: Click the File menu, top \
+left). For typing, say exactly what to type; name keys as on a Mac keyboard (Command, Option, \
+Return). Each turn you get my screen after I acted: if I did something else, or nothing changed, \
+adapt and tell me again. When the task is done, finish with a short summary in {language}.";
+
+/// The task as the model gets it in guide mode.
+pub fn guide_task(task: &str, language: &str) -> String {
+    format!("{task}\n\n{}", GUIDE_TEXT.replace("{language}", language))
+}
+
 /// The question at the step limit, when the model judges whether it is done (RunOptions at_limit).
 pub fn limit_text(task: &str) -> String {
     LIMIT_TEXT.replace("{task}", task)

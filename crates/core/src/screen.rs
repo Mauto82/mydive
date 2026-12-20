@@ -204,7 +204,46 @@ impl Screen {
         self.finish(geo, img, t0)
     }
 
-    /// The desktop grabbed and scaled to model space, with the geometry it was taken with.
+    /// Guide mode: waits until the user changes the screen (more than CHANGE_SHARE of it since
+    /// the wait began), then until it has stayed still for `quiet`, so a word being typed is
+    /// finished. `interrupted` is asked between frames (the Done button, the kill switch).
+    pub fn wait_change(
+        &self,
+        quiet: Duration,
+        max: Duration,
+        interrupted: &dyn Fn() -> bool,
+    ) -> Result<Waited> {
+        let t0 = Instant::now();
+        let base = without_menu_bars(self.frame()?);
+        let mut last = base.clone();
+        let mut moved: Option<Instant> = None;
+        loop {
+            if interrupted() {
+                return Ok(Waited::Interrupted);
+            }
+            if moved.is_some_and(|t| t.elapsed() >= quiet) {
+                return Ok(Waited::Changed);
+            }
+            if t0.elapsed() >= max {
+                return Ok(Waited::TimedOut);
+            }
+            sleep(WAIT_GAP);
+            let next = without_menu_bars(self.frame()?);
+            let changed = if next.dimensions() != last.dimensions() {
+                true
+            } else if moved.is_none() {
+                // Against the first frame: slow typing adds up.
+                base.dimensions() == next.dimensions() && changed_share(&base, &next) > CHANGE_SHARE
+            } else {
+                changed_share(&last, &next) >= STILL_SHARE
+            };
+            if changed {
+                moved = Some(Instant::now());
+            }
+            last = next;
+        }
+    }
+
     fn frame(&self) -> Result<(Geometry, RgbImage)> {
         let geo = geometry(&*self.platform, self.max_long_edge, self.mode)
             .unwrap_or_else(|_| self.geo.lock().unwrap().clone());
@@ -417,6 +456,59 @@ const STILL_GAP: Duration = Duration::from_millis(150);
 /// The share of pixels that may change between two frames of a still screen: a caret is about
 /// 40 pixels of a 1280x800 image (0.005%), a Finder icon in flight about 2500 (0.25%).
 const STILL_SHARE: f64 = 0.001;
+/// Guide mode: how often the screen is looked at while the user acts, and the share of pixels
+/// that counts as the user having done something: a caret is about 0.005%, a few typed
+/// characters or a focus ring more than 0.02%.
+const WAIT_GAP: Duration = Duration::from_millis(250);
+const CHANGE_SHARE: f64 = 0.0002;
+
+/// The menu bar's height in points: left out of guide mode's comparison. macOS shows its purple
+/// screen-recording indicator there when the capture starts, and the clock turns over; neither is
+/// the user acting, and a menu the user opens still shows below it.
+const MENU_BAR_PT: f64 = 30.0;
+
+/// The frame with the top MENU_BAR_PT of every display painted black.
+fn without_menu_bars((geo, mut img): (Geometry, RgbImage)) -> RgbImage {
+    let (sx, sy) = (
+        geo.model.0 as f64 / geo.logical.0,
+        geo.model.1 as f64 / geo.logical.1,
+    );
+    let one = [Display {
+        name: String::new(),
+        x: geo.origin.0,
+        y: geo.origin.1,
+        width: geo.logical.0,
+        height: geo.logical.1,
+        main: true,
+    }];
+    let displays = if geo.displays.is_empty() {
+        &one[..]
+    } else {
+        &geo.displays[..]
+    };
+    for d in displays {
+        let x0 = ((d.x - geo.origin.0) * sx).max(0.0) as u32;
+        let x1 = (((d.x + d.width - geo.origin.0) * sx) as u32).min(img.width());
+        let y0 = ((d.y - geo.origin.1) * sy).max(0.0) as u32;
+        let y1 = (((d.y - geo.origin.1 + MENU_BAR_PT) * sy) as u32).min(img.height());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+    }
+    img
+}
+
+/// How a wait for the user ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Waited {
+    /// The screen changed, then stayed still.
+    Changed,
+    /// `interrupted` said so: the user pressed Done, or the run was stopped.
+    Interrupted,
+    TimedOut,
+}
 
 /// The share of pixels whose colour moved by more than a little (24 on any channel, above JPEG
 /// noise) between two images of the same size.
@@ -477,6 +569,31 @@ mod tests {
             }
         }
         assert!(changed_share(&base, &icon) > STILL_SHARE);
+    }
+
+    #[test]
+    fn the_menu_bar_is_left_out_of_the_comparison() {
+        let geo = || Geometry {
+            origin: (0.0, 0.0),
+            logical: (1600.0, 1000.0),
+            model: (1280, 800),
+            displays: Vec::new(),
+        };
+        let base = RgbImage::from_pixel(1280, 800, image::Rgb([90, 140, 200]));
+        let paint = |rows: std::ops::Range<u32>| {
+            let mut img = base.clone();
+            for y in rows {
+                for x in 900..1000 {
+                    img.put_pixel(x, y, image::Rgb([150, 60, 230]));
+                }
+            }
+            without_menu_bars((geo(), img))
+        };
+        let clean = without_menu_bars((geo(), base.clone()));
+        // The recording indicator, inside the 24 model rows of the menu bar.
+        assert_eq!(changed_share(&clean, &paint(2..22)), 0.0);
+        // The same just below it counts.
+        assert!(changed_share(&clean, &paint(30..50)) > CHANGE_SHARE);
     }
 
     #[test]

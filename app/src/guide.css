@@ -1,0 +1,64 @@
+/* Guide mode's mark: where the user should act. The window is 96x96 points, centred on the spot,
+   transparent and click-through (lib.rs guide_mark). */
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+.mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.mark > i {
+  position: absolute;
+  border-radius: 50%;
+}
+.dot {
+  width: 12px;
+  height: 12px;
+  background: #f7c948;
+  box-shadow: 0 0 0 3px #120a1f, 0 0 12px #f7c948;
+}
+.ring {
+  width: 40px;
+  height: 40px;
+  border: 4px solid #f7c948;
+  box-shadow: 0 0 0 2px #120a1fb0, 0 0 14px #f7c948;
+  animation: pulse 1.4s ease-out infinite;
+}
+.ring.r2 {
+  display: none;
+  animation-delay: 0.25s;
+}
+/* A double click: two rings; a right click: magenta; a drag: a dashed ring (start point). */
+.mark.double .r2 {
+  display: block;
+}
+.mark.right .ring {
+  border-color: #ff4f8b;
+  box-shadow: 0 0 0 2px #120a1fb0, 0 0 14px #ff4f8b;
+}
+.mark.drag .ring {
+  border-style: dashed;
+}
+@keyframes pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring {
+    animation: none;
+    transform: scale(1.2);
+  }
+}

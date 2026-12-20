@@ -231,6 +231,44 @@ pub fn place_window(
     Some((left, up))
 }
 
+/// Centres a `size`-point square window on (x, y), in Core Graphics' global points (top-left
+/// origin of the main display, y downward, the frame the model's coordinates are converted to).
+/// Guide mode's mark. Main thread only.
+pub fn center_window_at(ns_window: *mut c_void, (x, y): (f64, f64), size: f64) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window) = (unsafe { (ns_window as *const NSWindow).as_ref() }) else {
+        return;
+    };
+    // Cocoa counts y upward from the bottom of the main display (the first screen).
+    let Some(main) = NSScreen::screens(mtm).firstObject() else {
+        return;
+    };
+    let h = main.frame().size.height;
+    let origin = NSPoint::new(x - size / 2.0, h - y - size / 2.0);
+    window.setFrame_display(NSRect::new(origin, NSSize::new(size, size)), true);
+    // Above the Dock (20) and open menus (101): the spot can be a Dock icon or a menu item.
+    window.setLevel(102);
+}
+
+/// Where (x, y), in Core Graphics' global points, falls in a window: points from its top-left
+/// corner, or None when outside it. Main thread only.
+pub fn point_in_window(ns_window: *mut c_void, (x, y): (f64, f64)) -> Option<(f64, f64)> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSScreen, NSWindow};
+    let mtm = MainThreadMarker::new()?;
+    let window = unsafe { (ns_window as *const NSWindow).as_ref() }?;
+    let h = NSScreen::screens(mtm).firstObject()?.frame().size.height;
+    let f = window.frame();
+    let (lx, ly) = (x - f.origin.x, (h - y) - f.origin.y);
+    (lx >= 0.0 && ly >= 0.0 && lx < f.size.width && ly < f.size.height)
+        .then_some((lx, f.size.height - ly))
+}
+
 /// Where the orb is, for the store: given the window's frame and which way it opens (the orb in
 /// that corner), the display that holds the orb's centre, by its localizedName (the name
 /// place_window looks for), and the orb's distance from that display's right and bottom edges,

@@ -1388,6 +1388,40 @@ the limit lowered to 2 steps and 3 more per yes:
   reaches the limit). In the VM, myDive.app was started from the guest agent, since it has no
   Accessibility grant of its own there and the takeover guard took its unmoved mouse for the user.
 
+## 2026-12-20: guide mode
+
+### 44. myDive shows, the user acts
+
+A new mode in the app: "Guide me" in the task box. The model plans as usual, but nothing it plans
+is run (screenshot and zoom aside). Its first action becomes a yellow ring on the spot and its words
+a bubble by the orb, and myDive waits until the screen changes (or the user presses Done) before
+the next step. Checked in a disposable VM with glm-5.4 (cloud), app in Italian; the "user" was
+clicks and typing sent inside the VM where the ring pointed.
+
+Task: create a new note in Notes titled Spesa (Notes never opened before: welcome and iCloud
+sheets).
+
+| Run | What happened | Steps | Result |
+|---|---|---|---|
+| 1 | glm wrote the instruction but planned no action; with nothing to point at, the loop went on at once | 15 | step limit |
+| 2 | the first wait ended by itself: macOS's purple screen-recording indicator appeared in the menu bar | 1 | stopped |
+| 3 | the Continue button was under the guide bubble; the ring sat under the Dock | 2 | stopped |
+| 4 | Dock icon, Continue, Cancel (iCloud), New note, type Spesa, done | 7 | done, 127 s, 15.8 s of model time |
+
+Fixes between the runs, each now in the code:
+- Words without an action are shown and awaited like any step, and the prompt asks for one action
+  with a place in every turn (click the Dock icon rather than open_app), so there is something to
+  point at.
+- The top 30 points of each display are left out of the change check (recording indicator, clock).
+- The ring's window sits above the Dock and open menus (level 102); when the spot falls under the
+  guide bubble, the bubble moves above it.
+
+Every one of the 6 instructions in run 4 was right and in Italian, and the ring was on the target
+each time. One description was off ("the fourth icon right of the Finder" for Notes, which is
+further along); the ring was right. Not checked in the VM: the Done button (covered by a unit
+test), a typed word long enough for the 2 s quiet to cut in, several displays. In the 4 runs the
+model never asked for a zoom or a screenshot.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

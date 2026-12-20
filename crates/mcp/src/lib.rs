@@ -908,6 +908,7 @@ fn describe(e: &Event) -> String {
         }
         Event::Acted { step, .. } => format!("step {step}: an action failed"),
         Event::Note { text } => text.clone(),
+        Event::Guide { text, .. } => format!("guide: {text}"),
     }
 }
 

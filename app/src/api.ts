@@ -82,7 +82,8 @@ export type AgentEvent =
   | { kind: "step"; step: number; model_ms: number; actions: string[]; message: string; retries: number }
   | { kind: "verify"; round: number; of: number }
   | { kind: "acted"; step: number; ok: boolean; blocked: boolean }
-  | { kind: "note"; text: string };
+  | { kind: "note"; text: string }
+  | { kind: "guide"; step: number; text: string; action: string; typed: string | null; at: [number, number] | null };
 
 export interface Finished {
   status: string;
@@ -124,7 +125,8 @@ export const api = {
   openPrivacy: (pane: "accessibility" | "screen_recording") => invoke<void>("open_privacy", { pane }),
   dataLocation: (settings: Settings) => invoke<string>("data_location", { settings }),
   recentRuns: () => invoke<RunRow[]>("recent_runs"),
-  startTask: (task: string) => invoke<void>("start_task", { task }),
+  startTask: (task: string, guide = false) => invoke<void>("start_task", { task, guide }),
+  guideNext: () => invoke<void>("guide_next"),
   stopTask: () => invoke<void>("stop_task"),
   showSettings: () => invoke<void>("show_settings"),
   voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),
@@ -179,5 +181,7 @@ export function describeEvent(e: AgentEvent): string {
       return e.blocked ? "blocked by a safety rule" : e.ok ? "actions done" : "an action failed";
     case "note":
       return e.text;
+    case "guide":
+      return `guide: ${e.text || e.action}`;
   }
 }

@@ -4,15 +4,19 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::json;
 
-use crate::action::ActionResult;
+use crate::action::{Action, ActionResult, PlannedAction};
 use crate::executor::{Abort, Executor};
+use crate::prompts::guide_task;
 use crate::provider::{Decision, Provider, Stop, Usage};
-use crate::screen::Shot;
+use crate::screen::{Shot, Waited};
 
 /// The longest wait for the screen to stop moving before the model looks at it (after the
 /// fixed settle): a playing video or a progress bar never stops, and the step goes on anyway.
@@ -33,6 +37,34 @@ pub struct RunOptions {
     pub more_steps: u32,
     /// Who judges at the step limit whether the task is done.
     pub at_limit: AtLimit,
+    /// Guide mode (the app only): the model shows the user one action at a time and the user
+    /// does it; nothing the model plans is run but screenshot and zoom.
+    pub guide: Option<Guide>,
+}
+
+/// Guide mode's settings.
+#[derive(Debug, Clone)]
+pub struct Guide {
+    /// The language the instructions are written in, e.g. Italian.
+    pub language: String,
+    /// The user's Done button: go on without waiting for the screen to change. Reset before
+    /// each instruction.
+    pub next: Arc<AtomicBool>,
+    /// How long the screen must stay still after it changed (a word being typed).
+    pub quiet: Duration,
+    /// How long to wait for the user before the run ends.
+    pub max_wait: Duration,
+}
+
+impl Guide {
+    pub fn new(language: impl Into<String>, next: Arc<AtomicBool>) -> Self {
+        Self {
+            language: language.into(),
+            next,
+            quiet: Duration::from_secs(2),
+            max_wait: Duration::from_secs(600),
+        }
+    }
 }
 
 /// At the step limit: the user is asked whether to go on, or the model first judges from the
@@ -53,6 +85,7 @@ impl Default for RunOptions {
             instructions: None,
             more_steps: 0,
             at_limit: AtLimit::AskUser,
+            guide: None,
         }
     }
 }
@@ -129,6 +162,15 @@ pub enum Event {
     Note {
         text: String,
     },
+    /// Guide mode: the user should do this. `at` is where, in logical points, for actions with
+    /// a place; `typed` the text to type or the keys to press.
+    Guide {
+        step: u32,
+        text: String,
+        action: String,
+        typed: Option<String>,
+        at: Option<[f64; 2]>,
+    },
 }
 
 pub fn run_task(
@@ -204,7 +246,11 @@ fn run_loop(
     let shot = ex.screen.capture()?;
     res.capture_s += shot.capture_ms / 1000.0;
     log.shot("step00.png", &shot);
-    let mut decision = provider.start(task, opts.instructions.as_deref(), &shot)?;
+    let first = match &opts.guide {
+        Some(g) => guide_task(task, &g.language),
+        None => task.to_string(),
+    };
+    let mut decision = provider.start(&first, opts.instructions.as_deref(), &shot)?;
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
     let mut checked = false;
 
@@ -293,60 +339,68 @@ fn run_loop(
             return Ok(());
         }
 
-        let moved = ex.start_batch();
-        if moved > 15.0 {
-            on_event(Event::Note {
-                text: format!("mouse moved {moved:.0} pt while the model was thinking: ignored"),
-            });
-        }
-
-        // Run the batch in order; stop at the first failure.
         let t_exec = Instant::now();
         let mut results: Vec<ActionResult> = Vec::new();
         let mut failed = false;
-        for pa in &decision.actions {
-            if failed {
-                results.push(ActionResult::skipped(
-                    &pa.id,
-                    "not executed (earlier action failed)",
-                ));
-                continue;
+        if let Some(g) = &opts.guide {
+            results = guide_step(ex, g, &decision.actions, &decision.message, step, on_event)?;
+            failed = results.first().is_some_and(|r| !r.ok);
+            res.actions += u32::from(!results.is_empty());
+        } else {
+            let moved = ex.start_batch();
+            if moved > 15.0 {
+                on_event(Event::Note {
+                    text: format!(
+                        "mouse moved {moved:.0} pt while the model was thinking: ignored"
+                    ),
+                });
             }
-            let r = match ex.execute(pa) {
-                Ok(r) => r,
-                // The user took the mouse: pause and ask. Yes skips the rest of this batch, and
-                // the model gets a fresh look, since the user may have changed the screen.
-                Err(Abort::Takeover(why)) => {
-                    on_event(Event::Note {
-                        text: format!("paused: {why}"),
-                    });
-                    if !ex.resume_after_takeover() {
-                        return Err(End::Abort(Abort::Takeover(why)));
-                    }
-                    res.resumed += 1;
-                    on_event(Event::Note {
-                        text: "resumed by the user".into(),
-                    });
+
+            // Run the batch in order; stop at the first failure.
+            for pa in &decision.actions {
+                if failed {
                     results.push(ActionResult::skipped(
                         &pa.id,
-                        "not executed: the user took the mouse, then let you go on. The screen \
-                         may have changed: look at it before acting again.",
+                        "not executed (earlier action failed)",
                     ));
-                    failed = true;
                     continue;
                 }
-                Err(abort) => return Err(End::Abort(abort)),
-            };
-            if !r.ok {
-                failed = true;
-                res.action_errors += 1;
+                let r = match ex.execute(pa) {
+                    Ok(r) => r,
+                    // The user took the mouse: pause and ask. Yes skips the rest of this batch, and
+                    // the model gets a fresh look, since the user may have changed the screen.
+                    Err(Abort::Takeover(why)) => {
+                        on_event(Event::Note {
+                            text: format!("paused: {why}"),
+                        });
+                        if !ex.resume_after_takeover() {
+                            return Err(End::Abort(Abort::Takeover(why)));
+                        }
+                        res.resumed += 1;
+                        on_event(Event::Note {
+                            text: "resumed by the user".into(),
+                        });
+                        results.push(ActionResult::skipped(
+                            &pa.id,
+                            "not executed: the user took the mouse, then let you go on. The screen \
+                             may have changed: look at it before acting again.",
+                        ));
+                        failed = true;
+                        continue;
+                    }
+                    Err(abort) => return Err(End::Abort(abort)),
+                };
+                if !r.ok {
+                    failed = true;
+                    res.action_errors += 1;
+                }
+                if let Some(img) = &r.image {
+                    res.capture_s += img.capture_ms / 1000.0;
+                }
+                results.push(r);
             }
-            if let Some(img) = &r.image {
-                res.capture_s += img.capture_ms / 1000.0;
-            }
-            results.push(r);
+            res.actions += decision.actions.len() as u32;
         }
-        res.actions += decision.actions.len() as u32;
 
         // Always hand the model a fresh view: if the batch did not end with an image, take one.
         let obs = if results.last().is_none_or(|r| r.image.is_none()) {
@@ -367,6 +421,7 @@ fn run_loop(
         log.step(json!({
             "step": step, "model_ms": decision.model_ms.round(), "timing": decision.timing,
             "retries": decision.retries, "usage": decision.usage, "message": decision.message,
+            "guide": opts.guide.is_some(),
             "actions": decision.actions,
             "results": results.iter().map(|r| json!({"ok": r.ok, "skipped": r.skipped,
                 "text": if r.image.is_some() { "<image>" } else { r.text.as_str() }})).collect::<Vec<_>>(),
@@ -381,6 +436,113 @@ fn run_loop(
     }
     res.status = RunStatus::MaxSteps;
     Ok(())
+}
+
+/// Guide mode, one turn: a look (screenshot, zoom, wait) is done here; any other first action is
+/// shown to the user (Event::Guide) and the loop waits until they did it or pressed Done. The
+/// rest of the batch is not used. Nothing reaches the executor: the user acts, not myDive.
+fn guide_step(
+    ex: &mut Executor,
+    g: &Guide,
+    actions: &[PlannedAction],
+    message: &str,
+    step: u32,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<Vec<ActionResult>, End> {
+    // glm wrote the instruction and planned nothing, turn after turn (VM, 2026-12-20): the
+    // words are shown anyway and the wait is the same, so the loop never spins.
+    let Some((first, rest)) = actions.split_first() else {
+        let r = show_and_wait(ex, g, None, message, step, on_event, "instruction")?;
+        return Ok(vec![r]);
+    };
+    let id = first.id.as_str();
+    let looked = match &first.action {
+        Action::Screenshot => Some(ActionResult::image(id, ex.screen.capture()?)),
+        Action::Zoom { region } => Some(ActionResult::image(id, ex.screen.zoom(*region)?)),
+        Action::Wait { secs } => {
+            sleep(Duration::from_secs_f64(secs.clamp(0.0, 10.0)));
+            Some(ActionResult::ok(id))
+        }
+        Action::Invalid { reason } => Some(ActionResult::error(id, reason.clone())),
+        _ => None,
+    };
+    let mut results = vec![match looked {
+        Some(r) => r,
+        None => show_and_wait(ex, g, Some(&first.action), message, step, on_event, id)?,
+    }];
+    results.extend(rest.iter().map(|pa| {
+        ActionResult::skipped(
+            &pa.id,
+            "not shown: in guide mode the user does one action per turn",
+        )
+    }));
+    Ok(results)
+}
+
+fn show_and_wait(
+    ex: &mut Executor,
+    g: &Guide,
+    action: Option<&Action>,
+    message: &str,
+    step: u32,
+    on_event: &mut dyn FnMut(Event),
+    id: &str,
+) -> Result<ActionResult, End> {
+    let at = match action {
+        Some(Action::Click { at: Some(p), .. } | Action::Scroll { at: Some(p), .. }) => Some(*p),
+        Some(Action::Drag { from, .. }) => Some(*from),
+        Some(Action::MouseMove { to }) => Some(*to),
+        _ => None,
+    }
+    .map(|p| {
+        let (x, y) = ex.screen.to_logical(p);
+        [x, y]
+    });
+    let typed = match action {
+        Some(Action::Type { text }) => Some(text.clone()),
+        Some(Action::Key { combo, repeat }) if *repeat > 1 => Some(format!("{combo} x{repeat}")),
+        Some(Action::Key { combo, .. } | Action::HoldKey { combo, .. }) => Some(combo.clone()),
+        _ => None,
+    };
+    g.next.store(false, Ordering::SeqCst);
+    on_event(Event::Guide {
+        step,
+        text: message.trim().to_string(),
+        action: action.map(Action::describe).unwrap_or_default(),
+        typed,
+        at,
+    });
+    let waited = ex.screen.wait_change(g.quiet, g.max_wait, &|| {
+        ex.stopped() || g.next.load(Ordering::SeqCst)
+    })?;
+    if ex.stopped() {
+        return Err(End::Abort(Abort::Stopped));
+    }
+    let what = match waited {
+        Waited::Changed => {
+            "The user acted and the screen changed. Check on the screenshot that your \
+             instruction was followed before giving the next one."
+        }
+        Waited::Interrupted => {
+            "The user pressed Done: they say they followed your instruction. Check on the \
+             screenshot that it took effect."
+        }
+        Waited::TimedOut => {
+            return Err(End::Error(anyhow::anyhow!(
+                "guide mode: nothing changed on the screen for {} s",
+                g.max_wait.as_secs()
+            )));
+        }
+    };
+    let text = if action.is_none() {
+        format!(
+            "You planned no action, so nothing could be pointed out on the screen: always plan \
+             the one action, with its coordinates. {what}"
+        )
+    } else {
+        what.to_string()
+    };
+    Ok(ActionResult::text(id, text))
 }
 
 /// The question at the step limit; the model's last words say where it got to.

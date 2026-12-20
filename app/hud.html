@@ -28,6 +28,9 @@
     <form id="ask" class="bubble input" hidden>
       <label for="task" class="sr-only" data-i18n="ask.task">Task</label>
       <textarea id="task" rows="2" placeholder="What should I do?" data-i18n-placeholder="ask.placeholder" spellcheck="false"></textarea>
+      <div class="guide-row">
+        <button type="button" class="link toggle" id="guide-toggle" aria-pressed="false" title="myDive shows you each step and you do it" data-i18n="ask.guide" data-i18n-title="ask.guideTitle">Guide me</button>
+      </div>
       <div class="input-row">
         <button type="button" class="link" id="open-settings" data-i18n="ask.settings">Settings</button>
         <span class="hint" data-i18n="ask.hint">↩ run · esc close</span>
@@ -38,6 +41,15 @@
       <div class="bubble-actions">
         <button type="button" class="deny" id="deny" data-i18n="confirm.deny">Deny</button>
         <button type="button" class="allow" id="allow" data-i18n="confirm.allow">Allow</button>
+      </div>
+    </div>
+    <div id="guide" class="bubble guide" role="status" aria-live="polite" hidden>
+      <p id="guide-text"></p>
+      <p id="guide-typed-row" class="guide-typed" hidden><code id="guide-typed"></code></p>
+      <p class="sub" data-i18n="guide.hint">I'm waiting for you to do it</p>
+      <div class="bubble-actions">
+        <button type="button" class="deny" id="guide-stop" data-i18n="guide.stop">Stop</button>
+        <button type="button" class="allow" id="guide-done" data-i18n="guide.done">Done</button>
       </div>
     </div>
     <div class="orb-slot">

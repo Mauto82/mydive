@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
-use mydive_core::{Event, Platform, RunLock, RunOptions, RunResult, Screen, run_task};
+use mydive_core::{Event, Guide, Platform, RunLock, RunOptions, RunResult, Screen, run_task};
 use mydive_macos::{
     MacPlatform, OptionKey, give_keys_to_front_app, permissions as mac_permissions,
     watch_right_option,
@@ -61,6 +61,8 @@ struct AppState {
     hud_takes_clicks: AtomicBool,
     /// Programs using the Mac through the app's MCP socket (socket.rs).
     clients: socket::Clients,
+    /// Guide mode's Done button (guide_next): the run goes on without waiting for the screen.
+    guide_next: Arc<AtomicBool>,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -307,7 +309,7 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
         }
     }
     let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
-    if let Err(e) = begin_task(app, text) {
+    if let Err(e) = begin_task(app, text, false) {
         let _ = app.emit("voice", voice::Heard::Error { text: e });
     }
 }
@@ -564,11 +566,58 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
 }
 
 #[tauri::command]
-fn start_task(app: AppHandle, task: String) -> CmdResult<()> {
-    begin_task(&app, task)
+fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
+    begin_task(&app, task, guide.unwrap_or(false))
 }
 
-fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
+/// Guide mode's Done: the user did what the bubble says, whether or not the screen shows it.
+#[tauri::command]
+fn guide_next(state: State<AppState>) {
+    state.guide_next.store(true, Ordering::SeqCst);
+}
+
+/// Guide mode's mark: a ring centred where the user should act, in global points, or none.
+/// It takes no clicks, and the screenshots leave it out with the rest of the app's windows.
+/// The HUD is told where the spot falls in its own window (`guide-at`), so it moves the guide
+/// bubble off it: the bubble covered the button the user had to click (VM, 2026-12-20).
+fn guide_mark(app: &AppHandle, at: Option<[f64; 2]>, kind: &str, step: u32) {
+    let Some(mark) = app.get_webview_window("guide") else {
+        return;
+    };
+    let Some([x, y]) = at else {
+        let _ = mark.hide();
+        return;
+    };
+    let _ = mark.emit("guide-kind", kind.to_string());
+    let shown = mark.clone();
+    let hud = app.get_webview_window("hud");
+    let _ = app.run_on_main_thread(move || {
+        if let Some(hud) = hud
+            && let Ok(ns) = hud.ns_window()
+        {
+            let inside = mydive_macos::point_in_window(ns, (x, y));
+            let _ = hud.emit("guide-at", GuideAt { step, at: inside });
+        }
+        let Ok(ns) = shown.ns_window() else {
+            return;
+        };
+        mydive_macos::center_window_at(ns, (x, y), GUIDE_MARK);
+        let _ = shown.set_ignore_cursor_events(true);
+        let _ = shown.show();
+    });
+}
+
+#[derive(Clone, Serialize)]
+struct GuideAt {
+    step: u32,
+    /// Points from the HUD window's top-left corner; None when the spot is outside it.
+    at: Option<(f64, f64)>,
+}
+
+/// The guide mark's window, in points.
+const GUIDE_MARK: f64 = 96.0;
+
+fn begin_task(app: &AppHandle, task: String, guide: bool) -> CmdResult<()> {
     let app = app.clone();
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
@@ -653,12 +702,30 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
                     mydive_store::AtLimit::User => mydive_core::AtLimit::AskUser,
                     mydive_store::AtLimit::Model => mydive_core::AtLimit::ModelJudges,
                 },
+                guide: guide.then(|| {
+                    let language = match ui_lang(settings.language) {
+                        "it" => "Italian",
+                        _ => "English",
+                    };
+                    Guide::new(language, app.state::<AppState>().guide_next.clone())
+                }),
             };
             let emitter = app.clone();
             let mut on_event = move |e: Event| {
                 // While actions run only the orb takes clicks, whatever the page shows: a click
                 // the model aims at the screen behind a cloud must not land on it.
-                let acting = matches!(&e, Event::Step { actions, .. } if !actions.is_empty());
+                // In guide mode nothing runs: the guide bubble takes clicks, and the mark shows
+                // where the user should act until the next event.
+                let acting =
+                    !guide && matches!(&e, Event::Step { actions, .. } if !actions.is_empty());
+                if guide {
+                    match &e {
+                        Event::Guide {
+                            at, action, step, ..
+                        } => guide_mark(&emitter, *at, action, *step),
+                        _ => guide_mark(&emitter, None, "", 0),
+                    }
+                }
                 emitter
                     .state::<AppState>()
                     .hud_acting
@@ -691,6 +758,7 @@ fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
             },
         };
         drop(_desktop);
+        guide_mark(&app, None, "", 0);
         state.running.store(false, Ordering::SeqCst);
         // A run stopped mid-batch (takeover, the kill switch) sends no event after its actions:
         // its last bubble must take clicks.
@@ -1048,6 +1116,7 @@ pub fn run() {
                 store: Mutex::new(store),
                 data_dir,
                 stop: Arc::new(AtomicBool::new(false)),
+                guide_next: Arc::new(AtomicBool::new(false)),
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
@@ -1104,6 +1173,12 @@ pub fn run() {
                 }
                 hud.show()?;
             }
+            if let Some(mark) = app.get_webview_window("guide") {
+                let _ = mark.set_ignore_cursor_events(true);
+                if let Ok(ns) = mark.ns_window() {
+                    mydive_macos::float_everywhere(ns);
+                }
+            }
             // Clicks go through the HUD but over what it shows, checked as the mouse moves; and a
             // display unplugged or its resolution changed brings the orb back inside the screen
             // (place_window keeps it there), but not while the user drags it.
@@ -1149,6 +1224,7 @@ pub fn run() {
             data_location,
             recent_runs,
             start_task,
+            guide_next,
             stop_task,
             confirm_response,
             show_settings,

@@ -8,8 +8,8 @@ mod imp;
 
 #[cfg(target_os = "macos")]
 pub use imp::{
-    DialogConfirmer, MacPlatform, OptionKey, Permissions, ancestors, apps_in, cursor_in_window,
-    exe_of, float_everywhere, give_keys_to_front_app, left_mouse_down, orb_place, os_major,
-    permissions, place_window, preferred_language, request_screen_capture, right_option,
-    watch_right_option,
+    DialogConfirmer, MacPlatform, OptionKey, Permissions, ancestors, apps_in, center_window_at,
+    cursor_in_window, exe_of, float_everywhere, give_keys_to_front_app, left_mouse_down, orb_place,
+    os_major, permissions, place_window, point_in_window, preferred_language,
+    request_screen_capture, right_option, watch_right_option,
 };
