@@ -1,6 +1,7 @@
 purpose: "myDive: an open-source desktop agent that lets a model see the screen and use the mouse and keyboard to do a task; macOS first"
 
 tensions:
+  - "Guide mode (the app only) sends no input at all: the model plans as usual, its first action is shown to the user (a ring on the spot, the words in a bubble) and the user does it; only screenshot and zoom run. So the executor and its safety rules are not on that path, and nothing the model plans can reach the desktop"
   - "crates/core knows neither the OS nor the model: it talks to the desktop only through the Platform trait and to models only through the Provider trait. Nothing OS-specific goes into core"
   - "Every coordinate the model sees or sends is in model space (the screenshot it got, long edge 1280); platforms work in logical points; only screen.rs converts. With several displays the screenshot is the whole desktop, so logical points can be negative (a display above or left of the main one)"
   - "Safety rules live in the executor, not in prompts: no keystrokes or clicks into the app running myDive, no terminals or script runners, confirmation for risky combos, stop when the user moves the mouse, kill switch. A prompt can be ignored by the model; the executor cannot. New entry points (the MCP server) get a ctx-red-team pass before they ship"

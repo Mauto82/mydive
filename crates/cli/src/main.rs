@@ -313,6 +313,7 @@ fn run(a: RunArgs) -> Result<bool> {
         Event::Acted { blocked: true, .. } => eprintln!("     blocked by a safety rule"),
         Event::Acted { .. } => {}
         Event::Note { text } => eprintln!("     {text}"),
+        Event::Guide { text, .. } => eprintln!("     guide: {text}"),
     };
     let res = run_task(
         &a.task,

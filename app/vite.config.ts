@@ -8,7 +8,9 @@ export default defineConfig({
   build: {
     target: "safari16",
     rollupOptions: {
-      input: { main: resolve(__dirname, "index.html"), hud: resolve(__dirname, "hud.html") },
+      input: { main: resolve(__dirname, "index.html"), hud: resolve(__dirname, "hud.html"),
+        guide: resolve(__dirname, "guide.html"),
+      },
     },
   },
 });

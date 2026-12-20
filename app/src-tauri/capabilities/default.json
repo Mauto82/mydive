@@ -4,7 +4,8 @@
   "description": "The main window and the HUD: events, the mydive commands, and dragging the settings window by its top",
   "windows": [
     "main",
-    "hud"
+    "hud",
+    "guide"
   ],
   "permissions": [
     "core:default",

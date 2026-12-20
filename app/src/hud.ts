@@ -11,6 +11,7 @@ import {
   type HudSide,
   type Settings,
 } from "./api";
+import { listen } from "@tauri-apps/api/event";
 import { applyI18n, type Key, loadLanguage, said, statusLabel, t } from "./i18n";
 
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
@@ -46,6 +47,10 @@ const cloud = $<HTMLDivElement>("cloud");
 const say = $<HTMLDivElement>("say");
 const ask = $<HTMLFormElement>("ask");
 const task = $<HTMLTextAreaElement>("task");
+const guide = $<HTMLDivElement>("guide");
+const guideToggle = $<HTMLButtonElement>("guide-toggle");
+/** Guide mode: myDive shows each step and the user does it. Remembered for the next task. */
+let guideMode = localStorage.getItem("mydive.guide") === "1";
 let running = false;
 /** Listening opened by a click on the orb: the next click ends it and runs the words. */
 let clickTalk = false;
@@ -68,7 +73,7 @@ function show(state: OrbState, detail: string) {
   orb.setAttribute("aria-label", t("orb.label", { state: t(TITLE[state]), detail }));
 }
 
-const talking = [cloud, bubble, say, ask];
+const talking = [cloud, bubble, say, ask, guide];
 
 /** Tells lib.rs where the orb and whatever cloud or bubble shows are: the window keeps its size
  * (a resize redraws a frame late, the orb seen jumping) and takes clicks only there. Offsets
@@ -143,7 +148,7 @@ talking.forEach((el) => resized.observe(el));
 
 /** Only one of cloud, question, final word and task box at a time. */
 function only(el: HTMLElement | null) {
-  for (const x of [cloud, bubble, say, ask]) x.hidden = x !== el;
+  for (const x of [cloud, bubble, say, ask, guide]) x.hidden = x !== el;
 }
 
 function idle() {
@@ -184,10 +189,22 @@ function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
 }
 
 // --- typing a task -------------------------------------------------------------
+function setGuide(on: boolean) {
+  guideMode = on;
+  localStorage.setItem("mydive.guide", on ? "1" : "0");
+  guideToggle.setAttribute("aria-pressed", String(on));
+}
+setGuide(guideMode);
+guideToggle.onclick = () => {
+  setGuide(!guideMode);
+  show("idle", t(guideMode ? "ask.stateGuide" : "ask.state"));
+  task.focus();
+};
+
 function openInput() {
   only(ask);
   fit(true);
-  show("idle", t("ask.state"));
+  show("idle", t(guideMode ? "ask.stateGuide" : "ask.state"));
   requestAnimationFrame(() => task.focus());
 }
 
@@ -196,7 +213,7 @@ async function submit() {
   if (!text) return;
   only(null);
   try {
-    await api.startTask(text);
+    await api.startTask(text, guideMode);
     task.value = "";
   } catch (e) {
     const msg = String(e);
@@ -395,12 +412,51 @@ onAgentEvent((e) => {
         return show("block", t("run.blocked"));
       }
       return e.ok ? think(t("run.changed"), intent) : think(t("run.failed"), t("run.retry"));
+    case "guide": {
+      guideStep = e.step;
+      guide.classList.remove("moved");
+      guide.style.top = guide.style.bottom = "";
+      $("guide-text").textContent = e.text || e.action;
+      $("guide-typed").textContent = e.typed ?? "";
+      $("guide-typed-row").hidden = !e.typed;
+      only(guide);
+      placeGuide();
+      return show("act", `${t("guide.state")}: ${e.text || e.action}`);
+    }
     case "note":
       // With no run going on (it cancelled voice) the orb goes back to rest.
       if (!e.text.startsWith("kill switch")) return;
       if (running) show("pause", t("run.stopping"));
       else idle();
   }
+});
+
+// Guide mode: where the spot falls in this window (lib.rs), per step; the two messages can come
+// in either order. A bubble over the spot moves above it (below, when the HUD opens downward).
+let guideStep = -1;
+let guideAt: { step: number; at: [number, number] | null } = { step: -2, at: null };
+const GUIDE_CLEAR = 40;
+function placeGuide() {
+  if (guide.hidden || guideAt.step !== guideStep || !guideAt.at) return;
+  const [x, y] = guideAt.at;
+  const r = [guide.offsetLeft, guide.offsetTop, guide.offsetWidth, guide.offsetHeight];
+  const over =
+    x > r[0] - GUIDE_CLEAR && x < r[0] + r[2] + GUIDE_CLEAR && y > r[1] - GUIDE_CLEAR && y < r[1] + r[3] + GUIDE_CLEAR;
+  if (!over) return;
+  const h = window.innerHeight;
+  if (document.body.classList.contains("open-down")) {
+    if (y + GUIDE_CLEAR + r[3] > h) return;
+    guide.style.top = `${y + GUIDE_CLEAR}px`;
+  } else {
+    if (y - GUIDE_CLEAR - r[3] < 0) return;
+    guide.style.bottom = `${h - y + GUIDE_CLEAR}px`;
+  }
+  guide.classList.add("moved");
+  fit();
+}
+listen<{ step: number; at: [number, number] | null }>("guide-at", (e) => {
+  guideAt = e.payload;
+  placeGuide();
 });
 
 // A pause (the user took the mouse) asks in the same bubble, in its own words: go on or stop.
@@ -433,6 +489,15 @@ function answer(allow: boolean) {
   api.confirmResponse(pending, allow);
 }
 $("allow").onclick = () => answer(true);
+$("guide-done").onclick = () => {
+  api.guideNext();
+  think(t("guide.checking"));
+};
+$("guide-stop").onclick = () => {
+  api.stopTask();
+  only(null);
+  show("pause", t("run.stopping"));
+};
 $("deny").onclick = () => answer(false);
 
 onFinished((r) => {

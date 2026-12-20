@@ -12,7 +12,7 @@ use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, T
 use mydive_core::platform::{Display, Platform, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
-use mydive_core::{AtLimit, Event, RunOptions, RunStatus, Screen, Shot, run_task};
+use mydive_core::{AtLimit, Event, Guide, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
 struct Fake {
@@ -30,6 +30,9 @@ struct Fake {
     open_does_nothing: bool,
     /// A second display, the Mac's own, above the main one (an iPad).
     two_displays: bool,
+    /// The screen changes from this capture on (the user did something), then stays still.
+    changes_at: Option<usize>,
+    captures: Mutex<usize>,
 }
 
 impl Fake {
@@ -50,7 +53,17 @@ impl Platform for Fake {
         Ok((1600.0, 1000.0))
     }
     fn capture(&self) -> Result<RgbaImage> {
-        Ok(RgbaImage::new(3200, 2000))
+        let mut n = self.captures.lock().unwrap();
+        *n += 1;
+        let mut img = RgbaImage::new(3200, 2000);
+        if self.changes_at.is_some_and(|at| *n >= at) {
+            for y in 0..400 {
+                for x in 0..400 {
+                    img.put_pixel(x, y, image::Rgba([200, 30, 30, 255]));
+                }
+            }
+        }
+        Ok(img)
     }
     fn displays(&self) -> Vec<Display> {
         let d = |name: &str, y, main| Display {
@@ -1039,4 +1052,203 @@ fn open_settings_takes_a_known_pane_by_name() {
     assert!(seen[2].contains("unknown settings pane"), "{}", seen[2]);
     assert!(seen[2].contains("displays, sound"), "{}", seen[2]);
     assert!(!fake.calls().iter().any(|c| c == "settings monitor"));
+}
+
+fn guided(
+    fake: Fake,
+    decisions: Vec<Decision>,
+    press_done: bool,
+) -> (Arc<Fake>, mydive_core::RunResult, Vec<String>, Vec<Event>) {
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, true);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut p = Script {
+        decisions,
+        seen: seen.clone(),
+    };
+    let next = Arc::new(AtomicBool::new(false));
+    let guide = Guide {
+        quiet: Duration::from_millis(300),
+        // Long: debug frames are slow when every test runs at once.
+        max_wait: Duration::from_secs(60),
+        ..Guide::new("Italian", next.clone())
+    };
+    let opts = RunOptions {
+        max_steps: 5,
+        verify: 0,
+        guide: Some(guide),
+        ..RunOptions::default()
+    };
+    let mut events = Vec::new();
+    let res = run_task("make a note", &mut p, &mut ex, &opts, &mut |e: Event| {
+        if press_done && matches!(e, Event::Guide { .. }) {
+            next.store(true, Ordering::SeqCst);
+        }
+        events.push(e);
+    });
+    let seen = seen.lock().unwrap().clone();
+    (fake, res, seen, events)
+}
+
+fn click_at(x: i32, y: i32) -> Action {
+    Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(Point::new(x, y)),
+        hold: None,
+    }
+}
+
+#[test]
+fn in_guide_mode_nothing_is_run_and_the_user_is_shown_one_action() {
+    let (fake, res, seen, events) = guided(
+        Fake::default(),
+        vec![
+            decide(
+                vec![
+                    click_at(640, 400),
+                    Action::Type {
+                        text: "hello".into(),
+                    },
+                ],
+                false,
+                "Fai clic sul menu File",
+            ),
+            decide(vec![], true, "Fatto"),
+        ],
+        true,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    // No click, move, key or typing reached the desktop.
+    assert!(
+        fake.calls().iter().all(|c| !c.starts_with("click")
+            && !c.starts_with("move")
+            && !c.starts_with("type")
+            && !c.starts_with("key")),
+        "{:?}",
+        fake.calls()
+    );
+    assert!(
+        seen[0].starts_with("start make a note\n\nGuide mode:"),
+        "{}",
+        seen[0]
+    );
+    assert!(seen[0].contains("in Italian"));
+    assert!(
+        seen[1].contains("a0:true:The user pressed Done"),
+        "{}",
+        seen[1]
+    );
+    assert!(seen[1].contains("a1:false:not shown"), "{}", seen[1]);
+    // The model's (640,400) in a 1280x800 image of a 1600x1000 desktop.
+    let shown: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Guide {
+                text, at, typed, ..
+            } => Some((text.clone(), *at, typed.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![(
+            "Fai clic sul menu File".to_string(),
+            Some([800.0, 500.0]),
+            None
+        )]
+    );
+}
+
+#[test]
+fn in_guide_mode_a_change_on_screen_moves_on_and_typing_is_shown_as_text() {
+    let (_, res, seen, events) = guided(
+        Fake {
+            changes_at: Some(4),
+            ..Fake::default()
+        },
+        vec![
+            decide(
+                vec![Action::Type {
+                    text: "ciao".into(),
+                }],
+                false,
+                "Scrivi ciao",
+            ),
+            decide(vec![], true, "Fatto"),
+        ],
+        false,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert!(seen[1].contains("a0:true:The user acted"), "{}", seen[1]);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Guide { typed: Some(t), at: None, .. } if t == "ciao"))
+    );
+}
+
+#[test]
+fn in_guide_mode_a_zoom_is_done_by_mydive_and_nothing_is_shown() {
+    let (_, res, seen, events) = guided(
+        Fake::default(),
+        vec![
+            decide(
+                vec![Action::Zoom {
+                    region: [0, 0, 100, 100],
+                }],
+                false,
+                "look",
+            ),
+            decide(vec![], true, "Fatto"),
+        ],
+        false,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert!(seen[1].contains("a0:true:image attached"), "{}", seen[1]);
+    assert!(!events.iter().any(|e| matches!(e, Event::Guide { .. })));
+}
+
+#[test]
+fn in_guide_mode_waiting_ends_when_the_user_does_nothing() {
+    let (_, mut ex, _) = setup(Fake::default(), ConfirmMode::None, true);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut p = Script {
+        decisions: vec![decide(vec![click_at(10, 10)], false, "Clic")],
+        seen,
+    };
+    let guide = Guide {
+        quiet: Duration::from_millis(100),
+        max_wait: Duration::from_millis(600),
+        ..Guide::new("Italian", Arc::new(AtomicBool::new(false)))
+    };
+    let opts = RunOptions {
+        guide: Some(guide),
+        verify: 0,
+        ..RunOptions::default()
+    };
+    let res = run_task("t", &mut p, &mut ex, &opts, &mut |_: Event| {});
+    assert_eq!(res.status, RunStatus::Error);
+    assert!(res.message.contains("nothing changed"), "{}", res.message);
+}
+
+#[test]
+fn in_guide_mode_words_without_an_action_are_still_shown_and_awaited() {
+    let (_, res, seen, events) = guided(
+        Fake::default(),
+        vec![
+            decide(vec![], false, "Apri Note dalla Dock"),
+            decide(vec![], true, "Fatto"),
+        ],
+        true,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    assert_eq!(res.steps, 2);
+    assert!(
+        seen[1].contains("instruction:true:You planned no action"),
+        "{}",
+        seen[1]
+    );
+    assert!(events.iter().any(
+        |e| matches!(e, Event::Guide { text, at: None, .. } if text == "Apri Note dalla Dock")
+    ));
 }
