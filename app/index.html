@@ -99,6 +99,44 @@
           <section class="pane" data-pane="model" hidden>
             <div class="group">
               <label class="row">
+                <span class="label"><span data-i18n="set.driver">Who uses the Mac</span><small data-i18n="set.driverWhy">myDive's agent with a model (Ollama, OpenRouter…), or Claude (Claude Code, Claude app) through myDive</small></span>
+                <select name="driver">
+                  <option value="model" data-i18n="set.driverModel">A model</option>
+                  <option value="claude" data-i18n="set.driverClaude">Claude</option>
+                </select>
+              </label>
+            </div>
+
+            <h2 data-i18n="set.found">Found on this Mac</h2>
+            <div class="group perms">
+              <div class="row">
+                <span class="label">Ollama</span>
+                <span class="state" id="found-ollama"></span>
+              </div>
+              <div class="row">
+                <span class="label">Claude Code</span>
+                <span class="state" id="found-code"></span>
+                <button type="button" id="connect-code" data-i18n="set.connect" hidden>Connect</button>
+              </div>
+              <div class="row">
+                <span class="label" data-i18n="set.claudeApp">Claude app</span>
+                <span class="state" id="found-app"></span>
+                <button type="button" id="connect-app" data-i18n="set.connect" hidden>Connect</button>
+              </div>
+            </div>
+            <p class="foot" id="connect-note"></p>
+
+            <div id="claude-part">
+              <h2>Claude</h2>
+              <div class="group">
+                <div class="row text"><span class="label" data-i18n="set.claudeHow">Give the task in Claude Code or the Claude app: Claude looks at the screen and uses the mouse and keyboard through myDive, with the same safety rules (⌘⇧⎋ and moving the mouse stop it). The app that starts myDive, the terminal or Claude, needs Screen Recording and Accessibility. The orb does not take tasks meanwhile.</span></div>
+              </div>
+            </div>
+
+            <div id="model-part">
+            <h2 data-i18n="set.model">Model</h2>
+            <div class="group">
+              <label class="row">
                 <span class="label"><span data-i18n="set.provider">Provider</span></span>
                 <select name="provider">
                   <option value="ollama" data-i18n="set.ollama">Ollama (local or Ollama cloud)</option>
@@ -137,6 +175,7 @@
               </div>
             </fieldset>
             <p class="foot" id="where"></p>
+            </div>
           </section>
 
           <!-- Voice -->

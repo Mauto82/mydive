@@ -19,8 +19,8 @@ use mydive_macos::{
 };
 use mydive_store::profiles::{Profile, ProfileEntry, Profiles};
 use mydive_store::{
-    Confirm, HudPosition, KeyStore, Keychain, Language, ProviderKind, RunRow, Settings, Store,
-    Voice,
+    Confirm, Driver, HudPosition, KeyStore, Keychain, Language, ProviderKind, RunRow, Settings,
+    Store, Voice,
 };
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -28,6 +28,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+mod drivers;
 mod voice;
 
 type CmdResult<T> = Result<T, String>;
@@ -462,6 +463,35 @@ fn data_location(settings: Settings) -> String {
         .unwrap_or_else(|e| e.to_string())
 }
 
+/// This app's own binary: what Claude starts as myDive's MCP server (`mydive-app mcp`).
+fn this_binary() -> CmdResult<PathBuf> {
+    std::env::current_exe().map_err(err)
+}
+
+#[tauri::command]
+fn detect_drivers(state: State<AppState>) -> CmdResult<drivers::Drivers> {
+    let host = state
+        .store
+        .lock()
+        .unwrap()
+        .settings()
+        .map_err(err)?
+        .ollama_host;
+    Ok(drivers::detect(&host, &this_binary()?))
+}
+
+/// `target`: "code" (Claude Code) or "app" (the Claude app).
+#[tauri::command]
+fn connect_claude(target: String) -> CmdResult<()> {
+    let me = this_binary()?;
+    match target.as_str() {
+        "code" => drivers::connect_claude_code(&me),
+        "app" => drivers::connect_claude_app(&me),
+        _ => return Err(format!("unknown Claude: {target}")),
+    }
+    .map_err(err)
+}
+
 #[tauri::command]
 fn recent_runs(state: State<AppState>) -> CmdResult<Vec<RunRow>> {
     state.store.lock().unwrap().recent_runs(20).map_err(err)
@@ -488,12 +518,19 @@ fn start_task(app: AppHandle, task: String) -> CmdResult<()> {
     begin_task(&app, task)
 }
 
+/// The orb's answer while Claude is the one using the Mac (Settings > Model).
+const CLAUDE_DRIVES: &str =
+    "myDive is set for Claude: give the task in Claude Code or the Claude app";
+
 fn begin_task(app: &AppHandle, task: String) -> CmdResult<()> {
     let app = app.clone();
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
     if task.is_empty() {
         return Err("type a task first".into());
+    }
+    if state.store.lock().unwrap().settings().map_err(err)?.driver == Driver::Claude {
+        return Err(CLAUDE_DRIVES.into());
     }
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("a task is already running".into());
@@ -810,6 +847,46 @@ fn hud_dropped(app: &AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// `mydive-app mcp`: this binary as myDive's MCP server on stdio, the way the settings window
+/// registers it in Claude (drivers.rs). Claude plans every step, so there is no do_task and no
+/// second model; the safety rules are the CLI's defaults: ask before risky actions, stop when
+/// the user moves the mouse, no terminals. No window opens and nothing but the protocol goes to
+/// stdout.
+pub fn serve_mcp() -> anyhow::Result<()> {
+    let perms = mac_permissions();
+    if !perms.accessibility || !perms.screen_recording {
+        eprintln!(
+            "myDive mcp: missing permissions (accessibility: {}, screen recording: {}) for the app that starts this server",
+            perms.accessibility, perms.screen_recording
+        );
+    }
+    let settings = mydive_store::app_db_path()
+        .filter(|p| p.exists())
+        .and_then(|p| Store::open(&p).ok())
+        .and_then(|st| st.settings().ok())
+        .unwrap_or_default();
+    let cfg = mydive_mcp::Config {
+        max_edge: settings.max_edge,
+        image_format: settings.image_format,
+        displays: settings.displays,
+        screenshot_after: true,
+        executor: ExecutorOptions {
+            confirm: ConfirmMode::Risky,
+            takeover: TakeoverMode::Batch,
+            ..ExecutorOptions::default()
+        },
+        run: RunOptions::default(),
+        delegate: None,
+    };
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
+    let server =
+        mydive_mcp::MydiveServer::new(platform, Arc::new(mydive_macos::DialogConfirmer), cfg)?;
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(server.serve_stdio())
+}
+
 pub fn run() {
     let kill = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Escape);
     tauri::Builder::default()
@@ -968,6 +1045,8 @@ pub fn run() {
             delete_profile,
             import_profile,
             export_profile,
+            detect_drivers,
+            connect_claude,
         ])
         .build(tauri::generate_context!())
         .expect("error while building myDive")
