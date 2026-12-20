@@ -1,8 +1,15 @@
+<p align="center"><img src="app/src-tauri/icons/icon.png" width="128" alt="The myDive orb"></p>
+
 # myDive
 
-An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. It works with Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint) and any OpenAI-compatible server. It runs on macOS for now; Windows and Linux need only a new platform adapter.
+An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
+
+- **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint) and any OpenAI-compatible server, or Claude through Claude Code or the Claude app.
+- **Platforms:** macOS for now. Windows and Linux need only a new platform adapter.
 
 > Early MVP. Let it work in a test account or a virtual machine first.
+
+**Using the app:** see [the guide](docs/guide.md). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
 
 ## How it works
 
@@ -13,7 +20,9 @@ Each step is one loop:
 3. myDive runs them.
 4. Take a new screenshot.
 
-When the model says it is done, myDive shows it a fresh screenshot and asks it to check each requirement. By default it does this twice before accepting the answer.
+When the model says it is done, myDive shows it a fresh screenshot and asks it to check each requirement. By default it does this twice before accepting the answer. At the step limit (30 by default) the app asks whether to go on for more steps, instead of stopping.
+
+In **guide mode** nothing the model plans is run (screenshot and zoom aside). Its next action becomes a yellow ring on the spot, with the instruction in a bubble, and myDive waits for the screen to change before the next step.
 
 **Safety rules.** myDive's own code enforces these, not the prompt:
 
@@ -34,7 +43,7 @@ When the model says it is done, myDive shows it a fresh screenshot and asks it t
 | `crates/macos` | macOS adapter: screen capture, CGEvent input, frontmost window, clipboard |
 | `crates/store` | Settings and history in SQLite; API keys in the system keychain |
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
-| `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), settings and history from the menu bar icon |
+| `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), guide mode, voice, settings and history from the menu bar icon |
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
 | `docs/` | Feasibility analysis (Italian), experiment log |
 
@@ -73,10 +82,15 @@ The app keeps keys in the macOS Keychain.
   right ⌥ alone (or the orb), speak, and let go. ✕ Cancel in the bubble drops what was heard,
   and so does pressing another key while ⌥ is down (typing @ or #). The bubble's bar shows the
   microphone's level: if it stays flat, the microphone does not hear you.
-- **Always listening:** pause, then start with "myDive", as in "myDive, open Calculator". The
+- **Always listening:** pause, then start with the wake word, as in "myDive, open Calculator". The
   command shows in the orb's bubble for 3 seconds before it runs: click the orb, press Esc or
-  ⌘⇧⎋ to cancel it. Anyone the microphone hears can say "myDive", including a call or a video,
-  so keep an eye on the bubble or use hold to talk.
+  ⌘⇧⎋ to cancel it. Anyone the microphone hears can say the wake word, including a call or a
+  video, so keep an eye on the bubble or use hold to talk. The Italian recognizer often drops
+  "myDive", an English name: the wake word can be **Computer** instead.
+
+Settings › Voice › Microphone picks the input and myDive's own input volume, and its **Test**
+shows the level and the words heard. A microphone that stops sending sound is said in the orb,
+and always listening starts again by itself.
 
 Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
 the microphone the first time. What the recognizer did goes to
@@ -87,9 +101,14 @@ The app speaks English and Italian: it follows the Mac's language, or the one ch
 
 **Profiles** hold your own instructions for the model: how you work, which apps and folders you use, how your company does things. Write one in Settings, Profile; export it to carry it to another Mac or to hand it to colleagues, and import it there. A profile is advice, not a lock: rules that must hold are enforced by myDive itself, not by the profile. The CLI takes one with `--profile file.md`.
 
-**The orb** stays on every desktop and over full-screen apps. Drag it by the grip that shows
-when the mouse is over it; it remembers where it was put, on which display, and comes back
-inside the screen if that display goes. Its bubbles open toward the middle of the screen.
+**The orb** stays on every desktop and over full-screen apps. Drag it by the thin rim that shows
+around it when the mouse is over it; it remembers where it was put, on which display, and comes
+back inside the screen if that display goes. Its bubbles open toward the middle of the screen.
+
+**Claude instead of a model.** Settings › Model › Who uses the Mac › Claude: give the task in
+Claude Code or the Claude app, and Claude uses the Mac through the myDive app's MCP server, with
+the app's permissions and guards. **Connect** registers it; the orb asks the first time a client
+wants to use the Mac.
 
 ## Use it from Claude Code or the Claude app (MCP)
 
