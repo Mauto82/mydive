@@ -1,4 +1,4 @@
-.PHONY: app-icon voice-helper help check fmt clippy test front ctx-lint ctx-drift cli app app-dev hooks
+.PHONY: app-icon voice-helper help check fmt clippy test front ctx-lint ctx-drift cli app app-dev dmg hooks
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -37,6 +37,19 @@ SIGN ?= $(or $(MYDIVE_SIGN),-)
 
 app: app-icon voice-helper ## myDive.app (target/bundle/release/bundle/macos/myDive.app); SIGN= identity
 	cd app && APPLE_SIGNING_IDENTITY="$(SIGN)" CARGO_TARGET_DIR=$(CURDIR)/target/bundle npx tauri build --bundles app
+
+# The download for a GitHub release: the app and a link to /Applications in a disk image. The
+# image is not signed: macOS rejects a disk image signed by an identity it does not trust before
+# it even opens, while an unsigned one opens and only the app is checked. Not notarized (no
+# Developer ID): the first open of the app needs Open Anyway (docs/guide.md).
+VERSION := $(shell sed -n 's/^  "version": "\(.*\)",/\1/p' app/src-tauri/tauri.conf.json)
+DMG := $(CURDIR)/target/bundle/myDive-$(VERSION)-arm64.dmg
+dmg: app ## Disk image for a release (target/bundle/myDive-VERSION-arm64.dmg)
+	@rm -rf $(CURDIR)/target/bundle/dmg && mkdir -p $(CURDIR)/target/bundle/dmg
+	cp -R $(CURDIR)/target/bundle/release/bundle/macos/myDive.app $(CURDIR)/target/bundle/dmg/
+	ln -s /Applications $(CURDIR)/target/bundle/dmg/Applications
+	hdiutil create -volname myDive -srcfolder $(CURDIR)/target/bundle/dmg -ov -format UDZO $(DMG)
+	cd $(dir $(DMG)) && shasum -a 256 $(notdir $(DMG)) > $(DMG).sha256 && cat $(DMG).sha256
 
 # The Dock icon: Icon Composer document -> asset catalog (needs Xcode 26+ for actool). macOS 26+
 # shows a plain .icns on a grey plate; from the catalog it gets the system's own base.

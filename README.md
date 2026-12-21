@@ -3,6 +3,7 @@
 <h1 align="center">myDive</h1>
 
 <p align="center">
+  <a href="https://github.com/Mauto82/mydive/releases/latest"><img src="https://img.shields.io/github/v/release/Mauto82/mydive?color=46c8d8" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-46c8d8" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-macOS-8a8af0?logo=apple&logoColor=white" alt="Platform: macOS">
   <img src="https://img.shields.io/badge/Rust-1.85%2B-f6894b?logo=rust&logoColor=white" alt="Rust 1.85 or later">
@@ -13,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Mauto82/mydive/releases/latest"><b>Download</b></a> ·
   <a href="docs/guide.md"><b>User guide</b></a> ·
   <a href="docs/experiments.md"><b>Experiment log</b></a> ·
   <a href="https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/"><b>What it does, on the blog</b></a> ·
@@ -64,6 +66,18 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
 | `docs/` | User guide, experiment log, feasibility analysis (Italian) |
 
+## Download
+
+The app is on the [releases page](https://github.com/Mauto82/mydive/releases/latest): a disk
+image for Macs with Apple silicon, tested on macOS 26 and 27. Open it and drag myDive into
+Applications.
+
+It is signed but not notarized by Apple (that needs a paid Developer ID), so the first time macOS
+says "myDive" Not Opened. Click **Done**, then in **System Settings › Privacy & Security**, under
+Security, click **Open Anyway** and enter your Mac password. The [guide](docs/guide.md#install-and-permissions)
+has every step. The `.sha256` file next to the disk image lets you check the download
+(`shasum -a 256 myDive-*.dmg`).
+
 ## Build and run
 
 You need Rust 1.85 or later, Node 20 or later, and Xcode command line tools.
@@ -84,7 +98,8 @@ myDive needs the whole Mac: with chosen apps, macOS drops every simulated keystr
 
 macOS ties these permissions to the app's signature. `make app` signs ad hoc, which changes with
 every build, so macOS asks again after each one. Sign with a certificate that lasts, even a
-self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`).
+self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`). `make dmg` wraps the signed app
+in a disk image for a release.
 
 **Default model.** `glm-5.4:cloud` through the local Ollama app, the best model in the spike's measurements. Other options:
 

@@ -15,14 +15,25 @@ to click, and you do it.
 
 ## Install and permissions
 
-1. Open `myDive.app`. The orb appears in a corner of the screen, and a menu bar icon gives
+myDive runs on Macs with Apple silicon; it is tested on macOS 26 and 27.
+
+1. Download `myDive-<version>-arm64.dmg` from the
+   [releases page](https://github.com/Mauto82/mydive/releases/latest), open it and drag myDive
+   onto **Applications**.
+2. Open myDive from Applications. The first time, macOS says **"myDive" Not Opened**: Apple
+   could not verify it, because myDive is signed but not notarized (notarizing needs a paid
+   Apple Developer ID). Click **Done**.
+3. Open **System Settings › Privacy & Security** and scroll to **Security**. Next to
+   "myDive" was blocked to protect your Mac, click **Open Anyway**, then **Open Anyway** again,
+   and enter your Mac password. It may ask again when you download a new version.
+4. myDive opens. The orb appears in a corner of the screen, and a menu bar icon gives
    Settings and History.
-2. Open **Settings › General**. It lists two permissions, each with an **Open…** button:
+5. Open **Settings › General**. It lists two permissions, each with an **Open…** button:
    - **Screen Recording**, to see the screen.
    - **Accessibility**, to use the mouse and keyboard. On macOS 27, choose to let myDive control
      the whole Mac ("Ignore system protections"), not chosen apps: with chosen apps, macOS drops
      every keystroke myDive sends.
-3. Quit and reopen myDive after granting them.
+6. Quit and reopen myDive after granting them.
 
 ## Choose who uses the Mac
 
@@ -144,9 +155,10 @@ you put it and on which display, and its bubbles open toward the middle of the s
 
 | What you see | What to do |
 |---|---|
+| "myDive" Not Opened, Apple could not verify it | Normal the first time: System Settings › Privacy & Security › Open Anyway (see Install). |
 | The bubble says Screen Recording or Accessibility is not allowed | Settings › General › Open…, allow myDive, then quit and reopen it. |
 | It clicks but never types | Accessibility is set to chosen apps: allow the whole Mac. |
-| Permissions are asked again after an update | The app was signed differently. Builds from source: see "Permissions" in the README. |
+| Permissions are asked again after an update | The app was signed differently. Releases are all signed the same way; builds from source: see "Permissions" in the README. |
 | Spoken commands are ignored | Settings › Voice › Test. With no ✓, the wake word was not recognized: choose Computer, or leave a pause after "myDive". |
 | The level bar stays flat | Pick the right Input, or raise Input volume. |
 | "the Mac's audio service (coreaudiod) does not answer", or myDive does not start | macOS's audio service is stuck. Restart the Mac, or run `sudo killall coreaudiod` in Terminal. |

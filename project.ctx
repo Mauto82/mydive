@@ -13,10 +13,12 @@ tensions:
   - "Nothing heavy runs on the host during an eval: a release build in parallel made TextEdit and Notes hang in the VM (saves not done when the check ran) and cost 4 of 30 held-out runs"
   - "Release builds on macOS 27 (ld-27106): MACOSX_DEPLOYMENT_TARGET 13 or higher makes proc-macro dylibs that dyld rejects (mis-aligned LINKEDIT string pool), so the app targets 11.0; build the bundle in its own target dir (make app)"
   - "Permissions (Accessibility, Screen Recording, Microphone) belong to the app's code signature: an ad-hoc signature changes with every build, so macOS asks again each time. make app signs with SIGN (or MYDIVE_SIGN) when set; a self-signed certificate is enough to keep them. Signed with a real identity the app gets the hardened runtime, so Entitlements.plist grants audio-input or the microphone stays silently closed"
+  - "Releases are signed with the same self-signed certificate, not a Developer ID, and are not notarized: the first open needs Open Anyway in Privacy & Security (docs/guide.md). The disk image itself stays unsigned: macOS refuses a disk image signed by an identity it does not trust before opening it, while an unsigned one opens and only the app is checked (docs/experiments.md section 49)"
   - "The spike (spike/, Python) stays as the eval harness and the reference implementation; the Rust code is the product"
 
 workflows:
   change_behavior: "edit prompts/executor → cargo test → make cli → spike/scripts/vm-eval.sh with MYDIVE_BIN on tasks-heldout.toml (and tasks-hard.toml) → compare with docs/experiments.md → record the numbers there"
+  publish_release: "bump version in app/src-tauri/tauri.conf.json → make dmg SIGN=\"myDive Dev\" → open the DMG as a download in a disposable VM (Gatekeeper on) → gh release create vX.Y.Z with the DMG and its .sha256"
   release_check: "make check (fmt, clippy, tests, frontend type check, ContextDoc lint and drift)"
   new_platform: "implement Platform in a new crate (mydive-windows, mydive-linux) → the agent_loop tests already cover the core → doctor command for permissions"
 

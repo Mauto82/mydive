@@ -1550,6 +1550,34 @@ are listed in the `mydive-media` README.
   agent); `pkill` worked. Stopping `screencapture -v` with SIGINT lost the recording; letting `-V`
   run out kept it.
 
+## 2026-12-21: the first release, downloaded on a clean Mac
+
+### 49. Opening the release disk image the way a new user would
+
+The 0.1.0 disk image (`make dmg`: the app signed with the self-signed "myDive Dev" certificate,
+hardened runtime, no notarization) was copied into a disposable clone of `mydive-golden` with
+Gatekeeper turned on (`spctl --global-enable`), marked as a Safari download with the
+`com.apple.quarantine` attribute, and opened from Finder with simulated clicks.
+
+| Step | What macOS did |
+|---|---|
+| Double-click the disk image, also signed with "myDive Dev" | Refused before opening: "myDive-0.1.0-arm64.dmg" Not Opened, with Move to Trash and Done only |
+| Double-click the same image unsigned | Opened with no warning: myDive and a link to Applications |
+| Drag myDive onto Applications | Copied; the copy keeps the quarantine attribute |
+| Double-click myDive in Applications | "myDive" Not Opened, Apple could not verify it; Move to Trash and Done only |
+| Privacy & Security, Security section | "myDive" was blocked to protect your Mac, with Open Anyway |
+| Open Anyway | A second dialog: Move to Trash, Open Anyway, Done |
+| Open Anyway again | Asks for an administrator's name and password |
+
+The password was not typed (Claude enters no passwords, even in a VM): the prompt was cancelled
+and the quarantine attribute removed with `sudo xattr -dr`, which is what the approval leaves
+behind. Then a double-click opened myDive on its first-run Settings, with Screen Recording and
+Accessibility "Not allowed", the orb in its corner, and no crash from the hardened runtime on a
+Mac that does not trust the certificate.
+
+So the disk image stays unsigned and only the app is signed, and the README and the guide
+describe Open Anyway. Notarization (a paid Developer ID) would remove every one of these dialogs.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
