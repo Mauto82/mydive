@@ -15,7 +15,8 @@
 <p align="center">
   <a href="docs/guide.md"><b>User guide</b></a> ·
   <a href="docs/experiments.md"><b>Experiment log</b></a> ·
-  <a href="BLOG_POST_URL"><b>The story, on the blog</b></a>
+  <a href="https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/"><b>What it does, on the blog</b></a> ·
+  <a href="https://mautoblog.com/en/guide/mydive/"><b>How it was built (14 episodes)</b></a>
 </p>
 
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
@@ -25,7 +26,7 @@ An open-source desktop agent: tell it a task, and a model looks at your screen a
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 
-**Using the app:** see [the guide](docs/guide.md). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
+**Using the app:** see [the guide](docs/guide.md). **The story:** a [presentation of myDive and a comparison with Skydive](https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/) ([in Italian](https://mautoblog.com/posts/mydive-agente-desktop-open-source-funzioni-confronto-skydive-2026/)), and [how it was built, in 14 episodes](https://mautoblog.com/en/guide/mydive/) ([in Italian](https://mautoblog.com/guide/mydive/)). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
 
 ## How it works
 
