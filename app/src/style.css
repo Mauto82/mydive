@@ -190,6 +190,7 @@ body.hud { font-family: "JetBrains Mono", Menlo, monospace; }
 /* The grip to move the orb: a small disc on the orb's rim, top right, or top left when the orb
    is on the left of the screen (open-right), away from the bubbles. It shows when the mouse is
    over the orb and sits above it, so only the disc drags and a click on the orb still opens it.
+   Mouse only (out of the tab order): the window is moved by dragging, not by keys.
    A dotted button over the orb, then a ring around it, were found ugly (2026-12-21). */
 .grip {
   position: absolute; z-index: 2; width: 20px; height: 20px; padding: 0;
@@ -208,10 +209,9 @@ body.hud { font-family: "JetBrains Mono", Menlo, monospace; }
 }
 body.open-right .grip { left: 11.4px; }
 .grip svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
-.orb-slot:hover .grip, .grip:focus-visible { opacity: 1; transform: scale(1); pointer-events: auto; }
+.orb-slot:hover .grip { opacity: 1; transform: scale(1); pointer-events: auto; }
 .orb-slot .grip:hover { transform: scale(1.15); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55), 0 0 10px rgba(70, 200, 216, 0.55); }
 .orb-slot .grip:active { cursor: grabbing; transform: scale(0.95); }
-.grip:focus-visible { outline: 2px solid #ff4f8b; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .orb-slot .grip, .orb-slot .grip:hover, .orb-slot .grip:active { transition: opacity 0.18s ease; transform: none; } }
 .orb-slot button.orb { z-index: 1; }
 button.orb { padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
