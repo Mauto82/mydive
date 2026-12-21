@@ -563,6 +563,11 @@ const SAID: [RegExp, string][] = [
   [/^no microphone after the change$/, "nessun microfono dopo il cambio"],
   [/^a task is running: test the microphone when it ends$/, "c'è un compito in corso: prova il microfono quando finisce"],
   [/^could not list the microphones: (.*)$/s, "non riesco a elencare i microfoni: $1"],
+  [
+    /^connected, but these folders still use another myDive: (.*)$/s,
+    "collegato, ma queste cartelle usano ancora un altro myDive: $1",
+  ],
+  [/^claude did not answer in (\d+) s$/, "claude non ha risposto in $1 s"],
   [/^the microphone stopped sending sound: try again$/, "il microfono ha smesso di mandare audio: riprova"],
   [
     /^the microphone sends only silence: it may be muted, or its input volume is at zero \(System Settings, Sound\)$/,

@@ -666,13 +666,12 @@ fn the_user_moving_the_mouse_stops_the_batch() {
     );
 }
 
-#[test]
-fn a_hand_resting_on_the_trackpad_is_not_a_takeover() {
-    // 17 and 25 points stopped runs on the developer's Mac (experiments section 47).
+/// Three moves, the user moving the mouse `by` points after the second; then done.
+fn moved_by(by: f64) -> RunStatus {
     let (_, mut ex, _) = setup(
         Fake {
             user_moves_after: Some(2),
-            user_moves_by: Some(25.0),
+            user_moves_by: Some(by),
             ..Fake::default()
         },
         ConfirmMode::None,
@@ -689,7 +688,16 @@ fn a_hand_resting_on_the_trackpad_is_not_a_takeover() {
         &mut ex,
         0,
     );
-    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    res.status
+}
+
+#[test]
+fn a_hand_resting_on_the_trackpad_is_not_a_takeover() {
+    // 17 and 25 points stopped runs on the developer's Mac (experiments section 47); the limit
+    // is 40, pinned from both sides with literals rather than the constant.
+    assert_eq!(moved_by(25.0), RunStatus::Done);
+    assert_eq!(moved_by(39.0), RunStatus::Done);
+    assert_eq!(moved_by(41.0), RunStatus::Takeover);
 }
 
 #[test]

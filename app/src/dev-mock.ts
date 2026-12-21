@@ -96,8 +96,9 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
           { path: "/Users/me/Developer/mydive", command: "/Users/me/Developer/mydive/target/release/mydive mcp", shared: false },
           { path: "/Users/me/Developer/demo", command: "tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp'", shared: true },
         ],
+        connected: false,
       },
-      claude_app: { installed: false, link: "none", other: null, folders: [] },
+      claude_app: { installed: false, link: "none", other: null, folders: [], connected: false },
     },
   };
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {

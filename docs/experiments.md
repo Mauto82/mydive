@@ -1512,6 +1512,10 @@ which were off. These are the 39 orb runs on the developer's Mac from 2026-12-19
   the 9 came before a takeover paused and asked instead of ending (PR #16, 2026-12-19 21:18).
 - The stopped iPad runs are the user giving up on a task the model could not see (windows on
   the other display); dropped since.
+- The muted-microphone check (the helper's `silent` line, below -120 dBFS on every channel) on
+  files through the built helper: 2 s of digital zeros gave 20 `silent` and 0 `level` lines;
+  2 s of noise at -70 dBFS (a quiet room) 20 `level` and 0 `silent`; stereo with one channel at
+  zero and the other at -70 dBFS 20 `level`. Not yet tried with a real microphone muted.
 - No failed run can be replayed: run logs were off. Turning them on (Settings, Privacy) is the
   first step before measuring the real desktop again.
 

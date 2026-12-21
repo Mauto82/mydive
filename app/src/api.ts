@@ -47,7 +47,7 @@ export type Heard =
   | { kind: "run"; text: string }
   | { kind: "status"; text: string }
   | { kind: "level"; level: number }
-  | { kind: "muted"; on: boolean }
+  | { kind: "muted"; on: boolean; text: string }
   | { kind: "off" }
   | { kind: "error"; text: string };
 
@@ -59,6 +59,8 @@ export interface ClaudeFound {
   other: string | null;
   /** Claude Code only: folders whose own "mydive" runs something else (drivers.rs Folder). */
   folders: { path: string; command: string; shared: boolean }[];
+  /** Linked to this app and no folder runs another myDive (drivers.rs Claude::new). */
+  connected: boolean;
 }
 export interface Drivers {
   ollama: { installed: boolean; running: boolean };
@@ -158,7 +160,9 @@ export const api = {
   importProfile: (text: string, name: string) => invoke<string>("import_profile", { text, name }),
   exportProfile: (file: string) => invoke<string>("export_profile", { file }),
   detectDrivers: () => invoke<Drivers>("detect_drivers"),
-  connectClaude: (target: "code" | "app") => invoke<void>("connect_claude", { target }),
+  /** `folders`: the Claude Code folders shown with another myDive; only those are cleaned up. */
+  connectClaude: (target: "code" | "app", folders: string[] = []) =>
+    invoke<void>("connect_claude", { target, folders }),
   /** The programs allowed to use the Mac through myDive: [name, path]. */
   listClients: () => invoke<[string, string][]>("list_clients"),
   forgetClient: (path: string) => invoke<void>("forget_client", { path }),

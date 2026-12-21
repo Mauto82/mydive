@@ -50,6 +50,51 @@ pub const MIC_LOST: &str = "the microphone stopped sending sound";
 /// says so; the microphone test says it sooner, MUTED_TEST.
 const MUTED_AFTER: Duration = Duration::from_secs(15);
 const MUTED_TEST: Duration = Duration::from_secs(3);
+/// Digital silence in one listening: since when without a break, and whether it was said.
+#[derive(Debug, Default)]
+struct Silence {
+    since: Option<Instant>,
+    told: bool,
+}
+
+impl Silence {
+    /// A "silent" line at `now`: true once, when it has lasted `after` without a break.
+    fn silent(&mut self, now: Instant, after: Duration) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let tell = !self.told && now.duration_since(since) >= after;
+        self.told |= tell;
+        tell
+    }
+
+    /// A level line: the silence is broken. True if it had been said, so it is taken back.
+    fn sound(&mut self) -> bool {
+        self.since = None;
+        std::mem::take(&mut self.told)
+    }
+}
+
+/// What a listening that ended on its own says about its input, if it got only quiet: only
+/// digital silence in a hold is MUTED (always mode says it with Muted while it listens); level
+/// lines all at 0 are a quiet input. Needs SILENT_LEVELS of them: a quick click-click can end
+/// before the first level. Nothing for an audio file, which has its own silences.
+fn quiet_error(
+    purpose: Purpose,
+    silents: u32,
+    levels: u32,
+    loudest: f32,
+    from_file: bool,
+) -> Option<String> {
+    if from_file || levels < SILENT_LEVELS {
+        return None;
+    }
+    if silents == levels {
+        return (purpose == Purpose::Hold).then(|| MUTED.to_string());
+    }
+    (loudest == 0.0).then(|| {
+        "no sound came from the microphone: check the input in System Settings, Sound".to_string()
+    })
+}
+
 /// What the user is told when the input is only digital silence; i18n.ts translates it.
 pub const MUTED: &str = "the microphone sends only silence: it may be muted, or its input \
                          volume is at zero (System Settings, Sound)";
@@ -91,10 +136,11 @@ pub enum Heard {
     Level {
         level: f32,
     },
-    /// Always mode: the input has been digital silence for MUTED_AFTER (on), or sound came back
-    /// after that was said (off).
+    /// Always mode: the input has been digital silence for MUTED_AFTER (on, with MUTED as text),
+    /// or sound came back after that was said (off).
     Muted {
         on: bool,
+        text: String,
     },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
@@ -555,8 +601,7 @@ impl Ears {
             // Digital silence: how many lines of it, since when without a break, and whether
             // always mode said so.
             let mut silents = 0u32;
-            let mut silent_since: Option<Instant> = None;
-            let mut told_muted = false;
+            let mut silence = Silence::default();
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let parsed = serde_json::from_str::<Line>(&line).ok();
@@ -643,11 +688,15 @@ impl Ears {
                             *sound.lock().unwrap() = Instant::now();
                             levels += 1;
                             loudest = loudest.max(level);
-                            silent_since = None;
-                            if told_muted {
-                                told_muted = false;
+                            if silence.sound() {
                                 log_line(&mut log, started, "sound again after silence");
-                                let _ = app.emit("voice", Heard::Muted { on: false });
+                                let _ = app.emit(
+                                    "voice",
+                                    Heard::Muted {
+                                        on: false,
+                                        text: String::new(),
+                                    },
+                                );
                             }
                             let _ = app.emit("voice", Heard::Level { level });
                         }
@@ -656,16 +705,19 @@ impl Ears {
                         *sound.lock().unwrap() = Instant::now();
                         levels += 1;
                         silents += 1;
-                        let since = *silent_since.get_or_insert_with(Instant::now);
                         let _ = app.emit("voice", Heard::Level { level: 0.0 });
                         if purpose == Purpose::Always
-                            && !told_muted
                             && !from_file
-                            && since.elapsed() >= MUTED_AFTER
+                            && silence.silent(Instant::now(), MUTED_AFTER)
                         {
-                            told_muted = true;
                             log_line(&mut log, started, "only silence: told the user");
-                            let _ = app.emit("voice", Heard::Muted { on: true });
+                            let _ = app.emit(
+                                "voice",
+                                Heard::Muted {
+                                    on: true,
+                                    text: MUTED.into(),
+                                },
+                            );
                         }
                     }
                     ("error", _) => {
@@ -700,26 +752,8 @@ impl Ears {
                      Privacy & Security, Microphone?"
                         .to_string()
                 });
-            } else if ready
-                && silents >= SILENT_LEVELS
-                && silents == levels
-                && error.is_none()
-                && !from_file
-            {
-                // Nothing but digital silence: muted, not a quiet room or a soft voice.
-                error = Some(MUTED.to_string());
-            } else if ready
-                && levels >= SILENT_LEVELS
-                && loudest == 0.0
-                && error.is_none()
-                && !from_file
-            {
-                // Only after enough of it: a quick click-click can end before the first level.
-                error = Some(
-                    "no sound came from the microphone: check the input in System \
-                              Settings, Sound"
-                        .to_string(),
-                );
+            } else if ready && error.is_none() {
+                error = quiet_error(purpose, silents, levels, loudest, from_file);
             }
             log_line(
                 &mut log,
@@ -1085,8 +1119,7 @@ impl MicTest {
                 ..Wake::default()
             };
             // Digital silence since when, and whether the test said so (once).
-            let mut silent_since: Option<Instant> = None;
-            let mut told_muted = false;
+            let mut silence = Silence::default();
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let Ok(l) = serde_json::from_str::<Line>(&line) else {
@@ -1097,16 +1130,19 @@ impl MicTest {
                     "level" => {
                         if let Ok(level) = l.text.parse::<f32>() {
                             *sound.lock().unwrap() = Some(Instant::now());
-                            silent_since = None;
+                            if silence.sound() {
+                                // The note goes: the input sends sound again.
+                                emit(Tested::Note {
+                                    text: String::new(),
+                                });
+                            }
                             emit(Tested::Level { level });
                         }
                     }
                     "silent" => {
                         *sound.lock().unwrap() = Some(Instant::now());
                         emit(Tested::Level { level: 0.0 });
-                        let since = *silent_since.get_or_insert_with(Instant::now);
-                        if !told_muted && since.elapsed() >= MUTED_TEST {
-                            told_muted = true;
+                        if silence.silent(Instant::now(), MUTED_TEST) {
                             emit(Tested::Note { text: MUTED.into() });
                         }
                     }
@@ -1252,6 +1288,41 @@ mod tests {
         let line = r#"{"kind":"silent"}"#;
         let parsed: Line = serde_json::from_str(line).unwrap();
         assert_eq!(loggable(line, Some(&parsed)), None);
+    }
+
+    #[test]
+    fn silence_is_said_once_after_its_time_and_taken_back_by_sound() {
+        let t0 = Instant::now();
+        let s = |secs| t0 + Duration::from_secs(secs);
+        let mut quiet = Silence::default();
+        assert!(!quiet.silent(s(0), MUTED_AFTER));
+        assert!(!quiet.silent(s(14), MUTED_AFTER));
+        assert!(quiet.silent(s(15), MUTED_AFTER), "said at MUTED_AFTER");
+        assert!(!quiet.silent(s(16), MUTED_AFTER), "said once");
+        assert!(quiet.sound(), "sound takes it back");
+        assert!(!quiet.sound(), "only once");
+        // A break starts the clock again: 10 s and 20 s after it are not yet 15 s of silence.
+        let mut broken = Silence::default();
+        broken.silent(s(0), MUTED_AFTER);
+        assert!(!broken.sound(), "nothing to take back");
+        assert!(!broken.silent(s(10), MUTED_AFTER));
+        assert!(!broken.silent(s(20), MUTED_AFTER));
+        assert!(broken.silent(s(25), MUTED_AFTER));
+    }
+
+    #[test]
+    fn a_hold_of_only_digital_silence_is_a_muted_microphone() {
+        let (hold, always) = (Purpose::Hold, Purpose::Always);
+        assert_eq!(quiet_error(hold, 6, 6, 0.0, false).as_deref(), Some(MUTED));
+        // Always mode said it while listening: no second message when it ends.
+        assert_eq!(quiet_error(always, 6, 6, 0.0, false), None);
+        // Levels all at 0: a quiet input, not a muted one.
+        let quiet = quiet_error(hold, 0, 6, 0.0, false).unwrap();
+        assert!(quiet.starts_with("no sound came"), "{quiet}");
+        // Some sound, too few lines, or an audio file: nothing to say.
+        assert_eq!(quiet_error(hold, 3, 6, 0.2, false), None);
+        assert_eq!(quiet_error(hold, 5, 5, 0.0, false), None);
+        assert_eq!(quiet_error(hold, 6, 6, 0.0, true), None);
     }
 
     #[test]

@@ -581,8 +581,10 @@ fn this_binary() -> CmdResult<PathBuf> {
     std::env::current_exe().map_err(err)
 }
 
+/// Off the main thread, like connect_claude: it reads files in every folder Claude Code knows,
+/// and the HUD, the tray and the kill switch run on the main thread.
 #[tauri::command]
-fn detect_drivers(state: State<AppState>) -> CmdResult<drivers::Drivers> {
+async fn detect_drivers(state: State<'_, AppState>) -> CmdResult<drivers::Drivers> {
     let host = state
         .store
         .lock()
@@ -590,18 +592,25 @@ fn detect_drivers(state: State<AppState>) -> CmdResult<drivers::Drivers> {
         .settings()
         .map_err(err)?
         .ollama_host;
-    Ok(drivers::detect(&host, &this_binary()?))
+    let me = this_binary()?;
+    tauri::async_runtime::spawn_blocking(move || drivers::detect(&host, &me))
+        .await
+        .map_err(err)
 }
 
-/// `target`: "code" (Claude Code) or "app" (the Claude app).
+/// `target`: "code" (Claude Code) or "app" (the Claude app). `folders`: the Claude Code folders
+/// the settings showed with another myDive; only those are cleaned up. Off the main thread:
+/// claude is a node script and runs once per folder.
 #[tauri::command]
-fn connect_claude(target: String) -> CmdResult<()> {
+async fn connect_claude(target: String, folders: Option<Vec<String>>) -> CmdResult<()> {
     let me = this_binary()?;
-    match target.as_str() {
-        "code" => drivers::connect_claude_code(&me),
+    tauri::async_runtime::spawn_blocking(move || match target.as_str() {
+        "code" => drivers::connect_claude_code(&me, &folders.unwrap_or_default()),
         "app" => drivers::connect_claude_app(&me),
-        _ => return Err(format!("unknown Claude: {target}")),
-    }
+        _ => Err(anyhow::anyhow!("unknown Claude: {target}")),
+    })
+    .await
+    .map_err(err)?
     .map_err(err)
 }
 

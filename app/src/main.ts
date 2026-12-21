@@ -108,7 +108,7 @@ function claudeRow(id: string, button: string, c: ClaudeFound) {
   const state = $(id);
   // A folder with its own "mydive" wins there over the one for every project.
   const fixable = c.folders.some((f) => !f.shared);
-  const linked = c.link === "this_app" && !c.folders.length;
+  const linked = c.connected;
   state.textContent = !c.installed
     ? t("set.notFound")
     : linked
@@ -127,6 +127,7 @@ function claudeRow(id: string, button: string, c: ClaudeFound) {
 
 /** Claude Code's folders that run another myDive: each with its command. */
 function showFolders(c: ClaudeFound) {
+  shownFolders = c.installed ? c.folders.map((f) => f.path) : [];
   const box = $("code-folders");
   box.hidden = !c.installed || !c.folders.length;
   if (box.hidden) return;
@@ -196,11 +197,14 @@ async function loadClients() {
   }
 }
 
+/** The Claude Code folders on screen with another myDive: Use this app cleans up only those. */
+let shownFolders: string[] = [];
+
 async function connect(target: "code" | "app") {
   const note = $("connect-note");
   note.classList.remove("error");
   try {
-    await api.connectClaude(target);
+    await api.connectClaude(target, target === "code" ? shownFolders : []);
     note.textContent = t(target === "code" ? "set.connectedCode" : "set.connectedApp");
     field("driver").value = "claude";
     showDriverParts();
@@ -562,7 +566,11 @@ onMicTest((m) => {
       said_.title = m.wake ? t("set.micWake") : t("set.micNoWake");
       return;
     case "note":
-      if (said_.className !== "heard" && said_.className !== "wake") said_.textContent = said(m.text);
+      // An empty note takes the last one back (the input sends sound again).
+      if (said_.className !== "heard" && said_.className !== "wake") {
+        said_.className = "";
+        said_.textContent = m.text ? said(m.text) : "";
+      }
       return;
     case "error":
       said_.className = "bad";
