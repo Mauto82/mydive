@@ -161,6 +161,8 @@ MYDIVE_BIN=../target/release/mydive scripts/vm-eval.sh --agent-bin /Users/admin/
   --tasks tasks-heldout.toml --provider ollama --model glm-5.4:cloud --verify 2 --repeat 2
 ```
 
+For a provider with a key, `scripts/vm-eval-key.sh GEMINI_API_KEY …` (or `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`) asks for the key without showing it and runs `vm-eval.sh` with it; the key reaches the VM on stdin only.
+
 Measure prompt and behavior changes on `tasks-heldout.toml`. Hints written from failures on one suite did not carry over to new tasks; see `docs/experiments.md`.
 
 ## License

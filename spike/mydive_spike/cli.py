@@ -20,6 +20,9 @@ RUNS = ROOT / "runs"
 
 
 # --- shared -----------------------------------------------------------------
+# Providers only the Rust agent has (`mydive run --provider ...`).
+RUST_ONLY = ("openrouter", "anthropic", "google")
+
 def add_model_args(p: argparse.ArgumentParser, extra_providers: tuple = ()) -> None:
     p.add_argument("--provider", choices=["claude", "ollama", *extra_providers], default="claude")
     p.add_argument("--model", help="default: claude-opus-5-5 / gemma4:12b-it-qat")
@@ -436,6 +439,9 @@ def cmd_eval(args) -> int:
         from .external import label, run_external
 
         run_label = label(args)
+    elif args.provider in RUST_ONLY:
+        print(f"--provider {args.provider} runs only with --agent-bin (the Rust agent)", file=sys.stderr)
+        return 2
     else:
         screen, executor, provider = build(args)
         run_label = provider.label
@@ -593,7 +599,8 @@ def main() -> None:
     e.add_argument("--learn-from-checks", action="store_true",
                    help="with --learn: a failed check counts as the user saying it did not work, "
                         "with the check's output (uses the ground truth: report it separately)")
-    add_model_args(e)
+    # The Rust agent has providers the Python loop does not: they need --agent-bin.
+    add_model_args(e, extra_providers=RUST_ONLY)
     e.set_defaults(fn=cmd_eval)
 
     ls = sub.add_parser("lessons", help="list, clear or remove the lessons the agent wrote")

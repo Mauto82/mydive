@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::action::ActionResult;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
-use crate::provider::{Decision, Provider, Usage};
+use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
 
 pub const ANTHROPIC: &str = "https://api.anthropic.com/v1";
@@ -166,17 +166,14 @@ impl Transport for AnthropicTransport {
     /// retry at 0.3 then differs only by the dropped bad replies.
     fn send(&mut self, messages: &[Msg], schema: &Value, _temperature: f32) -> Result<Reply> {
         let url = format!("{}/messages", self.cfg.base_url.trim_end_matches('/'));
-        let resp = self
+        let req = self
             .http
             .post(&url)
             .header("x-api-key", &self.cfg.api_key)
             .header("anthropic-version", API_VERSION)
             .header("anthropic-beta", FALLBACK_BETA)
-            .json(&body(&self.cfg, messages, schema))
-            .send()
-            .with_context(|| format!("cannot reach {url}"))?;
-        let status = resp.status();
-        let text = resp.text()?;
+            .json(&body(&self.cfg, messages, schema));
+        let (status, text) = send_retrying(req, &url)?;
         if !status.is_success() {
             let msg = serde_json::from_str::<Value>(&text)
                 .ok()

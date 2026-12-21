@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::action::ActionResult;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
-use crate::provider::{Decision, Provider, Usage};
+use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
 
 pub const OPENROUTER: &str = "https://openrouter.ai/api/v1";
@@ -119,9 +119,7 @@ impl Transport for OpenAiTransport {
         if self.cfg.is_openrouter() {
             req = req.header("X-Title", "mydive");
         }
-        let resp = req.send().with_context(|| format!("cannot reach {url}"))?;
-        let status = resp.status();
-        let text = resp.text()?;
+        let (status, text) = send_retrying(req, &url)?;
         if !status.is_success() {
             let msg = serde_json::from_str::<Value>(&text)
                 .ok()

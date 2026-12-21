@@ -6,6 +6,7 @@ tensions:
   - "Thinking cannot be turned off on claude-opus-5-5, the default model; effort is set to medium explicitly and max_tokens is 16000 because thinking counts against it. Only text blocks are the reply; thinking and fallback blocks are left out"
   - "fallbacks default with the server-side-fallback beta: when a safety classifier declines, the API runs the request again on another model instead of stopping the run. A decline that stands is stop_reason refusal and ends the run as Refusal"
   - "Separate from the Claude driver (store Driver::Claude), which needs no key: there Claude Code or the Claude app plans and myDive only acts. This provider is for a user with an API key who wants myDive's own loop, the orb and the CLI on Claude"
+  - "Busy and rate-limited answers (429, 500, 502, 503, 529, Anthropic overloaded included) are sent again by provider::send_retrying, shared with the OpenAI-compatible provider: Gemini answered 503 on 2 of 3 tasks in its first run (experiments section 46)"
   - "Written and unit-tested without a key (December 2026): request and reply shapes follow Anthropic's documentation, not a live call. The first run with a key is still to do, and its numbers belong in docs/experiments.md"
 
 conceptualTests:
