@@ -187,17 +187,24 @@ body.hud { font-family: "JetBrains Mono", Menlo, monospace; }
 @media (prefers-reduced-motion: reduce) { .cloud, .cloud *, .think-dots i { animation: none; } }
 @keyframes bubble-out { from { opacity: 0; transform: translateX(40px) scale(0.3); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
-/* The grip to move the orb: the thin rim around it, shown when the mouse is over the orb. It lies
-   under the orb, so a click on the orb still opens it; only the rim outside drags. Two people found
-   the earlier dotted button over the orb ugly (2026-12-20). */
+/* The grip to move the orb: a ring in the orb's colours with four arrows out, the usual "move"
+   sign, shown when the mouse is over the orb and lit when it is on the ring. It lies under the
+   orb, so a click on the orb still opens it; only the ring drags. People found a dotted button
+   over the orb ugly, then a faint rim invisible (2026-12-21). */
 .grip {
-  position: absolute; inset: 3px; z-index: 0; padding: 0; border-radius: 50%;
-  border: 1px solid rgba(217, 236, 236, 0); background: transparent;
-  cursor: grab; transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  position: absolute; inset: 0; z-index: 0; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; cursor: grab;
+  opacity: 0; transition: opacity 0.2s ease;
 }
-.orb-slot:hover .grip, .grip:focus-visible { border-color: rgba(217, 236, 236, 0.16); }
-.grip:hover { border-color: rgba(217, 236, 236, 0.38); box-shadow: 0 0 10px rgba(70, 200, 216, 0.18); }
-.grip:focus-visible { outline: none; border-color: rgba(255, 79, 139, 0.7); }
+.grip svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.grip .grip-ring { fill: none; stroke: url(#grip-ring); stroke-width: 2; opacity: 0.55; transition: opacity 0.2s ease, stroke-width 0.2s ease; }
+.grip .grip-arrows { fill: #9fe3ec; opacity: 0.7; transition: opacity 0.2s ease; }
+.orb-slot:hover .grip, .grip:focus-visible { opacity: 1; }
+.grip:hover .grip-ring { opacity: 1; stroke-width: 3; }
+.grip:hover .grip-arrows { opacity: 1; }
+.grip:hover { filter: drop-shadow(0 0 6px rgba(70, 200, 216, 0.45)); }
+.grip:focus-visible { outline: none; }
+.grip:focus-visible .grip-ring { stroke: #ff4f8b; opacity: 1; }
 .grip:active { cursor: grabbing; }
 .orb-slot button.orb { z-index: 1; }
 button.orb { padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
