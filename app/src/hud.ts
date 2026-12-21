@@ -386,7 +386,7 @@ const release = () => {
 orb.addEventListener("pointerup", release);
 orb.addEventListener("pointercancel", release);
 
-// The rim around the orb moves it; lib.rs remembers where it was put.
+// The small disc on the orb's rim moves it; lib.rs remembers where it was put.
 $("grip").addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
   ev.preventDefault();
