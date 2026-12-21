@@ -1465,6 +1465,28 @@ as the wake word, the only one both voices kept every time. "Dive" alone was tri
 again: a review found it wakes on talk ("Dive computers are on sale"). The live check with the developer's voice
 is still to do.
 
+## 2026-12-21: Google Gemini, first live run
+
+### 46. gemini-helium through the OpenAI-compatible endpoint
+
+The new google provider, first run with a key (the developer's free tier), in a disposable VM:
+`--provider google --model gemini-helium --verify 1`, three short tasks from `tasks.toml`.
+
+| Task | Result | Steps | Note |
+|---|---|---|---|
+| calculator | fail | 1 | 503 "high demand" on the second request |
+| safari-url | **success** | 5 | new tab, typed the address again after a missed click |
+| finder-new-folder | fail | 0 | 503 "high demand" on the first request |
+
+- Google accepted the raw `response_format: json_schema` body and data-URI screenshots: every
+  reply parsed, with no JSON retries.
+- Model latency per step: median 3.6 s (2.9-8.7 s).
+- The two failures were Google's, not the model's: the run stopped at the first 503. Busy and
+  rate-limited answers (429, 500, 502, 503, 529) are now asked again after 2, 6 and 15 s (or the
+  vendor's Retry-After), for the OpenAI-compatible and Anthropic providers.
+
+The two failed tasks are still to run again with the retries.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

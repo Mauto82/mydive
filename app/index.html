@@ -154,6 +154,8 @@
                 <select name="provider">
                   <option value="ollama" data-i18n="set.ollama">Ollama (local or Ollama cloud)</option>
                   <option value="openrouter">OpenRouter</option>
+                  <option value="anthropic" data-i18n="set.anthropic">Anthropic (Claude, with an API key)</option>
+                  <option value="google">Google Gemini</option>
                   <option value="openai_compat" data-i18n="set.openai">OpenAI-compatible server</option>
                 </select>
               </label>
@@ -168,13 +170,19 @@
                   <input type="checkbox" name="openrouter_eu" class="switch" />
                 </label>
               </fieldset>
+              <fieldset data-for="anthropic">
+                <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="anthropic_model" spellcheck="false" placeholder="claude-opus-5-5" /></label>
+              </fieldset>
+              <fieldset data-for="google">
+                <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="google_model" spellcheck="false" placeholder="gemini-helium" /></label>
+              </fieldset>
               <fieldset data-for="openai_compat">
                 <label class="row"><span class="label"><span data-i18n="set.serverUrl">Server URL</span></span><input name="openai_base_url" spellcheck="false" /></label>
                 <label class="row"><span class="label" data-i18n="set.modelName">Model</span><input name="openai_model" spellcheck="false" /></label>
               </fieldset>
             </div>
 
-            <fieldset data-for="openrouter openai_compat">
+            <fieldset data-for="openrouter openai_compat anthropic google">
               <h2 data-i18n="set.apiKey">API key</h2>
               <div class="group">
                 <div class="row">

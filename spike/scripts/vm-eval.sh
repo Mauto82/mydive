@@ -6,6 +6,7 @@
 # Usage: scripts/vm-eval.sh [eval args...]   e.g. scripts/vm-eval.sh --provider ollama --model glm-5.4:cloud
 #        MYDIVE_BIN=../target/release/mydive scripts/vm-eval.sh --agent-bin /Users/admin/bin/mydive ...
 #        ANTHROPIC_API_KEY=... scripts/vm-eval.sh --provider claude
+#        scripts/vm-eval-key.sh GEMINI_API_KEY --agent-bin /Users/admin/bin/mydive --provider google
 set -euo pipefail
 cd "$(dirname "$0")/.."
 GOLDEN=${GOLDEN:-mydive-golden}
@@ -50,8 +51,13 @@ if [ -n "${MYDIVE_BIN:-}" ]; then
   tart exec -i "$RUN" sh -c 'mkdir -p ~/bin && cat > ~/bin/mydive && chmod +x ~/bin/mydive' < "$MYDIVE_BIN"
 fi
 
-# The API key (if any) travels on stdin: it never lands on the VM disk or in a process argument list.
-printf '%s\n' "${ANTHROPIC_API_KEY:-}" | tart exec -i "$RUN" sh -c "read -r K; [ -n \"\$K\" ] && export ANTHROPIC_API_KEY=\"\$K\"; \
+# The API keys (if any) travel on stdin: they never land on the VM disk or in a process argument
+# list. ANTHROPIC_API_KEY for the spike's Claude and the Rust agent's anthropic provider,
+# GEMINI_API_KEY for its google provider, OPENROUTER_API_KEY for openrouter.
+printf '%s\n%s\n%s\n' "${ANTHROPIC_API_KEY:-}" "${GEMINI_API_KEY:-}" "${OPENROUTER_API_KEY:-}" \
+  | tart exec -i "$RUN" sh -c "read -r K; read -r G; read -r O; \
+  [ -n \"\$K\" ] && export ANTHROPIC_API_KEY=\"\$K\"; [ -n \"\$G\" ] && export GEMINI_API_KEY=\"\$G\"; \
+  [ -n \"\$O\" ] && export OPENROUTER_API_KEY=\"\$O\"; \
   cd ~/mydive-spike && PYTHONUNBUFFERED=1 .venv/bin/mydive-spike eval --no-manual --reset-apps \
   --ollama-host http://$HOST_IP:11434 --confirm none --takeover off --countdown 0 $* </dev/null"
 

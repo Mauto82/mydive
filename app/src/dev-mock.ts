@@ -18,6 +18,8 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     openrouter_eu: false,
     openai_base_url: "http://127.0.0.1:1234/v1",
     openai_model: "",
+    anthropic_model: "claude-opus-5-5",
+    google_model: "gemini-helium",
     verify: 2,
     max_steps: 30,
     more_steps: 10,

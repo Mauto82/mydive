@@ -8,6 +8,7 @@ tensions:
   - "displays (all or main) is a setting the app, the CLI's MCP mode and do_task share; all is the default because with one display it changes nothing"
   - "Profiles are Markdown files in the profiles folder next to the database, not SQLite rows: a file can be exported, mailed, handed out by IT and imported on another Mac, and read in any editor. Only the active one is a setting (profile, its file name). A profile never holds keys or settings, only a name and instructions"
   - "Profile file names come back from the settings page, so Profiles accepts only names it could have made ([a-z0-9-]+.md): a crafted name must not read or write outside the folder. An import is always a new file, never over an existing one"
+  - "Providers with a key (openrouter, openai_compat, anthropic, google) keep it in the keychain under the account key_account names, or read it from the matching environment variable; anthropic is Claude with the user's own API key, apart from the Claude driver, which needs none"
   - "Keys never go into SQLite or logs; KeyStore is a trait so tests use memory, the app and CLI use Keychain"
   - "Settings are one JSON row with serde(default): a database from an older version loads, unknown fields are dropped, missing ones get defaults"
   - "Defaults are the spike's best measured setup: Ollama glm-5.4:cloud, verify 2, 30 steps, confirmation on risky combos, run logs off (screenshots show whatever was on screen)"

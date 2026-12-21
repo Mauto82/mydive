@@ -2,8 +2,10 @@
 //!
 //! - [`ollama::OllamaProvider`]: Ollama's `/api/chat` (local models or Ollama cloud), JSON
 //!   constrained by a schema.
-//! - [`openai::OpenAiProvider`]: OpenAI-compatible chat completions (OpenRouter, LM Studio,
-//!   vLLM...), same JSON protocol.
+//! - [`openai::OpenAiProvider`]: OpenAI-compatible chat completions (OpenRouter, Google Gemini,
+//!   LM Studio, vLLM...), same JSON protocol.
+//! - [`anthropic::AnthropicProvider`]: Claude through the Messages API with an API key, same
+//!   JSON protocol through structured outputs.
 //!
 //! Both speak the protocol in [`json_protocol`]; a provider with a native computer-use tool
 //! (Claude) maps that tool's actions onto the same [`crate::Action`] type.
@@ -16,9 +18,45 @@ use serde::Serialize;
 use crate::action::{ActionResult, PlannedAction};
 use crate::screen::Shot;
 
+pub mod anthropic;
 pub mod json_protocol;
 pub mod ollama;
 pub mod openai;
+
+/// Busy or rate-limited answers worth asking again: Gemini's free tier answered 503 "high
+/// demand" on 2 of 3 tasks (experiments section 46), and a run that stops there loses its steps.
+const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 529];
+/// Waits before the 2nd, 3rd and 4th try; a Retry-After of up to a minute is followed instead.
+const RETRY_WAITS: [u64; 3] = [2, 6, 15];
+
+/// Sends `req`, again after a pause when the vendor is busy, and returns the last status and body.
+pub(crate) fn send_retrying(
+    req: reqwest::blocking::RequestBuilder,
+    url: &str,
+) -> Result<(reqwest::StatusCode, String)> {
+    use anyhow::Context;
+    let mut waits = RETRY_WAITS.iter();
+    loop {
+        let attempt = req.try_clone().context("request cannot be repeated")?;
+        let resp = attempt
+            .send()
+            .with_context(|| format!("cannot reach {url}"))?;
+        let status = resp.status();
+        let after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|s| *s <= 60);
+        let text = resp.text()?;
+        match waits.next() {
+            Some(wait) if TRANSIENT.contains(&status.as_u16()) => {
+                std::thread::sleep(std::time::Duration::from_secs(after.unwrap_or(*wait)));
+            }
+            _ => return Ok((status, text)),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Usage {
@@ -95,4 +133,44 @@ pub trait Provider: Send {
     fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
     /// Where the screenshots are processed, shown to the user (data residency).
     fn data_location(&self) -> String;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    use super::*;
+
+    /// A server that answers each connection with the next canned response.
+    fn serve(responses: Vec<&'static str>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for r in responses {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(r.as_bytes());
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_busy_vendor_is_asked_again_and_an_error_is_not() {
+        let url = serve(vec![
+            "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        ]);
+        let http = reqwest::blocking::Client::new();
+        let (status, body) = send_retrying(http.post(&url).body("{}"), &url).unwrap();
+        assert_eq!((status.as_u16(), body.as_str()), (200, "ok"));
+
+        let url = serve(vec![
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 3\r\nConnection: close\r\n\r\nkey",
+        ]);
+        let (status, _) = send_retrying(http.post(&url).body("{}"), &url).unwrap();
+        assert_eq!(status.as_u16(), 401);
+    }
 }

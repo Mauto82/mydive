@@ -4,7 +4,7 @@
 
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
-- **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint) and any OpenAI-compatible server, or Claude through Claude Code or the Claude app.
+- **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint), Anthropic (Claude, with an API key), Google Gemini and any OpenAI-compatible server. Or Claude through Claude Code or the Claude app, with no key.
 - **Platforms:** macOS for now. Windows and Linux need only a new platform adapter.
 
 > Early MVP. Let it work in a test account or a virtual machine first.
@@ -72,6 +72,8 @@ self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`).
 **Default model.** `glm-5.4:cloud` through the local Ollama app, the best model in the spike's measurements. Other options:
 
 - **OpenRouter:** `--provider openrouter --model z-ai/glm-5.4`, with the key in `OPENROUTER_API_KEY`. Add `--eu` for the EU-only endpoint.
+- **Anthropic:** `--provider anthropic` (`claude-opus-5-5` unless `--model` says otherwise), with the key in `ANTHROPIC_API_KEY`.
+- **Google Gemini:** `--provider google` (`gemini-helium` unless `--model` says otherwise), with the key in `GEMINI_API_KEY`.
 - **Local server:** `--provider openai --base-url http://127.0.0.1:1234/v1`.
 
 The app keeps keys in the macOS Keychain.
@@ -158,6 +160,8 @@ cd spike
 MYDIVE_BIN=../target/release/mydive scripts/vm-eval.sh --agent-bin /Users/admin/bin/mydive \
   --tasks tasks-heldout.toml --provider ollama --model glm-5.4:cloud --verify 2 --repeat 2
 ```
+
+For a provider with a key, `scripts/vm-eval-key.sh GEMINI_API_KEY …` (or `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`) asks for the key without showing it and runs `vm-eval.sh` with it; the key reaches the VM on stdin only.
 
 Measure prompt and behavior changes on `tasks-heldout.toml`. Hints written from failures on one suite did not carry over to new tasks; see `docs/experiments.md`.
 

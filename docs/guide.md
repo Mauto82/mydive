@@ -31,6 +31,8 @@ to click, and you do it.
 - **A model.** myDive's own agent plans each step with the model you set:
   - Ollama, local or Ollama cloud. The default is `glm-5.4:cloud`, the best in our measurements.
   - OpenRouter, with an EU-only option.
+  - Anthropic: Claude with your own API key (`claude-opus-5-5` by default).
+  - Google Gemini, with a key from Google AI Studio (`gemini-helium` by default).
   - Any OpenAI-compatible server.
 
   Keys are kept in the macOS Keychain. Under the model, myDive says where the screenshots go.
@@ -53,7 +55,7 @@ show what it is doing.
 - **Checking the result:** before saying it is done, myDive looks at a fresh screenshot and checks
   the result: twice by default (**Check the result before finishing**).
 - **The step limit:** after the number of steps in **Step limit** (30 by default), myDive asks
-  whether to go on for **More steps** (10 by default). **At the step limit** chooses who decides:
+  whether to go on for **More steps** (10 by default): **Continue** or **Stop here**. **At the step limit** chooses who decides:
   you, or first the model, which says whether the task is done, and then you.
 
 Every run is kept in **History**, from the menu bar icon.

@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 pub mod profiles;
 
 use anyhow::{Context, Result, bail};
+use mydive_core::provider::anthropic::{self, AnthropicConfig, AnthropicProvider};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
-use mydive_core::provider::openai::{OpenAiConfig, OpenAiProvider};
+use mydive_core::provider::openai::{GEMINI_DEFAULT_MODEL, OpenAiConfig, OpenAiProvider};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Provider, RunResult};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -26,6 +27,10 @@ pub enum ProviderKind {
     Openrouter,
     /// Any OpenAI-compatible server: LM Studio, vLLM, Groq...
     OpenaiCompat,
+    /// Claude through Anthropic's API, with a key (not the Claude driver, which needs none).
+    Anthropic,
+    /// Gemini through Google's OpenAI-compatible endpoint.
+    Google,
 }
 
 impl ProviderKind {
@@ -35,6 +40,8 @@ impl ProviderKind {
             ProviderKind::Ollama => None,
             ProviderKind::Openrouter => Some("openrouter"),
             ProviderKind::OpenaiCompat => Some("openai-compat"),
+            ProviderKind::Anthropic => Some("anthropic"),
+            ProviderKind::Google => Some("google"),
         }
     }
 
@@ -43,6 +50,8 @@ impl ProviderKind {
             ProviderKind::Ollama => None,
             ProviderKind::Openrouter => Some("OPENROUTER_API_KEY"),
             ProviderKind::OpenaiCompat => Some("OPENAI_API_KEY"),
+            ProviderKind::Anthropic => Some("ANTHROPIC_API_KEY"),
+            ProviderKind::Google => Some("GEMINI_API_KEY"),
         }
     }
 }
@@ -124,6 +133,8 @@ pub struct Settings {
     pub openrouter_eu: bool,
     pub openai_base_url: String,
     pub openai_model: String,
+    pub anthropic_model: String,
+    pub google_model: String,
     /// Checks of a "done" against a fresh screenshot before it is accepted.
     pub verify: u32,
     pub max_steps: u32,
@@ -168,6 +179,8 @@ impl Default for Settings {
             openrouter_eu: false,
             openai_base_url: "http://127.0.0.1:1234/v1".into(),
             openai_model: String::new(),
+            anthropic_model: anthropic::DEFAULT_MODEL.into(),
+            google_model: GEMINI_DEFAULT_MODEL.into(),
             verify: 2,
             max_steps: 30,
             more_steps: 10,
@@ -195,6 +208,8 @@ impl Settings {
             ProviderKind::Ollama => &self.ollama_model,
             ProviderKind::Openrouter => &self.openrouter_model,
             ProviderKind::OpenaiCompat => &self.openai_model,
+            ProviderKind::Anthropic => &self.anthropic_model,
+            ProviderKind::Google => &self.google_model,
         }
     }
 
@@ -223,6 +238,22 @@ impl Settings {
                 model: self.openai_model.clone(),
                 max_tokens: 2048,
             })?),
+            ProviderKind::Anthropic => {
+                let key = api_key(keys, self.provider)?
+                    .context("add your Anthropic API key in Settings")?;
+                Box::new(AnthropicProvider::new(AnthropicConfig::new(
+                    &self.anthropic_model,
+                    key,
+                ))?)
+            }
+            ProviderKind::Google => {
+                let key = api_key(keys, self.provider)?
+                    .context("add your Google Gemini API key in Settings")?;
+                Box::new(OpenAiProvider::new(OpenAiConfig::gemini(
+                    &self.google_model,
+                    key,
+                ))?)
+            }
         })
     }
 }
@@ -640,6 +671,39 @@ mod tests {
             .query_row("SELECT group_concat(value) FROM settings", [], |r| r.get(0))
             .unwrap();
         assert!(!dump.contains("sk-or"));
+    }
+
+    #[test]
+    fn anthropic_and_google_take_their_keys_from_the_keychain() {
+        let keys = MemKeys::default();
+        for (kind, what) in [
+            (ProviderKind::Anthropic, "Anthropic API key"),
+            (ProviderKind::Google, "Gemini API key"),
+        ] {
+            let s = Settings {
+                provider: kind,
+                ..Settings::default()
+            };
+            let err = s.build_provider(&keys).err().unwrap().to_string();
+            assert!(err.contains(what), "{err}");
+        }
+        keys.set("anthropic", "sk-ant-secret").unwrap();
+        keys.set("google", "g-secret").unwrap();
+        let label = |kind| {
+            Settings {
+                provider: kind,
+                ..Settings::default()
+            }
+            .build_provider(&keys)
+            .unwrap()
+            .label()
+        };
+        assert_eq!(label(ProviderKind::Anthropic), "anthropic:claude-opus-5-5");
+        assert_eq!(label(ProviderKind::Google), "google:gemini-helium");
+        assert_eq!(
+            serde_json::to_string(&ProviderKind::Anthropic).unwrap(),
+            "\"anthropic\""
+        );
     }
 
     #[test]

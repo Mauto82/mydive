@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type ProviderKind = "ollama" | "openrouter" | "openai_compat";
+export type ProviderKind = "ollama" | "openrouter" | "openai_compat" | "anthropic" | "google";
 
 /** Who plans the steps; "auto" until the settings window picks one from what is installed. */
 export type Driver = "auto" | "model" | "claude";
@@ -16,6 +16,8 @@ export interface Settings {
   openrouter_eu: boolean;
   openai_base_url: string;
   openai_model: string;
+  anthropic_model: string;
+  google_model: string;
   verify: number;
   max_steps: number;
   /** At the step limit: more steps per yes (0 stops there), and who judges first. */
@@ -101,8 +103,9 @@ export interface Finished {
 export interface ConfirmRequest {
   id: number;
   /** "action": allow or deny `what`; "resume": go on after the user took the mouse;
-   *  "question": `what` is the whole question (a program asking to use the Mac, a pause). */
-  kind: "action" | "resume" | "question";
+   *  "go_on": `what` asks whether to go on (the step limit, a pause in a Claude run);
+   *  "question": `what` is the whole question (a program asking to use the Mac). */
+  kind: "action" | "resume" | "go_on" | "question";
   what: string;
 }
 

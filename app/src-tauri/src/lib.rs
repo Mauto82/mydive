@@ -85,7 +85,8 @@ static BUBBLE: Mutex<()> = Mutex::new(());
 #[derive(Clone, Serialize)]
 struct ConfirmRequest {
     id: u64,
-    /// "action" (allow or deny `what`), "resume" (go on after a pause) or "question" (`what` is
+    /// "action" (allow or deny `what`), "resume" (go on after a pause), "go_on" (`what` asks
+    /// whether to go on: the step limit, a pause in a Claude run) or "question" (`what` is
     /// the whole question).
     kind: &'static str,
     what: String,
@@ -148,7 +149,8 @@ impl Confirmer for HudConfirmer {
     }
 
     fn ask(&self, question: &str) -> bool {
-        self.request("question", question, Duration::from_secs(120))
+        // Every ask in a run is whether to go on: Continue and Stop, not Allow and Deny.
+        self.request("go_on", question, Duration::from_secs(120))
     }
 
     fn resume(&self, cause: &str) -> bool {
@@ -475,20 +477,25 @@ fn voice_cancel(state: State<AppState>) {
 /// Which providers have a key, never the keys themselves.
 #[tauri::command]
 fn key_status() -> HashMap<String, bool> {
-    [ProviderKind::Openrouter, ProviderKind::OpenaiCompat]
-        .into_iter()
-        .filter_map(|k| k.key_account())
-        .map(|a| {
-            (
-                a.to_string(),
-                Keychain
-                    .get(a)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|k| !k.is_empty()),
-            )
-        })
-        .collect()
+    [
+        ProviderKind::Openrouter,
+        ProviderKind::OpenaiCompat,
+        ProviderKind::Anthropic,
+        ProviderKind::Google,
+    ]
+    .into_iter()
+    .filter_map(|k| k.key_account())
+    .map(|a| {
+        (
+            a.to_string(),
+            Keychain
+                .get(a)
+                .ok()
+                .flatten()
+                .is_some_and(|k| !k.is_empty()),
+        )
+    })
+    .collect()
 }
 
 #[tauri::command]

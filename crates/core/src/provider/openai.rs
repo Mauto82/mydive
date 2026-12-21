@@ -11,13 +11,17 @@ use serde_json::{Value, json};
 
 use crate::action::ActionResult;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
-use crate::provider::{Decision, Provider, Usage};
+use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
 
 pub const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 /// Requests processed and routed only within the EU/EEA, UK and Switzerland (Business and
 /// Enterprise plans; not every model is available there).
 pub const OPENROUTER_EU: &str = "https://eu.openrouter.ai/api/v1";
+/// Google's OpenAI-compatible endpoint for the Gemini API.
+pub const GEMINI: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+/// The model in Google's OpenAI-compatibility examples (December 2026).
+pub const GEMINI_DEFAULT_MODEL: &str = "gemini-helium";
 
 #[derive(Clone)]
 pub struct OpenAiConfig {
@@ -46,6 +50,19 @@ impl OpenAiConfig {
             model: model.into(),
             max_tokens: 2048,
         }
+    }
+
+    pub fn gemini(model: impl Into<String>, api_key: String) -> Self {
+        Self {
+            base_url: GEMINI.into(),
+            api_key: Some(api_key),
+            model: model.into(),
+            max_tokens: 2048,
+        }
+    }
+
+    fn is_gemini(&self) -> bool {
+        self.base_url.contains("generativelanguage.googleapis.com")
     }
 
     fn is_openrouter(&self) -> bool {
@@ -102,9 +119,7 @@ impl Transport for OpenAiTransport {
         if self.cfg.is_openrouter() {
             req = req.header("X-Title", "mydive");
         }
-        let resp = req.send().with_context(|| format!("cannot reach {url}"))?;
-        let status = resp.status();
-        let text = resp.text()?;
+        let (status, text) = send_retrying(req, &url)?;
         if !status.is_success() {
             let msg = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -160,6 +175,8 @@ impl Provider for OpenAiProvider {
     fn label(&self) -> String {
         let vendor = if self.cfg.is_openrouter() {
             "openrouter"
+        } else if self.cfg.is_gemini() {
+            "google"
         } else {
             "openai-compat"
         };
@@ -187,6 +204,8 @@ impl Provider for OpenAiProvider {
             "OpenRouter EU endpoint: processed and routed only within the EU/EEA, UK and Switzerland".into()
         } else if self.cfg.is_openrouter() {
             "OpenRouter: the model's provider, wherever OpenRouter routes it (not limited to the EU)".into()
+        } else if self.cfg.is_gemini() {
+            "Google's Gemini API: processed by Google, not limited to the EU".into()
         } else {
             format!("the server at {}", self.cfg.base_url)
         }
