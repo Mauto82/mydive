@@ -1,6 +1,25 @@
 <p align="center"><img src="app/src-tauri/icons/icon.png" width="128" alt="The myDive orb"></p>
 
-# myDive
+<h1 align="center">myDive</h1>
+
+<p align="center">
+  <a href="https://github.com/Mauto82/mydive/releases/latest"><img src="https://img.shields.io/github/v/release/Mauto82/mydive?color=46c8d8" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-46c8d8" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-macOS-8a8af0?logo=apple&logoColor=white" alt="Platform: macOS">
+  <img src="https://img.shields.io/badge/Rust-1.85%2B-f6894b?logo=rust&logoColor=white" alt="Rust 1.85 or later">
+  <img src="https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri&logoColor=white" alt="Tauri 2">
+  <img src="https://img.shields.io/badge/MCP-server-ff4f8b" alt="MCP server">
+  <img src="https://img.shields.io/badge/status-early%20MVP-f7c948" alt="Status: early MVP">
+  <a href="https://github.com/Mauto82/mydive/commits/main"><img src="https://img.shields.io/github/last-commit/Mauto82/mydive/main?color=6f6488" alt="Last commit"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Mauto82/mydive/releases/latest"><b>Download</b></a> ·
+  <a href="docs/guide.md"><b>User guide</b></a> ·
+  <a href="docs/experiments.md"><b>Experiment log</b></a> ·
+  <a href="https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/"><b>What it does, on the blog</b></a> ·
+  <a href="https://mautoblog.com/en/guide/mydive/"><b>How it was built (14 episodes)</b></a>
+</p>
 
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
@@ -9,7 +28,7 @@ An open-source desktop agent: tell it a task, and a model looks at your screen a
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 
-**Using the app:** see [the guide](docs/guide.md). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
+**Using the app:** see [the guide](docs/guide.md). **The story:** a [presentation of myDive and a comparison with Skydive](https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/) ([in Italian](https://mautoblog.com/posts/mydive-agente-desktop-open-source-funzioni-confronto-skydive-2026/)), and [how it was built, in 14 episodes](https://mautoblog.com/en/guide/mydive/) ([in Italian](https://mautoblog.com/guide/mydive/)). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
 
 ## How it works
 
@@ -45,7 +64,19 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
 | `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), guide mode, voice, settings and history from the menu bar icon |
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
-| `docs/` | Feasibility analysis (Italian), experiment log |
+| `docs/` | User guide, experiment log, feasibility analysis (Italian) |
+
+## Download
+
+The app is on the [releases page](https://github.com/Mauto82/mydive/releases/latest): a disk
+image for Macs with Apple silicon, tested on macOS 26 and 27. Open it and drag myDive into
+Applications.
+
+It is signed but not notarized by Apple (that needs a paid Developer ID), so the first time macOS
+says "myDive" Not Opened. Click **Done**, then in **System Settings › Privacy & Security**, under
+Security, click **Open Anyway** and enter your Mac password. The [guide](docs/guide.md#install-and-permissions)
+has every step. The `.sha256` file next to the disk image lets you check the download
+(`shasum -a 256 myDive-*.dmg`).
 
 ## Build and run
 
@@ -67,7 +98,8 @@ myDive needs the whole Mac: with chosen apps, macOS drops every simulated keystr
 
 macOS ties these permissions to the app's signature. `make app` signs ad hoc, which changes with
 every build, so macOS asks again after each one. Sign with a certificate that lasts, even a
-self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`).
+self-signed one: `make app SIGN="Your Cert"` (or set `MYDIVE_SIGN`). `make dmg` wraps the signed app
+in a disk image for a release.
 
 **Default model.** `glm-5.4:cloud` through the local Ollama app, the best model in the spike's measurements. Other options:
 
@@ -91,8 +123,8 @@ The app keeps keys in the macOS Keychain.
   "myDive", an English name: the wake word can be **Computer** instead.
 
 Settings › Voice › Microphone picks the input and myDive's own input volume, and its **Test**
-shows the level and the words heard. A microphone that stops sending sound is said in the orb,
-and always listening starts again by itself.
+shows the level and the words heard. A microphone that stops sending sound, or sends only
+silence (muted), is said in the orb, and always listening starts again by itself.
 
 Speech is recognized on the Mac by macOS itself, and nothing is recorded. myDive asks for
 the microphone the first time. What the recognizer did goes to
@@ -103,14 +135,16 @@ The app speaks English and Italian: it follows the Mac's language, or the one ch
 
 **Profiles** hold your own instructions for the model: how you work, which apps and folders you use, how your company does things. Write one in Settings, Profile; export it to carry it to another Mac or to hand it to colleagues, and import it there. A profile is advice, not a lock: rules that must hold are enforced by myDive itself, not by the profile. The CLI takes one with `--profile file.md`.
 
-**The orb** stays on every desktop and over full-screen apps. Drag it by the thin rim that shows
-around it when the mouse is over it; it remembers where it was put, on which display, and comes
-back inside the screen if that display goes. Its bubbles open toward the middle of the screen.
+**The orb** stays on every desktop and over full-screen apps. Drag it by the small disc that shows
+on its rim when the mouse is over it (top right, or top left when the orb is on the left of the
+screen); it remembers where it was put, on which display, and comes back inside the screen if
+that display goes. Its bubbles open toward the middle of the screen.
 
 **Claude instead of a model.** Settings › Model › Who uses the Mac › Claude: give the task in
 Claude Code or the Claude app, and Claude uses the Mac through the myDive app's MCP server, with
 the app's permissions and guards. **Connect** registers it; the orb asks the first time a client
-wants to use the Mac.
+wants to use the Mac. A project folder where Claude Code runs another `mydive` of its own is
+listed there, and **Use this app** removes its local entry.
 
 ## Use it from Claude Code or the Claude app (MCP)
 

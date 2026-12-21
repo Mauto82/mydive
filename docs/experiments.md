@@ -1519,6 +1519,65 @@ which were off. These are the 39 orb runs on the developer's Mac from 2026-12-19
 - No failed run can be replayed: run logs were off. Turning them on (Settings, Privacy) is the
   first step before measuring the real desktop again.
 
+## 2026-12-21: media for the blog
+
+### 48. The finished app, filmed in a VM
+
+A fresh disposable clone at 1920×1080 (macOS in English, myDive in Italian, glm-5.4:cloud through
+Ollama), for the last episode of the blog series. Three recordings and 18 screenshots; the media
+are listed in the `mydive-media` README.
+
+| Run | Mode | Result | Time |
+|---|---|---|---|
+| "Apri Note e crea una nota chiamata Spesa con latte, pane e uova, uno per riga" | agent | done, checked, right note | about 25 s from Enter to done |
+| "Crea un promemoria chiamato Chiamare il dentista" | guide | done | about 100 s with the "user" |
+| "Crea un promemoria chiamato Prenotare il ristorante" | guide | wrong first step: the bubble said Launchpad, the ring sat on Terminal's Dock icon; stopped | 1 step |
+| "Apri Promemoria e crea un promemoria chiamato Prenotare il ristorante" | guide | done: Dock icon, +, text in yellow, Esc for the empty row, checked | about 115 s |
+| Four-part Calculator and Notes task, step limit 2 | agent | the question at the limit with the last step, Fermati | 2 steps |
+| A client on the app's MCP relay: open_app, click, type_text, press_key (bold, larger), cmd+q | Claude | every action ran; cmd+q asked in the orb, Nega, TextEdit stayed open | |
+
+- **Guide mode is right most of the time, not always.** In 1 of 3 guided runs the first instruction
+  and its ring disagreed (Launchpad in words, Terminal under the ring). In another, the model asked
+  to click + again although the new reminder's field was already open; typing the name anyway
+  moved it on and it checked the result. The ring marks what the model planned, so a wrong plan
+  is visible: the user can press Ferma.
+- **The relay names its client by process.** Started through Tart's guest agent, the client was
+  "tart-guest-agent" with its path in the orb's question. On a real Mac the parent is the Claude
+  app or Claude Code.
+- macOS's autocorrection offered "Uova" under the typed "uova"; the note is right, the suggestion
+  stays on screen until the next key.
+- Notes would not quit through AppleScript in the clone (no Automation grant for the guest
+  agent); `pkill` worked. Stopping `screencapture -v` with SIGINT lost the recording; letting `-V`
+  run out kept it.
+
+## 2026-12-21: the first release, downloaded on a clean Mac
+
+### 49. Opening the release disk image the way a new user would
+
+The 0.1.0 disk image (`make dmg`: the app signed with the self-signed "myDive Dev" certificate,
+hardened runtime, no notarization) was copied into a disposable clone of `mydive-golden` with
+Gatekeeper turned on (`spctl --global-enable`), marked as a Safari download with the
+`com.apple.quarantine` attribute, and opened from Finder with simulated clicks.
+
+| Step | What macOS did |
+|---|---|
+| Double-click the disk image, also signed with "myDive Dev" | Refused before opening: "myDive-0.1.0-arm64.dmg" Not Opened, with Move to Trash and Done only |
+| Double-click the same image unsigned | Opened with no warning: myDive and a link to Applications |
+| Drag myDive onto Applications | Copied; the copy keeps the quarantine attribute |
+| Double-click myDive in Applications | "myDive" Not Opened, Apple could not verify it; Move to Trash and Done only |
+| Privacy & Security, Security section | "myDive" was blocked to protect your Mac, with Open Anyway |
+| Open Anyway | A second dialog: Move to Trash, Open Anyway, Done |
+| Open Anyway again | Asks for an administrator's name and password |
+
+The password was not typed (Claude enters no passwords, even in a VM): the prompt was cancelled
+and the quarantine attribute removed with `sudo xattr -dr`, which is what the approval leaves
+behind. Then a double-click opened myDive on its first-run Settings, with Screen Recording and
+Accessibility "Not allowed", the orb in its corner, and no crash from the hardened runtime on a
+Mac that does not trust the certificate.
+
+So the disk image stays unsigned and only the app is signed, and the README and the guide
+describe Open Anyway. Notarization (a paid Developer ID) would remove every one of these dialogs.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

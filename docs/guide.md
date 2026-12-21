@@ -15,14 +15,25 @@ to click, and you do it.
 
 ## Install and permissions
 
-1. Open `myDive.app`. The orb appears in a corner of the screen, and a menu bar icon gives
+myDive runs on Macs with Apple silicon; it is tested on macOS 26 and 27.
+
+1. Download `myDive-<version>-arm64.dmg` from the
+   [releases page](https://github.com/Mauto82/mydive/releases/latest), open it and drag myDive
+   onto **Applications**.
+2. Open myDive from Applications. The first time, macOS says **"myDive" Not Opened**: Apple
+   could not verify it, because myDive is signed but not notarized (notarizing needs a paid
+   Apple Developer ID). Click **Done**.
+3. Open **System Settings › Privacy & Security** and scroll to **Security**. Next to
+   "myDive" was blocked to protect your Mac, click **Open Anyway**, then **Open Anyway** again,
+   and enter your Mac password. It may ask again when you download a new version.
+4. myDive opens. The orb appears in a corner of the screen, and a menu bar icon gives
    Settings and History.
-2. Open **Settings › General**. It lists two permissions, each with an **Open…** button:
+5. Open **Settings › General**. It lists two permissions, each with an **Open…** button:
    - **Screen Recording**, to see the screen.
    - **Accessibility**, to use the mouse and keyboard. On macOS 27, choose to let myDive control
      the whole Mac ("Ignore system protections"), not chosen apps: with chosen apps, macOS drops
      every keystroke myDive sends.
-3. Quit and reopen myDive after granting them.
+6. Quit and reopen myDive after granting them.
 
 ## Choose who uses the Mac
 
@@ -40,6 +51,10 @@ to click, and you do it.
   myDive, with myDive's permissions and safety rules.
   - **Found on this Mac** shows which Claude apps are installed. **Connect** registers myDive in
     them.
+  - Claude Code can also have a `mydive` of its own in a single project folder, and there it wins
+    over the one for every project. If one of those runs another myDive (an old build, a VM), the
+    settings list the folder and its command, and **Use this app** removes it. A project's
+    `.mcp.json` is shared with whoever uses the project, so myDive only shows it: edit it yourself.
   - The first time a Claude client asks to use the Mac, the orb asks you. Approved clients are
     listed under **Allowed to use the Mac**, where you can remove them.
 
@@ -49,14 +64,16 @@ Click the orb, type what to do, press **Enter**. While it works, the orb's ring 
 show what it is doing.
 
 - **Stop:** press `⌘⇧⎋` at any time.
-- **Take over:** move the mouse. myDive pauses and asks before going on.
+- **Take over:** move the mouse. myDive pauses and asks before going on. A small nudge (under about
+  40 points, a hand resting on the trackpad) does not count.
 - **Risky actions:** before quitting an app or moving something to the Trash, myDive asks in the
   orb's bubble. Under **Settings › General › Ask before** you can make it ask before every action.
 - **Checking the result:** before saying it is done, myDive looks at a fresh screenshot and checks
   the result: twice by default (**Check the result before finishing**).
 - **The step limit:** after the number of steps in **Step limit** (30 by default), myDive asks
-  whether to go on for **More steps** (10 by default): **Continue** or **Stop here**. **At the step limit** chooses who decides:
-  you, or first the model, which says whether the task is done, and then you.
+  whether to go on for **More steps** (10 by default): **Continue** or **Stop here**. **At the step
+  limit** chooses who decides: you, or first the model, which says whether the task is done, and
+  then you.
 
 Every run is kept in **History**, from the menu bar icon.
 
@@ -105,7 +122,8 @@ was recognized every time. Leave a short pause after the wake word.
   Nothing runs during a test.
 
 If the microphone stops sending sound (AirPods switching, sleep), the orb says so and always
-listening starts again by itself.
+listening starts again by itself. If it sends only silence (muted, or its input volume at zero),
+the orb says that too, after 15 seconds, and the warning goes once sound comes back.
 
 ## Profiles
 
@@ -121,24 +139,32 @@ A profile is advice, not a lock: the rules that must hold are enforced by myDive
   list are left out of what the model sees. myDive's own windows are always left out.
 - **Screenshots sent to the model:** JPEG (smaller) or PNG (sharpest).
 - **Displays the model sees,** when you have an iPad or a second monitor.
+- **Keep screenshots of each run:** off by default. Turn it on when something goes wrong and you
+  want to see why: each run's screenshots and the model's answers stay in a folder on your Mac.
 - The voice log (`~/Library/Logs/org.mydive.desktop/voice.log`) keeps how loud the input was and
   how many characters were heard, never the words or the audio.
 
 ## The orb
 
-The orb stays on every desktop and over full-screen apps. To move it, drag the thin rim that
-appears around it when the mouse is over it. It remembers where you put it, and on which display.
+The orb stays on every desktop and over full-screen apps. To move it, point at the orb: a small
+disc with arrows appears on its rim, top right, or top left when the orb is on the left of the
+screen. Drag the disc. A click on the orb itself still opens the task box. The orb remembers where
+you put it and on which display, and its bubbles open toward the middle of the screen.
 
 ## When something does not work
 
 | What you see | What to do |
 |---|---|
+| "myDive" Not Opened, Apple could not verify it | Normal the first time: System Settings › Privacy & Security › Open Anyway (see Install). |
 | The bubble says Screen Recording or Accessibility is not allowed | Settings › General › Open…, allow myDive, then quit and reopen it. |
 | It clicks but never types | Accessibility is set to chosen apps: allow the whole Mac. |
-| Permissions are asked again after an update | The app was signed differently. Builds from source: see "Permissions" in the README. |
+| Permissions are asked again after an update | The app was signed differently. Releases are all signed the same way; builds from source: see "Permissions" in the README. |
 | Spoken commands are ignored | Settings › Voice › Test. With no ✓, the wake word was not recognized: choose Computer, or leave a pause after "myDive". |
 | The level bar stays flat | Pick the right Input, or raise Input volume. |
 | "the Mac's audio service (coreaudiod) does not answer", or myDive does not start | macOS's audio service is stuck. Restart the Mac, or run `sudo killall coreaudiod` in Terminal. |
 | "the microphone stopped sending sound" | The input changed (AirPods, sleep). myDive listens again by itself. |
 | "the microphone sends only silence" | The input is muted or its volume is at zero: check System Settings, Sound. The warning goes once sound comes back. |
-| It stops at the step limit | Answer yes to go on, or raise Step limit in Settings › General. |
+| It stops at the step limit | Press **Continue**, or raise Step limit in Settings › General. |
+| An online model (OpenRouter, Gemini, Anthropic) says it is busy (503, "high demand") or rate limited | myDive asks again three times, waiting a little longer each time. If it still fails, try later or pick another model. |
+| Claude Code drives another myDive in one project | Settings › Model › Found on this Mac lists the folder: press **Use this app**. |
+| You want to know why a run failed | Turn on **Keep screenshots of each run** (Settings › Privacy) and run it again. |
