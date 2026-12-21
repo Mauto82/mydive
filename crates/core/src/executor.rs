@@ -16,8 +16,10 @@ use crate::screen::Screen;
 
 pub const MAX_WAIT_S: f64 = 10.0;
 pub const SCROLL_LINES_PER_STEP: i32 = 3;
-/// Mouse movement (logical points) that counts as the user taking over.
-pub const TAKEOVER_PX: f64 = 15.0;
+/// Mouse movement (logical points) that counts as the user taking over. It was 15: on the
+/// developer's Mac 2 of 9 takeovers were 17 and 25 points, a hand resting on the trackpad, while
+/// the others were 132 to 1655 (experiments section 47).
+pub const TAKEOVER_PX: f64 = 40.0;
 /// Longest text one type action may carry.
 pub const MAX_TYPE_CHARS: usize = 5000;
 /// Pause after a click on a menu item. A cmd+s right after Edit > Transformations > Make Upper

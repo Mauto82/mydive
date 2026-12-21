@@ -195,6 +195,8 @@ function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
 function setGuide(on: boolean) {
   guideMode = on;
   localStorage.setItem("mydive.guide", on ? "1" : "0");
+  // Spoken commands follow the toggle too (lib.rs on_heard).
+  void api.setGuideMode(on).catch(() => {});
   guideToggle.setAttribute("aria-pressed", String(on));
 }
 setGuide(guideMode);
@@ -320,6 +322,10 @@ document.addEventListener("keydown", (ev) => {
 
 /** The cloud shows a voice status (the speech model downloading) until listening starts. */
 let voiceStatus = false;
+/** The bubble says the microphone sends only silence, until sound comes back (voice.rs MUTED). */
+let mutedShown = false;
+const MUTED =
+  "the microphone sends only silence: it may be muted, or its input volume is at zero (System Settings, Sound)";
 onHeard((h) => {
   if (running) return;
   if (h.kind !== "status" && voiceStatus) {
@@ -355,6 +361,14 @@ onHeard((h) => {
       clickTalk = false;
       stopCountdown();
       if (orb.classList.contains("s-listen")) idle();
+      return;
+    case "muted":
+      if (h.on) {
+        mutedShown = true;
+        return speak("block", said(MUTED), true);
+      }
+      if (mutedShown && orb.classList.contains("s-block")) idle();
+      mutedShown = false;
       return;
     case "error":
       clickTalk = false;

@@ -106,19 +106,34 @@ field("driver").addEventListener("change", showDriverParts);
 
 function claudeRow(id: string, button: string, c: ClaudeFound) {
   const state = $(id);
-  const linked = c.link === "this_app";
+  // A folder with its own "mydive" wins there over the one for every project.
+  const fixable = c.folders.some((f) => !f.shared);
+  const linked = c.link === "this_app" && !c.folders.length;
   state.textContent = !c.installed
     ? t("set.notFound")
     : linked
       ? t("set.claudeLinked")
       : c.link === "other"
         ? t("set.claudeOther")
-        : t("set.claudeNotLinked");
+        : c.link === "this_app"
+          ? t("set.claudeFolders")
+          : t("set.claudeNotLinked");
   state.title = c.other ?? "";
   state.className = `state ${linked ? "ok" : c.installed ? "" : "no"}`;
   const b = $(button);
-  b.hidden = !c.installed || linked;
-  b.textContent = c.link === "other" ? t("set.reconnect") : t("set.connect");
+  b.hidden = !c.installed || linked || (c.link === "this_app" && !fixable);
+  b.textContent = c.link === "none" ? t("set.connect") : t("set.reconnect");
+}
+
+/** Claude Code's folders that run another myDive: each with its command. */
+function showFolders(c: ClaudeFound) {
+  const box = $("code-folders");
+  box.hidden = !c.installed || !c.folders.length;
+  if (box.hidden) return;
+  const lines = c.folders.map(
+    (f) => `${f.path}: ${f.command}${f.shared ? ` (${t("set.folderShared")})` : ""}`,
+  );
+  box.textContent = `${t("set.foldersNote")}\n${lines.join("\n")}`;
 }
 
 /** Shows what is installed; the first time, picks who uses the Mac from it and saves. */
@@ -132,6 +147,7 @@ async function loadDrivers(): Promise<Drivers> {
       : t("set.notFound");
   o.className = `state ${d.ollama.running ? "ok" : d.ollama.installed ? "" : "no"}`;
   claudeRow("found-code", "connect-code", d.claude_code);
+  showFolders(d.claude_code);
   claudeRow("found-app", "connect-app", d.claude_app);
   loadClients();
   if (settings.driver === "auto") {

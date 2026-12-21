@@ -46,6 +46,13 @@ const SILENT_LEVELS: u32 = 6;
 const MIC_GAP: Duration = Duration::from_secs(5);
 /// What the user is told when the microphone stops; i18n.ts translates it.
 pub const MIC_LOST: &str = "the microphone stopped sending sound";
+/// How long the input may be digital silence (the helper's "silent" lines) before always mode
+/// says so; the microphone test says it sooner, MUTED_TEST.
+const MUTED_AFTER: Duration = Duration::from_secs(15);
+const MUTED_TEST: Duration = Duration::from_secs(3);
+/// What the user is told when the input is only digital silence; i18n.ts translates it.
+pub const MUTED: &str = "the microphone sends only silence: it may be muted, or its input \
+                         volume is at zero (System Settings, Sound)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,6 +90,11 @@ pub enum Heard {
     /// How loud the microphone is, 0 to 1: shown so the user sees it hears them.
     Level {
         level: f32,
+    },
+    /// Always mode: the input has been digital silence for MUTED_AFTER (on), or sound came back
+    /// after that was said (off).
+    Muted {
+        on: bool,
     },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
@@ -138,7 +150,7 @@ const VOICE_LOG_MAX: u64 = 512 * 1024;
 /// was heard only how long it was.
 fn loggable(line: &str, parsed: Option<&Line>) -> Option<String> {
     match parsed.map(|l| l.kind.as_str()) {
-        Some("level") => None,
+        Some("level" | "silent") => None,
         Some(kind @ ("partial" | "final")) => Some(format!(
             "{kind}: {} characters",
             parsed.map_or(0, |l| l.text.chars().count())
@@ -540,6 +552,11 @@ impl Ears {
             let mut done = false;
             let mut loudest: f32 = 0.0;
             let mut levels = 0u32;
+            // Digital silence: how many lines of it, since when without a break, and whether
+            // always mode said so.
+            let mut silents = 0u32;
+            let mut silent_since: Option<Instant> = None;
+            let mut told_muted = false;
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let parsed = serde_json::from_str::<Line>(&line).ok();
@@ -626,7 +643,29 @@ impl Ears {
                             *sound.lock().unwrap() = Instant::now();
                             levels += 1;
                             loudest = loudest.max(level);
+                            silent_since = None;
+                            if told_muted {
+                                told_muted = false;
+                                log_line(&mut log, started, "sound again after silence");
+                                let _ = app.emit("voice", Heard::Muted { on: false });
+                            }
                             let _ = app.emit("voice", Heard::Level { level });
+                        }
+                    }
+                    ("silent", _) => {
+                        *sound.lock().unwrap() = Instant::now();
+                        levels += 1;
+                        silents += 1;
+                        let since = *silent_since.get_or_insert_with(Instant::now);
+                        let _ = app.emit("voice", Heard::Level { level: 0.0 });
+                        if purpose == Purpose::Always
+                            && !told_muted
+                            && !from_file
+                            && since.elapsed() >= MUTED_AFTER
+                        {
+                            told_muted = true;
+                            log_line(&mut log, started, "only silence: told the user");
+                            let _ = app.emit("voice", Heard::Muted { on: true });
                         }
                     }
                     ("error", _) => {
@@ -661,6 +700,14 @@ impl Ears {
                      Privacy & Security, Microphone?"
                         .to_string()
                 });
+            } else if ready
+                && silents >= SILENT_LEVELS
+                && silents == levels
+                && error.is_none()
+                && !from_file
+            {
+                // Nothing but digital silence: muted, not a quiet room or a soft voice.
+                error = Some(MUTED.to_string());
             } else if ready
                 && levels >= SILENT_LEVELS
                 && loudest == 0.0
@@ -1037,6 +1084,9 @@ impl MicTest {
                 word,
                 ..Wake::default()
             };
+            // Digital silence since when, and whether the test said so (once).
+            let mut silent_since: Option<Instant> = None;
+            let mut told_muted = false;
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let Ok(l) = serde_json::from_str::<Line>(&line) else {
@@ -1047,7 +1097,17 @@ impl MicTest {
                     "level" => {
                         if let Ok(level) = l.text.parse::<f32>() {
                             *sound.lock().unwrap() = Some(Instant::now());
+                            silent_since = None;
                             emit(Tested::Level { level });
+                        }
+                    }
+                    "silent" => {
+                        *sound.lock().unwrap() = Some(Instant::now());
+                        emit(Tested::Level { level: 0.0 });
+                        let since = *silent_since.get_or_insert_with(Instant::now);
+                        if !told_muted && since.elapsed() >= MUTED_TEST {
+                            told_muted = true;
+                            emit(Tested::Note { text: MUTED.into() });
                         }
                     }
                     "partial" => {
@@ -1187,6 +1247,9 @@ mod tests {
             "partial: 4 characters"
         );
         let line = r#"{"kind":"level","text":"0.3"}"#;
+        let parsed: Line = serde_json::from_str(line).unwrap();
+        assert_eq!(loggable(line, Some(&parsed)), None);
+        let line = r#"{"kind":"silent"}"#;
         let parsed: Line = serde_json::from_str(line).unwrap();
         assert_eq!(loggable(line, Some(&parsed)), None);
     }

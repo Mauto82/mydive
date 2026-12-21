@@ -6,6 +6,7 @@ tensions:
   - "Claude Code is changed only through its own CLI (claude mcp add --scope user); its config file is read, never written. PATH gets the claude binary's folder, /opt/homebrew/bin and /usr/local/bin, because an npm install is a node script"
   - "The Claude app's config is edited in place: everything but mcpServers.mydive stays, a file that is not valid JSON is left untouched with an error, and the new file is written beside it and renamed so a crash never leaves half a file"
   - "A mydive entry that runs something else (another build, the CLI, a VM) is shown with its command and replaced only on the user's click (Use this app): it may be a setup the user wants"
+  - "Claude Code takes a folder's own mydive (local scope in ~/.claude.json, or the folder's .mcp.json) over the one for every project, so a stale local entry made Claude drive an old build in that folder while the settings said connected (2026-12-20, the developer's Mac). Detection lists the folders of ~/.claude.json projects whose mydive is not this app (folders that no longer exist are skipped) and the row no longer says connected. Use this app removes the local ones with claude mcp remove --scope local, run in each folder; a .mcp.json is the project's, shared through the repository, and is only shown"
   - "Driver auto is replaced once, by the settings window: Claude when Claude Code or the Claude app is installed (13 of 13 everyday tasks, docs/experiments.md section 42), a model otherwise. After that only the user changes it"
   - "The driver only says which part the settings show; the orb always takes tasks with the configured model. Refusing them with driver claude (the first version) left a user whose auto choice became Claude with an orb that said no to everything"
 
@@ -22,3 +23,9 @@ conceptualTests:
     steps:
       - action: "the Ollama address points at a closed port"
         expect: "running is false within about half a second"
+  - name: "A folder's own mydive is found"
+    steps:
+      - action: "mydive for every project runs this app; folder A has a local mydive running /old/mydive; folder B's .mcp.json has a mydive running /vm/mydive"
+        expect: "Claude Code is not shown as connected; both folders are listed with their commands, B marked as the project's .mcp.json"
+      - action: "click Use this app"
+        expect: "A's local entry is gone, B's .mcp.json is byte for byte as before and still listed"

@@ -21,8 +21,10 @@ struct Fake {
     front: Mutex<Option<String>>,
     /// The app that gets the keys when it is not the front window's (a floating HUD).
     active: Mutex<Option<String>>,
-    /// Moves the mouse this far after the n-th call (simulates the user grabbing it).
+    /// Moves the mouse after the n-th call (simulates the user grabbing it), by 100 points or
+    /// by user_moves_by.
     user_moves_after: Option<usize>,
+    user_moves_by: Option<f64>,
     /// A key that moves the keys to another app (cmd+q quitting the front app, Return closing
     /// the last window): (combo as logged, the app that gets them).
     key_moves_to: Option<(&'static str, &'static str)>,
@@ -40,7 +42,7 @@ impl Fake {
         let mut calls = self.calls.lock().unwrap();
         calls.push(s);
         if Some(calls.len()) == self.user_moves_after {
-            self.mouse.lock().unwrap().0 += 100.0;
+            self.mouse.lock().unwrap().0 += self.user_moves_by.unwrap_or(100.0);
         }
     }
     fn calls(&self) -> Vec<String> {
@@ -662,6 +664,32 @@ fn the_user_moving_the_mouse_stops_the_batch() {
         "{:?}",
         fake.calls()
     );
+}
+
+#[test]
+fn a_hand_resting_on_the_trackpad_is_not_a_takeover() {
+    // 17 and 25 points stopped runs on the developer's Mac (experiments section 47).
+    let (_, mut ex, _) = setup(
+        Fake {
+            user_moves_after: Some(2),
+            user_moves_by: Some(25.0),
+            ..Fake::default()
+        },
+        ConfirmMode::None,
+        false,
+    );
+    let at = |x| Action::MouseMove {
+        to: Point::new(x, 10),
+    };
+    let (res, _) = run(
+        vec![
+            decide(vec![at(10), at(20), at(30)], false, ""),
+            decide(vec![], true, "done"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
 }
 
 #[test]

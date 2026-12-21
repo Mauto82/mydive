@@ -47,6 +47,7 @@ export type Heard =
   | { kind: "run"; text: string }
   | { kind: "status"; text: string }
   | { kind: "level"; level: number }
+  | { kind: "muted"; on: boolean }
   | { kind: "off" }
   | { kind: "error"; text: string };
 
@@ -56,6 +57,8 @@ export interface ClaudeFound {
   /** "this_app": myDive's server in Claude is this app; "other": another command (in `other`). */
   link: "none" | "this_app" | "other";
   other: string | null;
+  /** Claude Code only: folders whose own "mydive" runs something else (drivers.rs Folder). */
+  folders: { path: string; command: string; shared: boolean }[];
 }
 export interface Drivers {
   ollama: { installed: boolean; running: boolean };
@@ -133,6 +136,7 @@ export const api = {
   recentRuns: () => invoke<RunRow[]>("recent_runs"),
   startTask: (task: string, guide = false) => invoke<void>("start_task", { task, guide }),
   guideNext: () => invoke<void>("guide_next"),
+  setGuideMode: (on: boolean) => invoke<void>("set_guide_mode", { on }),
   stopTask: () => invoke<void>("stop_task"),
   showSettings: () => invoke<void>("show_settings"),
   voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),

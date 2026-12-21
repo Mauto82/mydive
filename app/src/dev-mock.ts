@@ -88,8 +88,16 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     list_clients: [["Terminal", "/System/Applications/Utilities/Terminal.app"]],
     detect_drivers: {
       ollama: { installed: true, running: true },
-      claude_code: { installed: true, link: "other", other: "tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp'" },
-      claude_app: { installed: false, link: "none", other: null },
+      claude_code: {
+        installed: true,
+        link: "this_app",
+        other: null,
+        folders: [
+          { path: "/Users/me/Developer/mydive", command: "/Users/me/Developer/mydive/target/release/mydive mcp", shared: false },
+          { path: "/Users/me/Developer/demo", command: "tart exec -i mydive-claude sh -c 'exec ~/bin/mydive mcp'", shared: true },
+        ],
+      },
+      claude_app: { installed: false, link: "none", other: null, folders: [] },
     },
   };
   (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {

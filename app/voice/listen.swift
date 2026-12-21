@@ -8,6 +8,8 @@
 //   {"kind":"engine","text":"..."}      which recognizer runs ("speech it_IT", "dictation it_IT")
 //   {"kind":"status","text":"..."}      something to tell the user meanwhile (a model download)
 //   {"kind":"level","text":"0.42"}      how loud the input is, 0 to 1, about 12 times a second
+//   {"kind":"silent"}                   instead of a level: the input is digital silence (a muted
+//                                       microphone, input volume at zero), not a quiet room
 //   {"kind":"error","text":"..."}       nothing more will come
 //   {"kind":"done"}                     the last line, after "stop" or the end of a file
 //
@@ -273,6 +275,11 @@ final class Feeder {
         var sum: Float = 0
         for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
         let rms = (sum / Float(buffer.frameLength)).squareRoot()
+        // Below -120 dBFS no microphone hears a room, however quiet: it is muted or at zero.
+        if rms < 1e-6 {
+            emit("silent")
+            return
+        }
         let db = 20 * log10(max(rms, 1e-7))
         emit("level", String(format: "%.2f", min(max((db + 60) / 60, 0), 1)))
     }

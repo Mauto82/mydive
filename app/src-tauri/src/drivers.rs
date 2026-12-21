@@ -37,6 +37,21 @@ pub struct Claude {
     pub link: Link,
     /// The command registered under "mydive" when it is not this app, to show the user.
     pub other: Option<String>,
+    /// Claude Code only: folders whose own "mydive" runs something else. Claude Code takes a
+    /// folder's entry over the one for every project, so there Claude drives another myDive.
+    pub folders: Vec<Folder>,
+}
+
+/// A folder where Claude Code has a "mydive" of its own that is not this app.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Folder {
+    pub path: String,
+    /// The command it runs.
+    pub command: String,
+    /// It is in the folder's .mcp.json, a file shared with the project: myDive leaves it to
+    /// the user. Otherwise it is the folder's local entry in ~/.claude.json, which Use this app
+    /// removes.
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -69,6 +84,7 @@ pub fn detect(ollama_host: &str, me: &Path) -> Drivers {
                 installed: claude_code_bin(&home).is_some(),
                 link,
                 other,
+                folders: folders_in(&claude_code_config(&home), me),
             }
         },
         claude_app: {
@@ -77,6 +93,7 @@ pub fn detect(ollama_host: &str, me: &Path) -> Drivers {
                 installed: claude_app_installed(&home),
                 link,
                 other,
+                folders: Vec::new(),
             }
         },
     }
@@ -169,6 +186,11 @@ fn answers(url: &str) -> bool {
 fn registered(config: &Path) -> Option<(String, Vec<String>)> {
     let text = std::fs::read_to_string(config).ok()?;
     let json: Value = serde_json::from_str(&text).ok()?;
+    entry_command(&json)
+}
+
+/// The "mydive" entry of an object with mcpServers, as a command line.
+fn entry_command(json: &Value) -> Option<(String, Vec<String>)> {
     let entry = json.get("mcpServers")?.get(SERVER)?;
     let command = entry.get("command")?.as_str()?.to_string();
     let args = entry
@@ -186,17 +208,60 @@ fn registered(config: &Path) -> Option<(String, Vec<String>)> {
 fn link_in(config: &Path, me: &Path) -> (Link, Option<String>) {
     match registered(config) {
         None => (Link::None, None),
-        Some((command, args)) if Path::new(&command) == me && args == ["mcp"] => {
-            (Link::ThisApp, None)
+        Some(entry) => match other_than(entry, me) {
+            None => (Link::ThisApp, None),
+            Some(line) => (Link::Other, Some(line)),
+        },
+    }
+}
+
+/// None when the entry runs this app, else its command line.
+fn other_than((command, args): (String, Vec<String>), me: &Path) -> Option<String> {
+    (Path::new(&command) != me || args != ["mcp"]).then(|| {
+        std::iter::once(command)
+            .chain(args)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The folders Claude Code knows (the "projects" of ~/.claude.json) that have a "mydive" of
+/// their own running something else: a local entry there, or one in the folder's .mcp.json.
+/// Folders that no longer exist are left out: nothing runs there.
+fn folders_in(config: &Path, me: &Path) -> Vec<Folder> {
+    let Some(json) = std::fs::read_to_string(config)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    else {
+        return Vec::new();
+    };
+    let Some(projects) = json.get("projects").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (path, project) in projects {
+        if !Path::new(path).is_dir() {
+            continue;
         }
-        Some((command, args)) => {
-            let line = std::iter::once(command)
-                .chain(args)
-                .collect::<Vec<_>>()
-                .join(" ");
-            (Link::Other, Some(line))
+        if let Some(command) = entry_command(project).and_then(|e| other_than(e, me)) {
+            found.push(Folder {
+                path: path.clone(),
+                command,
+                shared: false,
+            });
+        }
+        if let Some(command) =
+            registered(&Path::new(path).join(".mcp.json")).and_then(|e| other_than(e, me))
+        {
+            found.push(Folder {
+                path: path.clone(),
+                command,
+                shared: true,
+            });
         }
     }
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found
 }
 
 /// Registers this app as the "mydive" server of Claude Code, for every project (user scope),
@@ -217,6 +282,25 @@ pub fn connect_claude_code(me: &Path) -> anyhow::Result<()> {
     let run = |args: &[&str]| Command::new(&claude).args(args).env("PATH", &path).output();
     if registered(&claude_code_config(&home)).is_some() {
         run(&["mcp", "remove", "--scope", "user", SERVER])?;
+    }
+    // A folder's own entry wins over the one for every project: take away those that run
+    // something else, each from its folder (local scope is per folder). .mcp.json files are
+    // the project's, shared with others: left alone, and still listed.
+    for folder in folders_in(&claude_code_config(&home), me) {
+        if !folder.shared {
+            let out = Command::new(&claude)
+                .args(["mcp", "remove", "--scope", "local", SERVER])
+                .current_dir(&folder.path)
+                .env("PATH", &path)
+                .output()?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "claude mcp remove in {} failed: {}",
+                    folder.path,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
+        }
     }
     let me = me.to_string_lossy();
     let out = run(&["mcp", "add", "--scope", "user", SERVER, "--", &me, "mcp"])?;
@@ -311,6 +395,49 @@ mod tests {
         assert_eq!(link_in(&config, me).0, Link::None);
         write_server(&config, me).unwrap();
         assert_eq!(link_in(&config, me).0, Link::ThisApp);
+    }
+
+    #[test]
+    fn a_folder_with_another_mydive_is_found() {
+        let d = dir("folders");
+        let me = Path::new("/Applications/myDive.app/Contents/MacOS/mydive-app");
+        let (old, fine, shared) = (d.join("old"), d.join("fine"), d.join("shared"));
+        for f in [&old, &fine, &shared] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        std::fs::write(
+            shared.join(".mcp.json"),
+            r#"{"mcpServers":{"mydive":{"command":"/vm/mydive","args":["mcp"]}}}"#,
+        )
+        .unwrap();
+        let config = d.join(".claude.json");
+        let json = serde_json::json!({
+            "mcpServers": {"mydive": {"command": me, "args": ["mcp"]}},
+            "projects": {
+                old.to_str().unwrap(): {"mcpServers": {"mydive": {"command": "/old/target/release/mydive", "args": ["mcp"]}}},
+                fine.to_str().unwrap(): {"mcpServers": {"mydive": {"command": me, "args": ["mcp"]}}},
+                shared.to_str().unwrap(): {"mcpServers": {}},
+                "/no/such/folder": {"mcpServers": {"mydive": {"command": "/gone"}}},
+            }
+        });
+        std::fs::write(&config, json.to_string()).unwrap();
+        assert_eq!(link_in(&config, me).0, Link::ThisApp);
+        let found = folders_in(&config, me);
+        assert_eq!(
+            found,
+            vec![
+                Folder {
+                    path: old.to_string_lossy().into(),
+                    command: "/old/target/release/mydive mcp".into(),
+                    shared: false,
+                },
+                Folder {
+                    path: shared.to_string_lossy().into(),
+                    command: "/vm/mydive mcp".into(),
+                    shared: true,
+                },
+            ]
+        );
     }
 
     #[test]

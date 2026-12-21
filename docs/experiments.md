@@ -1487,6 +1487,34 @@ The new google provider, first run with a key (the developer's free tier), in a 
 
 The two failed tasks are still to run again with the retries.
 
+## 2026-12-21: the developer's own Mac, from the app's history
+
+### 47. 39 runs on a real desktop, and what stopped them
+
+The app keeps every run in its database (task, status, steps), screenshots only with run logs on,
+which were off. These are the 39 orb runs on the developer's Mac from 2026-12-19 13:21 to
+2026-12-20 04:34, mostly glm-5.4:cloud, grouped by kind of task (the tasks themselves stay private):
+
+| Kind of task | Runs | Done | Not done |
+|---|---|---|---|
+| Web search, a report into Notes or a document | 15 | 12 | 2 takeover, 1 stopped |
+| Logic Pro (open, new project, mix, MIDI) | 10 | 3 | 4 takeover, 2 step limit, 1 stopped |
+| iPad as a second display | 7 | 0 | 5 stopped, 1 step limit, 1 takeover |
+| Blender (a model of a dog) | 3 | 1 | 1 step limit, 1 stopped |
+| Other (ImageOptim on a folder, screen resolution, Chrome windows) | 4 | 2 | 2 takeover |
+| **All** | **39** | **18** | 9 takeover, 8 stopped, 4 step limit |
+
+- The web is where myDive works on a real desktop: 12 of 15, the same kind of task the VM suites
+  measure. Pro apps and system setup are where it does not: 4 of 20.
+- A takeover ended 9 runs. The mouse had moved 17, 25, 132, 399, 676, 884, 947, 990 and 1655
+  points since myDive's last action. The two small ones are a hand resting on the trackpad, not
+  a user taking over, so `TAKEOVER_PX` goes from 15 to 40 points. The rest are real moves: 7 of
+  the 9 came before a takeover paused and asked instead of ending (PR #16, 2026-12-19 21:18).
+- The stopped iPad runs are the user giving up on a task the model could not see (windows on
+  the other display); dropped since.
+- No failed run can be replayed: run logs were off. Turning them on (Settings, Privacy) is the
+  first step before measuring the real desktop again.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

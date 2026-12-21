@@ -65,6 +65,8 @@ struct AppState {
     clients: socket::Clients,
     /// Guide mode's Done button (guide_next): the run goes on without waiting for the screen.
     guide_next: Arc<AtomicBool>,
+    /// The orb's guide toggle (set_guide_mode): a spoken command follows it like a typed one.
+    guide_mode: AtomicBool,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -331,7 +333,8 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
         }
     }
     let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
-    if let Err(e) = begin_task(app, text, false) {
+    let guide = state.guide_mode.load(Ordering::SeqCst);
+    if let Err(e) = begin_task(app, text, guide) {
         let _ = app.emit("voice", voice::Heard::Error { text: e });
     }
 }
@@ -640,6 +643,12 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
 #[tauri::command]
 fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
     begin_task(&app, task, guide.unwrap_or(false))
+}
+
+/// The orb's guide toggle, so that spoken commands follow it too.
+#[tauri::command]
+fn set_guide_mode(state: State<AppState>, on: bool) {
+    state.guide_mode.store(on, Ordering::SeqCst);
 }
 
 /// Guide mode's Done: the user did what the bubble says, whether or not the screen shows it.
@@ -1190,6 +1199,7 @@ pub fn run() {
                 data_dir,
                 stop: Arc::new(AtomicBool::new(false)),
                 guide_next: Arc::new(AtomicBool::new(false)),
+                guide_mode: AtomicBool::new(false),
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
@@ -1298,6 +1308,7 @@ pub fn run() {
             data_location,
             recent_runs,
             start_task,
+            set_guide_mode,
             guide_next,
             stop_task,
             confirm_response,
