@@ -160,3 +160,4 @@ textarea:focus { outline: 3px solid color-mix(in srgb, var(--accent) 35%, transp
 button.danger { color: var(--bad); }
 #profile-state.error { color: #e0443e; }
 #connect-note.error { color: #e0443e; }
+#code-folders { white-space: pre-line; overflow-wrap: anywhere; }

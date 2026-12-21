@@ -21,8 +21,10 @@ struct Fake {
     front: Mutex<Option<String>>,
     /// The app that gets the keys when it is not the front window's (a floating HUD).
     active: Mutex<Option<String>>,
-    /// Moves the mouse this far after the n-th call (simulates the user grabbing it).
+    /// Moves the mouse after the n-th call (simulates the user grabbing it), by 100 points or
+    /// by user_moves_by.
     user_moves_after: Option<usize>,
+    user_moves_by: Option<f64>,
     /// A key that moves the keys to another app (cmd+q quitting the front app, Return closing
     /// the last window): (combo as logged, the app that gets them).
     key_moves_to: Option<(&'static str, &'static str)>,
@@ -40,7 +42,7 @@ impl Fake {
         let mut calls = self.calls.lock().unwrap();
         calls.push(s);
         if Some(calls.len()) == self.user_moves_after {
-            self.mouse.lock().unwrap().0 += 100.0;
+            self.mouse.lock().unwrap().0 += self.user_moves_by.unwrap_or(100.0);
         }
     }
     fn calls(&self) -> Vec<String> {
@@ -662,6 +664,40 @@ fn the_user_moving_the_mouse_stops_the_batch() {
         "{:?}",
         fake.calls()
     );
+}
+
+/// Three moves, the user moving the mouse `by` points after the second; then done.
+fn moved_by(by: f64) -> RunStatus {
+    let (_, mut ex, _) = setup(
+        Fake {
+            user_moves_after: Some(2),
+            user_moves_by: Some(by),
+            ..Fake::default()
+        },
+        ConfirmMode::None,
+        false,
+    );
+    let at = |x| Action::MouseMove {
+        to: Point::new(x, 10),
+    };
+    let (res, _) = run(
+        vec![
+            decide(vec![at(10), at(20), at(30)], false, ""),
+            decide(vec![], true, "done"),
+        ],
+        &mut ex,
+        0,
+    );
+    res.status
+}
+
+#[test]
+fn a_hand_resting_on_the_trackpad_is_not_a_takeover() {
+    // 17 and 25 points stopped runs on the developer's Mac (experiments section 47); the limit
+    // is 40, pinned from both sides with literals rather than the constant.
+    assert_eq!(moved_by(25.0), RunStatus::Done);
+    assert_eq!(moved_by(39.0), RunStatus::Done);
+    assert_eq!(moved_by(41.0), RunStatus::Takeover);
 }
 
 #[test]

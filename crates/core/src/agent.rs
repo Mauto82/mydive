@@ -348,7 +348,7 @@ fn run_loop(
             res.actions += u32::from(!results.is_empty());
         } else {
             let moved = ex.start_batch();
-            if moved > 15.0 {
+            if moved > crate::executor::TAKEOVER_PX {
                 on_event(Event::Note {
                     text: format!(
                         "mouse moved {moved:.0} pt while the model was thinking: ignored"

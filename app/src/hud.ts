@@ -195,6 +195,8 @@ function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
 function setGuide(on: boolean) {
   guideMode = on;
   localStorage.setItem("mydive.guide", on ? "1" : "0");
+  // Spoken commands follow the toggle too (lib.rs on_heard).
+  void api.setGuideMode(on).catch(() => {});
   guideToggle.setAttribute("aria-pressed", String(on));
 }
 setGuide(guideMode);
@@ -320,6 +322,15 @@ document.addEventListener("keydown", (ev) => {
 
 /** The cloud shows a voice status (the speech model downloading) until listening starts. */
 let voiceStatus = false;
+/** The bubble says the microphone sends only silence (voice.rs MUTED), until sound comes back:
+ * any level above 0 takes it back, whichever listening it comes from (a cancelled one, after a
+ * test or a settings change, never says Muted off). */
+let mutedShown = false;
+const isMuted = (text: string) => text.startsWith("the microphone sends only silence");
+function unmute() {
+  if (mutedShown && orb.classList.contains("s-block")) idle();
+  mutedShown = false;
+}
 onHeard((h) => {
   if (running) return;
   if (h.kind !== "status" && voiceStatus) {
@@ -343,6 +354,7 @@ onHeard((h) => {
       // The real input level: the orb's bars and the bubble's meter follow it.
       document.body.style.setProperty("--lvl", String(h.level));
       orb.classList.add("metered");
+      if (h.level > 0) unmute();
       return;
     case "status":
       voiceStatus = true;
@@ -356,8 +368,15 @@ onHeard((h) => {
       stopCountdown();
       if (orb.classList.contains("s-listen")) idle();
       return;
+    case "muted":
+      if (!h.on) return unmute();
+      // Not over a result, a question or a task being typed: those stay until the user is done.
+      if (talking.some((el) => !el.hidden)) return;
+      mutedShown = true;
+      return speak("block", said(h.text), true);
     case "error":
       clickTalk = false;
+      mutedShown = isMuted(h.text);
       return speak("block", said(h.text), /microphone|Microphone/.test(h.text));
   }
 });

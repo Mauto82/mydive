@@ -73,8 +73,8 @@ Instead of acting, myDive shows you each step:
 - **Done** and **Stop** buttons.
 
 Do the step yourself. myDive notices when the screen changes and has been still for 2 seconds,
-then shows the next step. If a click changes nothing visible, press **Done**. Guide mode works
-only from the task box, not by voice.
+then shows the next step. If a click changes nothing visible, press **Done**. Spoken commands follow
+the same switch: with guide mode on, "myDive, …" shows the steps instead of doing them.
 
 ## Voice
 
@@ -140,4 +140,5 @@ appears around it when the mouse is over it. It remembers where you put it, and 
 | The level bar stays flat | Pick the right Input, or raise Input volume. |
 | "the Mac's audio service (coreaudiod) does not answer", or myDive does not start | macOS's audio service is stuck. Restart the Mac, or run `sudo killall coreaudiod` in Terminal. |
 | "the microphone stopped sending sound" | The input changed (AirPods, sleep). myDive listens again by itself. |
+| "the microphone sends only silence" | The input is muted or its volume is at zero: check System Settings, Sound. The warning goes once sound comes back. |
 | It stops at the step limit | Answer yes to go on, or raise Step limit in Settings › General. |

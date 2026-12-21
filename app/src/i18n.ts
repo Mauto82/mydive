@@ -156,6 +156,10 @@ const en = {
   "set.ollamaAnswers": "answering",
   "set.claudeLinked": "connected to myDive",
   "set.claudeOther": "connected to another myDive",
+  "set.claudeFolders": "connected, but some folders use another myDive",
+  "set.foldersNote":
+    "In these folders Claude Code runs another myDive, which wins there over this app. Use this app removes those entries; a project's .mcp.json is shared with others and left to you.",
+  "set.folderShared": "the project's .mcp.json",
   "set.claudeNotLinked": "installed, not connected",
   "set.connect": "Connect",
   "set.reconnect": "Use this app",
@@ -374,6 +378,10 @@ const it: Record<Key, string> = {
   "set.ollamaAnswers": "risponde",
   "set.claudeLinked": "collegato a myDive",
   "set.claudeOther": "collegato a un altro myDive",
+  "set.claudeFolders": "collegato, ma alcune cartelle usano un altro myDive",
+  "set.foldersNote":
+    "In queste cartelle Claude Code avvia un altro myDive, che lì vince su questa app. Usa questa app toglie quelle voci; il file .mcp.json di un progetto è condiviso con altri e lo lascio a te.",
+  "set.folderShared": "il .mcp.json del progetto",
   "set.claudeNotLinked": "installato, non collegato",
   "set.connect": "Collega",
   "set.reconnect": "Usa questa app",
@@ -555,7 +563,16 @@ const SAID: [RegExp, string][] = [
   [/^no microphone after the change$/, "nessun microfono dopo il cambio"],
   [/^a task is running: test the microphone when it ends$/, "c'è un compito in corso: prova il microfono quando finisce"],
   [/^could not list the microphones: (.*)$/s, "non riesco a elencare i microfoni: $1"],
+  [
+    /^connected, but these folders still use another myDive: (.*)$/s,
+    "collegato, ma queste cartelle usano ancora un altro myDive: $1",
+  ],
+  [/^claude did not answer in (\d+) s$/, "claude non ha risposto in $1 s"],
   [/^the microphone stopped sending sound: try again$/, "il microfono ha smesso di mandare audio: riprova"],
+  [
+    /^the microphone sends only silence: it may be muted, or its input volume is at zero \(System Settings, Sound\)$/,
+    "dal microfono arriva solo silenzio: forse è disattivato o il volume d'ingresso è a zero (Impostazioni di Sistema, Suono)",
+  ],
   [/^the voice helper stopped before listening$/, "l'ascolto si è fermato prima di cominciare"],
   [
     /^the microphone did not open: is myDive allowed in System Settings, Privacy & Security, Microphone\?$/,

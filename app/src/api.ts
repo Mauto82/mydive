@@ -47,6 +47,7 @@ export type Heard =
   | { kind: "run"; text: string }
   | { kind: "status"; text: string }
   | { kind: "level"; level: number }
+  | { kind: "muted"; on: boolean; text: string }
   | { kind: "off" }
   | { kind: "error"; text: string };
 
@@ -56,6 +57,10 @@ export interface ClaudeFound {
   /** "this_app": myDive's server in Claude is this app; "other": another command (in `other`). */
   link: "none" | "this_app" | "other";
   other: string | null;
+  /** Claude Code only: folders whose own "mydive" runs something else (drivers.rs Folder). */
+  folders: { path: string; command: string; shared: boolean }[];
+  /** Linked to this app and no folder runs another myDive (drivers.rs Claude::new). */
+  connected: boolean;
 }
 export interface Drivers {
   ollama: { installed: boolean; running: boolean };
@@ -133,6 +138,7 @@ export const api = {
   recentRuns: () => invoke<RunRow[]>("recent_runs"),
   startTask: (task: string, guide = false) => invoke<void>("start_task", { task, guide }),
   guideNext: () => invoke<void>("guide_next"),
+  setGuideMode: (on: boolean) => invoke<void>("set_guide_mode", { on }),
   stopTask: () => invoke<void>("stop_task"),
   showSettings: () => invoke<void>("show_settings"),
   voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),
@@ -154,7 +160,9 @@ export const api = {
   importProfile: (text: string, name: string) => invoke<string>("import_profile", { text, name }),
   exportProfile: (file: string) => invoke<string>("export_profile", { file }),
   detectDrivers: () => invoke<Drivers>("detect_drivers"),
-  connectClaude: (target: "code" | "app") => invoke<void>("connect_claude", { target }),
+  /** `folders`: the Claude Code folders shown with another myDive; only those are cleaned up. */
+  connectClaude: (target: "code" | "app", folders: string[] = []) =>
+    invoke<void>("connect_claude", { target, folders }),
   /** The programs allowed to use the Mac through myDive: [name, path]. */
   listClients: () => invoke<[string, string][]>("list_clients"),
   forgetClient: (path: string) => invoke<void>("forget_client", { path }),

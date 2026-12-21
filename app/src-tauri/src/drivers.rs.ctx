@@ -6,6 +6,8 @@ tensions:
   - "Claude Code is changed only through its own CLI (claude mcp add --scope user); its config file is read, never written. PATH gets the claude binary's folder, /opt/homebrew/bin and /usr/local/bin, because an npm install is a node script"
   - "The Claude app's config is edited in place: everything but mcpServers.mydive stays, a file that is not valid JSON is left untouched with an error, and the new file is written beside it and renamed so a crash never leaves half a file"
   - "A mydive entry that runs something else (another build, the CLI, a VM) is shown with its command and replaced only on the user's click (Use this app): it may be a setup the user wants"
+  - "Claude Code takes a folder's own mydive (local scope in ~/.claude.json, or the folder's .mcp.json once the user enabled it there: enabledMcpjsonServers) over the one for every project, so a stale local entry made Claude drive an old build in that folder while the settings said connected (2026-12-20, the developer's Mac). Detection lists those folders, skips the ones that no longer exist, and Claude.connected is false while any is listed. It runs at every launch (the hidden settings window loads it) over every folder Claude Code knows (152 on that Mac), so: off the main thread (the HUD, tray and kill switch live there), a .mcp.json is read only if it is a regular file under 1 MB (a committed link to /dev/zero never ends), and folders macOS guards or other volumes (Desktop, Documents, Downloads, iCloud Drive, /Volumes) are not touched: their local entries are listed from ~/.claude.json, their .mcp.json is not read"
+  - "Use this app removes, with claude mcp remove --scope local run in each folder, only the local entries the settings showed (one added later is not removed unseen); a .mcp.json is the project's, shared through the repository, and is only shown. The removals come first and a folder that fails does not stop the rest: the entry for every project is always added at the end, then the failed folders are named. Before, one bad folder left Claude Code with no mydive at all. Each claude call has CLAUDE_LIMIT (30 s)"
   - "Driver auto is replaced once, by the settings window: Claude when Claude Code or the Claude app is installed (13 of 13 everyday tasks, docs/experiments.md section 42), a model otherwise. After that only the user changes it"
   - "The driver only says which part the settings show; the orb always takes tasks with the configured model. Refusing them with driver claude (the first version) left a user whose auto choice became Claude with an orb that said no to everything"
 
@@ -22,3 +24,11 @@ conceptualTests:
     steps:
       - action: "the Ollama address points at a closed port"
         expect: "running is false within about half a second"
+  - name: "A folder's own mydive is found"
+    steps:
+      - action: "mydive for every project runs this app; folder A has a local mydive running /old/mydive; folder B's .mcp.json, enabled in Claude Code, has a mydive running /vm/mydive; folder C's .mcp.json is a link to /dev/zero"
+        expect: "the settings open at once; Claude Code is not shown as connected; A and B are listed with their commands, B marked as the project's .mcp.json; C is not listed"
+      - action: "click Use this app"
+        expect: "A's local entry is gone, B's .mcp.json is byte for byte as before and still listed, and mydive for every project runs this app"
+      - action: "A's folder cannot be entered; click Use this app"
+        expect: "mydive for every project still runs this app, and the message names A"

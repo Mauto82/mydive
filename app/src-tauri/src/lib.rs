@@ -65,6 +65,8 @@ struct AppState {
     clients: socket::Clients,
     /// Guide mode's Done button (guide_next): the run goes on without waiting for the screen.
     guide_next: Arc<AtomicBool>,
+    /// The orb's guide toggle (set_guide_mode): a spoken command follows it like a typed one.
+    guide_mode: AtomicBool,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -331,7 +333,8 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
         }
     }
     let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
-    if let Err(e) = begin_task(app, text, false) {
+    let guide = state.guide_mode.load(Ordering::SeqCst);
+    if let Err(e) = begin_task(app, text, guide) {
         let _ = app.emit("voice", voice::Heard::Error { text: e });
     }
 }
@@ -578,8 +581,10 @@ fn this_binary() -> CmdResult<PathBuf> {
     std::env::current_exe().map_err(err)
 }
 
+/// Off the main thread, like connect_claude: it reads files in every folder Claude Code knows,
+/// and the HUD, the tray and the kill switch run on the main thread.
 #[tauri::command]
-fn detect_drivers(state: State<AppState>) -> CmdResult<drivers::Drivers> {
+async fn detect_drivers(state: State<'_, AppState>) -> CmdResult<drivers::Drivers> {
     let host = state
         .store
         .lock()
@@ -587,18 +592,25 @@ fn detect_drivers(state: State<AppState>) -> CmdResult<drivers::Drivers> {
         .settings()
         .map_err(err)?
         .ollama_host;
-    Ok(drivers::detect(&host, &this_binary()?))
+    let me = this_binary()?;
+    tauri::async_runtime::spawn_blocking(move || drivers::detect(&host, &me))
+        .await
+        .map_err(err)
 }
 
-/// `target`: "code" (Claude Code) or "app" (the Claude app).
+/// `target`: "code" (Claude Code) or "app" (the Claude app). `folders`: the Claude Code folders
+/// the settings showed with another myDive; only those are cleaned up. Off the main thread:
+/// claude is a node script and runs once per folder.
 #[tauri::command]
-fn connect_claude(target: String) -> CmdResult<()> {
+async fn connect_claude(target: String, folders: Option<Vec<String>>) -> CmdResult<()> {
     let me = this_binary()?;
-    match target.as_str() {
-        "code" => drivers::connect_claude_code(&me),
+    tauri::async_runtime::spawn_blocking(move || match target.as_str() {
+        "code" => drivers::connect_claude_code(&me, &folders.unwrap_or_default()),
         "app" => drivers::connect_claude_app(&me),
-        _ => return Err(format!("unknown Claude: {target}")),
-    }
+        _ => Err(anyhow::anyhow!("unknown Claude: {target}")),
+    })
+    .await
+    .map_err(err)?
     .map_err(err)
 }
 
@@ -640,6 +652,12 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
 #[tauri::command]
 fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
     begin_task(&app, task, guide.unwrap_or(false))
+}
+
+/// The orb's guide toggle, so that spoken commands follow it too.
+#[tauri::command]
+fn set_guide_mode(state: State<AppState>, on: bool) {
+    state.guide_mode.store(on, Ordering::SeqCst);
 }
 
 /// Guide mode's Done: the user did what the bubble says, whether or not the screen shows it.
@@ -1190,6 +1208,7 @@ pub fn run() {
                 data_dir,
                 stop: Arc::new(AtomicBool::new(false)),
                 guide_next: Arc::new(AtomicBool::new(false)),
+                guide_mode: AtomicBool::new(false),
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
@@ -1298,6 +1317,7 @@ pub fn run() {
             data_location,
             recent_runs,
             start_task,
+            set_guide_mode,
             guide_next,
             stop_task,
             confirm_response,
