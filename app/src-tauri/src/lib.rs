@@ -499,9 +499,26 @@ fn voice_cancel(state: State<AppState>) {
     state.ears.cancel_countdown();
 }
 
+/// Work that touches the keychain, on a thread of its own. macOS may ask the user first (after an
+/// update it does), and the call waits until they answer: on the main thread the orb, the tray and
+/// the kill switch froze with it. One at a time, so two changes to a list are not mixed.
+async fn off_main<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> CmdResult<T> {
+    static ONE: Mutex<()> = Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = ONE.lock().unwrap_or_else(|p| p.into_inner());
+        work()
+    })
+    .await
+    .map_err(err)
+}
+
 /// Which providers have a key, never the keys themselves.
 #[tauri::command]
-fn key_status() -> HashMap<String, bool> {
+async fn key_status() -> CmdResult<HashMap<String, bool>> {
+    off_main(read_key_status).await
+}
+
+fn read_key_status() -> HashMap<String, bool> {
     [
         ProviderKind::Openrouter,
         ProviderKind::OpenaiCompat,
@@ -524,19 +541,19 @@ fn key_status() -> HashMap<String, bool> {
 }
 
 #[tauri::command]
-fn set_api_key(provider: ProviderKind, key: String) -> CmdResult<()> {
+async fn set_api_key(provider: ProviderKind, key: String) -> CmdResult<()> {
     let account = provider.key_account().ok_or("this provider needs no key")?;
-    let key = key.trim();
+    let key = key.trim().to_string();
     if key.is_empty() {
         return Err("the key is empty".into());
     }
-    Keychain.set(account, key).map_err(err)
+    off_main(move || Keychain.set(account, &key).map_err(err)).await?
 }
 
 #[tauri::command]
-fn delete_api_key(provider: ProviderKind) -> CmdResult<()> {
+async fn delete_api_key(provider: ProviderKind) -> CmdResult<()> {
     let account = provider.key_account().ok_or("this provider needs no key")?;
-    Keychain.delete(account).map_err(err)
+    off_main(move || Keychain.delete(account).map_err(err)).await?
 }
 
 #[derive(Serialize)]
@@ -638,16 +655,19 @@ async fn connect_claude(target: String, folders: Option<Vec<String>>) -> CmdResu
 
 /// The programs allowed to use the Mac through myDive: (name, path).
 #[tauri::command]
-fn list_clients() -> CmdResult<Vec<(String, String)>> {
-    Ok(socket::names(&mydive_store::allowed_clients(&Keychain)))
+async fn list_clients() -> CmdResult<Vec<(String, String)>> {
+    off_main(|| socket::names(&mydive_store::allowed_clients(&Keychain))).await
 }
 
 /// Takes a program off the list: its next connection asks again.
 #[tauri::command]
-fn forget_client(path: String) -> CmdResult<()> {
-    let mut list = mydive_store::allowed_clients(&Keychain);
-    list.retain(|c| c != &path);
-    mydive_store::save_allowed_clients(&Keychain, &list).map_err(err)
+async fn forget_client(path: String) -> CmdResult<()> {
+    off_main(move || {
+        let mut list = mydive_store::allowed_clients(&Keychain);
+        list.retain(|c| c != &path);
+        mydive_store::save_allowed_clients(&Keychain, &list).map_err(err)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -671,9 +691,14 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
     }
 }
 
+/// Off the main thread, as when a spoken command starts a task: it reads the provider's key.
 #[tauri::command]
-fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
-    begin_task(&app, task, guide.unwrap_or(false), Vec::new())
+async fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        begin_task(&app, task, guide.unwrap_or(false), Vec::new())
+    })
+    .await
+    .map_err(err)?
 }
 
 /// The orb's guide toggle, so that spoken commands follow it too.
@@ -744,6 +769,8 @@ fn begin_task(
     if state.running.swap(true, Ordering::SeqCst) {
         return Err("a task is already running".into());
     }
+    // Before the key is read: a stop while macOS asks about the keychain ends the run too.
+    state.stop.store(false, Ordering::SeqCst);
     // The microphone closes while a task runs: an always-listening myDive must not hear the run.
     state.ears.cancel();
     state.mic_test.stop();
@@ -773,7 +800,6 @@ fn begin_task(
             return Err(e.to_string());
         }
     };
-    state.stop.store(false, Ordering::SeqCst);
     let stop = state.stop.clone();
     let confirms = state.confirms.clone();
     let log_dir = settings.keep_run_logs.then(|| {

@@ -160,11 +160,29 @@ async function loadDrivers(): Promise<Drivers> {
   return d;
 }
 
+/** After an update macOS asks the user before it opens the keychain: say what is being waited for. */
+async function whenKeychainAnswers<T>(answer: Promise<T>, waiting: () => void): Promise<T> {
+  const timer = setTimeout(waiting, 1000);
+  try {
+    return await answer;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The programs the user allowed in the orb, each with a button that takes it off. */
 async function loadClients() {
   const box = $("clients");
+  const list = await whenKeychainAnswers(api.listClients(), () => {
+    const row = document.createElement("div");
+    row.className = "row text";
+    const label = document.createElement("span");
+    label.className = "label";
+    label.textContent = t("set.keychainWait");
+    row.append(label);
+    box.replaceChildren(row);
+  });
   box.innerHTML = "";
-  const list = await api.listClients();
   for (const [name, path] of list) {
     const row = document.createElement("div");
     row.className = "row";
@@ -238,7 +256,11 @@ const KEY_ACCOUNT: Record<Exclude<ProviderKind, "ollama">, string> = {
 async function refreshKeyState() {
   const provider = field("provider").value as ProviderKind;
   if (provider === "ollama") return;
-  const status = await api.keyStatus();
+  const status = await whenKeychainAnswers(api.keyStatus(), () => {
+    $("key-state").textContent = t("set.keychainWait");
+  });
+  // Another provider was chosen meanwhile: its own call answers.
+  if (field("provider").value !== provider) return;
   const account = KEY_ACCOUNT[provider];
   $("key-state").textContent = status[account] ? t("set.keySaved") : t("set.keyNone");
 }
