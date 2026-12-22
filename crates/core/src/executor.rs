@@ -13,6 +13,7 @@ use crate::action::{
     Action, ActionResult, Button, Direction, PlannedAction, SETTINGS_PANES, truncate,
 };
 use crate::keys::{self, has, parse_combo};
+use crate::notice::{self, Notice};
 use crate::platform::{Platform, UiTarget, WindowSig, bundle_name};
 use crate::screen::Screen;
 use crate::ui;
@@ -161,16 +162,13 @@ pub trait Confirmer: Send + Sync {
     fn confirm(&self, what: &str) -> bool;
 
     /// A whole question shown as written, e.g. whether to go on after a pause.
-    fn ask(&self, question: &str) -> bool {
-        self.confirm(question)
+    fn ask(&self, question: &Notice) -> bool {
+        self.confirm(&question.text)
     }
 
-    /// After the user took the mouse, whether myDive may go on. `cause` says what happened, as
-    /// the end of "myDive paused because …".
-    fn resume(&self, cause: &str) -> bool {
-        self.ask(&format!(
-            "myDive paused because {cause}.\n\nLet it continue using the mouse and keyboard?"
-        ))
+    /// After the user took the mouse, whether myDive may go on.
+    fn resume(&self) -> bool {
+        self.ask(&notice::RESUME.plain())
     }
 }
 
@@ -212,6 +210,7 @@ const MOVED: &str = "Not clicked: the page changed at that point after your scre
 #[derive(Debug, Clone, PartialEq)]
 pub enum Abort {
     Takeover(String),
+    /// The action the user said no to.
     Denied(String),
     Stopped,
 }
@@ -341,7 +340,7 @@ impl Executor {
                 return Err(Abort::Stopped);
             }
             if !allowed {
-                return Err(Abort::Denied(format!("the user did not allow: {what}")));
+                return Err(Abort::Denied(what));
             }
             self.after_answer(before);
             if self.stopped() {
@@ -425,7 +424,7 @@ impl Executor {
     /// user left in front. The kill switch, or no answer, ends the run as before.
     pub fn resume_after_takeover(&mut self) -> bool {
         let before = self.keys_owner();
-        let yes = self.confirmer.resume("you moved the mouse");
+        let yes = self.confirmer.resume();
         if !yes || self.stopped() {
             return false;
         }
@@ -435,7 +434,7 @@ impl Executor {
 
     /// A question to the user in the middle of a run (going on past the step limit). A yes is an
     /// answer, not a takeover, as after a pause.
-    pub fn ask_user(&mut self, question: &str) -> bool {
+    pub fn ask_user(&mut self, question: &Notice) -> bool {
         let before = self.keys_owner();
         let yes = self.confirmer.ask(question);
         if !yes || self.stopped() {

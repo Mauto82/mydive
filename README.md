@@ -133,7 +133,7 @@ the microphone the first time. What the recognizer did goes to
 `~/Library/Logs/org.mydive.desktop/voice.log` (how loud and how many characters, never the words
 or the audio), to tell "it does not hear me" from "it does not understand me".
 
-The app speaks English and Italian: it follows the Mac's language, or the one chosen in Settings, General.
+The app speaks English and Italian: it follows the Mac's language, or the one chosen in Settings, General. Each language is one file in `app/src/locales/`.
 
 **Profiles** hold your own instructions for the model: how you work, which apps and folders you use, how your company does things. Write one in Settings, Profile; export it to carry it to another Mac or to hand it to colleagues, and import it there. A profile is advice, not a lock: rules that must hold are enforced by myDive itself, not by the profile. The CLI takes one with `--profile file.md`.
 

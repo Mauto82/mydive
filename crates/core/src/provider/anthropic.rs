@@ -11,6 +11,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::action::ActionResult;
+use crate::notice::{self, Notice};
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
 use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
@@ -139,9 +140,10 @@ fn reply(v: &Value) -> Reply {
         },
         timing: BTreeMap::new(),
         cost_usd: 0.0,
-        refusal: (stop == "refusal").then(|| match v["stop_details"]["category"].as_str() {
-            Some(category) => format!("Claude declined ({category})"),
-            None => "Claude declined".to_string(),
+        refusal: (stop == "refusal").then(|| {
+            let why = v["stop_details"]["category"].as_str();
+            let why = why.map(|c| format!(" ({c})")).unwrap_or_default();
+            notice::CLAUDE_DECLINED.with(&[("why", &why)])
         }),
         truncated: stop == "max_tokens",
     }
@@ -221,8 +223,8 @@ impl Provider for AnthropicProvider {
         self.agent.at_limit(task, shot)
     }
 
-    fn data_location(&self) -> String {
-        "Anthropic's API (Claude): processed by Anthropic, not limited to the EU".into()
+    fn data_location(&self) -> Notice {
+        notice::AT_ANTHROPIC.plain()
     }
 }
 
@@ -303,7 +305,7 @@ mod tests {
         let refused = reply(
             &json!({"content": [], "stop_reason": "refusal", "stop_details": {"category": "cyber"}}),
         );
-        assert_eq!(refused.refusal.as_deref(), Some("Claude declined (cyber)"));
+        assert_eq!(refused.refusal.unwrap().text, "Claude declined (cyber)");
         assert!(reply(&json!({"content": [], "stop_reason": "max_tokens"})).truncated);
     }
 }

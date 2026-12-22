@@ -7,12 +7,17 @@
 //   {"kind":"final","text":"...","pauses":[12]}  a phrase, settled, and at which characters a word
 //                                       starts after a pause (PAUSE)
 //   {"kind":"engine","text":"..."}      which recognizer runs ("speech it_IT", "dictation it_IT")
-//   {"kind":"status","text":"..."}      something to tell the user meanwhile (a model download)
+//   {"kind":"status","code":"..."}      something to tell the user meanwhile (a model download)
+//   {"kind":"note","code":"..."}        something about the microphone (the one in use, a change)
+//   {"kind":"stage","text":"..."}       where the helper is, for the log only
 //   {"kind":"level","text":"0.42"}      how loud the input is, 0 to 1, about 12 times a second
 //   {"kind":"silent"}                   instead of a level: the input is digital silence (a muted
 //                                       microphone, input volume at zero), not a quiet room
-//   {"kind":"error","text":"..."}       nothing more will come
+//   {"kind":"error","code":"..."}       nothing more will come; "text" instead: macOS's own words
 //   {"kind":"done"}                     the last line, after "stop" or the end of a file
+//
+// What the user is told goes by "code", with its values in "args": the words are the app's, in
+// English in app/src-tauri/src/notices.rs and translated in app/src/locales.
 //
 // A line "stop" on stdin (or stdin closing) ends listening; what was said until then still comes
 // out as final. A line "flush" makes the phrase so far final and keeps listening. SpeechAnalyzer is a Swift-only API, which is why this is a helper process and not
@@ -21,7 +26,7 @@
 //   mydive-listen [--locale it_IT] [--word myDive]... [--file clip.wav]
 //                 [--device <CoreAudio UID>] [--gain 1.5] [--engine speech|dictation]
 //
-// --device picks an input instead of the system's (gone: the system's, said in a stage line);
+// --device picks an input instead of the system's (gone: the system's, said in a note);
 // --gain multiplies the samples before the meter and the recognizer, for a quiet microphone,
 // without changing the system's input volume.
 
@@ -33,8 +38,10 @@ import Speech
 /// Lines come from the audio thread (levels) and from the recognizer's task: one at a time.
 let printing = NSLock()
 
-func emit(_ kind: String, _ text: String? = nil, pauses: [Int] = []) {
+func emit(_ kind: String, _ text: String? = nil, pauses: [Int] = [], code: String? = nil, _ args: [String: String] = [:]) {
     var obj: [String: Any] = ["kind": kind]
+    if let code { obj["code"] = code }
+    if !args.isEmpty { obj["args"] = args }
     if let text { obj["text"] = text }
     if !pauses.isEmpty { obj["pauses"] = pauses }
     if let data = try? JSONSerialization.data(withJSONObject: obj),
@@ -46,8 +53,8 @@ func emit(_ kind: String, _ text: String? = nil, pauses: [Int] = []) {
     }
 }
 
-func fail(_ text: String) -> Never {
-    emit("error", text)
+func fail(_ text: String? = nil, code: String? = nil, _ args: [String: String] = [:]) -> Never {
+    emit("error", text, code: code, args)
     emit("done")
     exit(1)
 }
@@ -122,6 +129,8 @@ final class Mic {
     struct Failure: LocalizedError {
         var errorDescription: String?
     }
+    /// Told on its own: it has a notice, not a reason inside another one.
+    struct NoMicrophone: Error {}
 
     /// What is open: a difference here is the only change that matters.
     private struct Source: Equatable {
@@ -208,9 +217,9 @@ final class Mic {
     }
 
     private func openWanted() throws {
-        guard let source = wanted() else { throw Failure(errorDescription: "no microphone") }
+        guard let source = wanted() else { throw NoMicrophone() }
         if !deviceUID.isEmpty, stringProperty(source.id, kAudioDevicePropertyDeviceUID) != deviceUID {
-            emit("stage", "the chosen microphone is not connected: using the system's")
+            emit("note", code: "mic_fallback")
         }
         guard source.channels > 0, let mono = AVAudioFormat(standardFormatWithSampleRate: source.rate, channels: 1) else {
             throw Failure(errorDescription: "the microphone has no usable format")
@@ -227,7 +236,7 @@ final class Mic {
         guard err == noErr, let proc else { throw Failure(errorDescription: "CoreAudio error \(err)") }
         let started = AudioDeviceStart(source.id, proc)
         guard started == noErr else { throw Failure(errorDescription: "CoreAudio error \(started)") }
-        emit("stage", "microphone: \(describe(source))")
+        emit("note", code: "mic_in_use", ["mic": describe(source)])
     }
 
     private func close() {
@@ -285,12 +294,19 @@ final class Mic {
         guard !closed else { return }
         let stalled = Date().timeIntervalSince(clock.withLock { lastSound }) >= Mic.STALLED
         guard stalled || (wanted().map { $0 != open } ?? false) else { return }
-        emit("stage", stalled ? "no sound for \(Int(Mic.STALLED)) s: opening the microphone again"
-                              : "the microphone changed: opening it again")
+        if stalled {
+            emit("stage", "no sound for \(Int(Mic.STALLED)) s: opening the microphone again")
+        } else {
+            emit("note", code: "mic_changed")
+        }
         close()
         do { try openWanted() } catch {
             clock.withLock { lastSound = Date() }
-            emit("stage", "the microphone did not open: \(error.localizedDescription)")
+            if error is NoMicrophone {
+                emit("note", code: "mic_none")
+            } else {
+                emit("note", code: "mic_not_reopened", ["detail": error.localizedDescription])
+            }
         }
     }
 }
@@ -538,7 +554,7 @@ if engine != "dictation", SpeechTranscriber.isAvailable,
     preset.attributeOptions.insert(.audioTimeRange)
     module = DictationTranscriber(locale: l, preset: preset)
 } else {
-    fail("Speech recognition does not support \(wanted.identifier) on this Mac.")
+    fail(code: "speech_language", ["language": wanted.identifier])
 }
 emit("engine", "\(module is SpeechTranscriber ? "speech" : "dictation") \(locale.identifier)")
 
@@ -548,12 +564,12 @@ let language = Locale.current.localizedString(forIdentifier: locale.identifier) 
 if await AssetInventory.status(forModules: [module]) != .installed,
    let request = try? await AssetInventory.assetInstallationRequest(supporting: [module]) {
     _ = try? await AssetInventory.reserve(locale: locale)
-    emit("status", "Downloading the speech model for \(language), once…")
+    emit("status", code: "speech_download", ["language": language])
     do {
         let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) ?? request
         try await request.downloadAndInstall()
     } catch {
-        fail("The speech model for \(language) could not be downloaded: \(error.localizedDescription)")
+        fail(code: "speech_download_failed", ["language": language, "detail": error.localizedDescription])
     }
 }
 emit("stage", "starting the recognizer")
@@ -638,7 +654,7 @@ let results = Task {
         emit("error", error.localizedDescription)
     }
 }
-do { try await analyzer.start(inputSequence: stream) } catch { fail("Speech recognition did not start: \(error.localizedDescription)") }
+do { try await analyzer.start(inputSequence: stream) } catch { fail(code: "speech_not_started", ["detail": error.localizedDescription]) }
 commands.onFlush = { Task { await flush() } }
 
 if let file {
@@ -666,17 +682,18 @@ if let file {
     // macOS asks the user now: a status, so the app waits for them (its OPEN_LIMIT does not run
     // while the helper is busy) and the HUD says what to do.
     if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
-        emit("status", "Allow myDive to use the microphone")
+        emit("status", code: "mic_ask")
     }
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
-        fail("myDive may not use the microphone: allow it in System Settings > Privacy & Security > Microphone.")
+        fail(code: "mic_denied")
     }
     // Allowed: if the microphone still does not open, the app knows it is not the permission.
-    emit("stage", "microphone allowed")
+    emit("note", code: "mic_allowed")
     let mic = Mic()
     let opened: String
     do { opened = try mic.start() } catch {
-        fail("The microphone did not start: \(error.localizedDescription)")
+        if error is Mic.NoMicrophone { fail(code: "mic_none") }
+        fail(code: "mic_not_started", ["detail": error.localizedDescription])
     }
     commands.opened()
     emit("ready", opened)

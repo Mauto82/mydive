@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use mydive_core::Notice;
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::{
     Event, Guide, Platform, Previous, RunLock, RunOptions, RunResult, Screen, run_task,
@@ -32,13 +33,15 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use tokio::io::AsyncWriteExt;
 
 mod drivers;
+mod notices;
 mod socket;
 mod voice;
 
-type CmdResult<T> = Result<T, String>;
+/// What went wrong goes to the pages as a notice: they say it in the user's language.
+type CmdResult<T> = Result<T, Notice>;
 
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
+fn err(e: impl Into<anyhow::Error>) -> Notice {
+    Notice::of(&e.into())
 }
 
 struct AppState {
@@ -98,7 +101,7 @@ struct ConfirmRequest {
     /// whether to go on: the step limit, a pause in a Claude run) or "question" (`what` is
     /// the whole question).
     kind: &'static str,
-    what: String,
+    what: Notice,
 }
 
 #[derive(Clone, Serialize)]
@@ -114,13 +117,13 @@ impl HudConfirmer {
         }
     }
 
-    fn request(&self, kind: &'static str, what: &str, wait: Duration) -> bool {
+    fn request(&self, kind: &'static str, what: Notice, wait: Duration) -> bool {
         let _bubble = BUBBLE.lock().unwrap_or_else(|p| p.into_inner());
         self.request_shown(kind, what, wait)
     }
 
     /// A question only if no other is up: None when the bubble is busy.
-    fn ask_if_free(&self, question: &str) -> Option<bool> {
+    fn ask_if_free(&self, question: Notice) -> Option<bool> {
         let _bubble = match BUBBLE.try_lock() {
             Ok(b) => b,
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
@@ -129,21 +132,16 @@ impl HudConfirmer {
         Some(self.request_shown("question", question, Duration::from_secs(120)))
     }
 
-    fn request_shown(&self, kind: &'static str, what: &str, wait: Duration) -> bool {
+    fn request_shown(&self, kind: &'static str, what: Notice, wait: Duration) -> bool {
         let id = NEXT_QUESTION.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         self.confirms.lock().unwrap().insert(id, tx);
         // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
         let state = self.app.state::<AppState>();
         state.hud_asking.store(true, Ordering::SeqCst);
-        let _ = self.app.emit(
-            "confirm-request",
-            ConfirmRequest {
-                id,
-                kind,
-                what: what.to_string(),
-            },
-        );
+        let _ = self
+            .app
+            .emit("confirm-request", ConfirmRequest { id, kind, what });
         let allow = rx.recv_timeout(wait).unwrap_or(false);
         self.confirms.lock().unwrap().remove(&id);
         state.hud_asking.store(false, Ordering::SeqCst);
@@ -154,16 +152,17 @@ impl HudConfirmer {
 
 impl Confirmer for HudConfirmer {
     fn confirm(&self, what: &str) -> bool {
-        self.request("action", what, Duration::from_secs(60))
+        self.request("action", Notice::raw(what), Duration::from_secs(60))
     }
 
-    fn ask(&self, question: &str) -> bool {
+    fn ask(&self, question: &Notice) -> bool {
         // Every ask in a run is whether to go on: Continue and Stop, not Allow and Deny.
-        self.request("go_on", question, Duration::from_secs(120))
+        self.request("go_on", question.clone(), Duration::from_secs(120))
     }
 
-    fn resume(&self, cause: &str) -> bool {
-        self.request("resume", cause, Duration::from_secs(600))
+    fn resume(&self) -> bool {
+        // The page has its own words for this one.
+        self.request("resume", Notice::default(), Duration::from_secs(600))
     }
 }
 
@@ -222,7 +221,7 @@ fn ui_lang(chosen: Language) -> &'static str {
 }
 
 fn profiles() -> CmdResult<Profiles> {
-    Profiles::app().ok_or_else(|| "no app data folder".to_string())
+    Profiles::app().ok_or_else(|| Notice::raw("no app data folder"))
 }
 
 #[tauri::command]
@@ -263,7 +262,7 @@ fn import_profile(text: String, name: String) -> CmdResult<String> {
 /// Writes the profile to Downloads and shows it in Finder.
 #[tauri::command]
 fn export_profile(file: String) -> CmdResult<String> {
-    let home = std::env::var_os("HOME").ok_or("no home folder")?;
+    let home = std::env::var_os("HOME").ok_or_else(|| Notice::raw("no home folder"))?;
     let downloads = std::path::PathBuf::from(home).join("Downloads");
     let path = profiles()?.export(&file, &downloads).map_err(err)?;
     let _ = std::process::Command::new("open")
@@ -293,13 +292,19 @@ struct TrayItems {
 
 impl TrayItems {
     fn speak(&self, lang: &str) {
-        let (settings, quit) = match lang {
-            "it" => ("Impostazioni…", "Esci da myDive"),
-            _ => ("Settings…", "Quit myDive"),
-        };
-        let _ = self.settings.set_text(settings);
-        let _ = self.quit.set_text(quit);
+        let words = words(lang);
+        let _ = self.settings.set_text(&words["tray.settings"]);
+        let _ = self.quit.set_text(&words["tray.quit"]);
     }
+}
+
+/// The pages' words in a language, for what Rust itself draws (the menu bar icon's menu).
+fn words(lang: &str) -> HashMap<String, String> {
+    let file = match lang {
+        "it" => include_str!("../../src/locales/it.json"),
+        _ => include_str!("../../src/locales/en.json"),
+    };
+    serde_json::from_str(file).expect("a language file is a flat list of words")
 }
 
 // --- voice ---------------------------------------------------------------------------------
@@ -356,7 +361,7 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
         // Set after begin_task, which cancels voice and with it any conversation.
         Ok(()) => state.ears.follow(purpose == voice::Purpose::Always),
         Err(e) => {
-            let _ = app.emit("voice", voice::Heard::Error { text: e });
+            let _ = app.emit("voice", voice::Heard::Error { notice: e });
         }
     }
 }
@@ -469,7 +474,7 @@ fn mic_test_start(
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
     if state.running.load(Ordering::SeqCst) {
-        return Err("a task is running: test the microphone when it ends".into());
+        return Err(notices::MIC_TEST_BUSY.plain());
     }
     state.mic_test.opening();
     state.ears.cancel();
@@ -542,17 +547,21 @@ fn read_key_status() -> HashMap<String, bool> {
 
 #[tauri::command]
 async fn set_api_key(provider: ProviderKind, key: String) -> CmdResult<()> {
-    let account = provider.key_account().ok_or("this provider needs no key")?;
+    let account = provider
+        .key_account()
+        .ok_or_else(|| Notice::raw("this provider needs no key"))?;
     let key = key.trim().to_string();
     if key.is_empty() {
-        return Err("the key is empty".into());
+        return Err(notices::KEY_EMPTY.plain());
     }
     off_main(move || Keychain.set(account, &key).map_err(err)).await?
 }
 
 #[tauri::command]
 async fn delete_api_key(provider: ProviderKind) -> CmdResult<()> {
-    let account = provider.key_account().ok_or("this provider needs no key")?;
+    let account = provider
+        .key_account()
+        .ok_or_else(|| Notice::raw("this provider needs no key"))?;
     off_main(move || Keychain.delete(account).map_err(err)).await?
 }
 
@@ -582,7 +591,7 @@ fn open_privacy(pane: String) -> CmdResult<()> {
     let anchor = match pane.as_str() {
         "accessibility" => "Privacy_Accessibility",
         "screen_recording" => "Privacy_ScreenCapture",
-        _ => return Err(format!("unknown pane {pane}")),
+        _ => return Err(Notice::raw(format!("unknown pane {pane}"))),
     };
     std::process::Command::new("open")
         .arg(format!(
@@ -595,7 +604,7 @@ fn open_privacy(pane: String) -> CmdResult<()> {
 
 /// Where the screenshots of the current settings are processed.
 #[tauri::command]
-fn data_location(settings: Settings) -> String {
+fn data_location(settings: Settings) -> Notice {
     // Built with a placeholder key: only the endpoint matters here, nothing is sent.
     struct Placeholder;
     impl KeyStore for Placeholder {
@@ -612,7 +621,7 @@ fn data_location(settings: Settings) -> String {
     settings
         .build_provider(&Placeholder)
         .map(|p| p.data_location())
-        .unwrap_or_else(|e| e.to_string())
+        .unwrap_or_else(|e| Notice::of(&e))
 }
 
 /// This app's own binary: what Claude starts as myDive's MCP server (`mydive-app mcp`).
@@ -764,10 +773,10 @@ fn begin_task(
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
     if task.is_empty() {
-        return Err("type a task first".into());
+        return Err(notices::TASK_EMPTY.plain());
     }
     if state.running.swap(true, Ordering::SeqCst) {
-        return Err("a task is already running".into());
+        return Err(notices::TASK_RUNNING.plain());
     }
     // Before the key is read: a stop while macOS asks about the keychain ends the run too.
     state.stop.store(false, Ordering::SeqCst);
@@ -781,8 +790,8 @@ fn begin_task(
             state.running.store(false, Ordering::SeqCst);
             listen_always(&app);
             return Err(match refused {
-                Err(e) => format!("cannot check for other myDive runs: {e}"),
-                _ => mydive_core::run_lock::BUSY.into(),
+                Err(e) => notices::LOCK_FAILED.with(&[("detail", &e)]),
+                _ => mydive_core::notice::DESKTOP_BUSY.plain(),
             });
         }
     };
@@ -797,7 +806,7 @@ fn begin_task(
         Err(e) => {
             state.running.store(false, Ordering::SeqCst);
             listen_always(&app);
-            return Err(e.to_string());
+            return Err(Notice::of(&e));
         }
     };
     let stop = state.stop.clone();
@@ -899,7 +908,7 @@ fn begin_task(
             }
             Err(e) => Finished {
                 status: "error".into(),
-                message: format!("{e:#}"),
+                message: Notice::of(&e),
                 ..Finished::default()
             },
         };
@@ -907,10 +916,10 @@ fn begin_task(
             let mut conversation = state.conversation.lock().unwrap();
             conversation.push(Previous {
                 task: task.clone(),
-                outcome: if finished.message.is_empty() {
+                outcome: if finished.message.text.is_empty() {
                     finished.status.clone()
                 } else {
-                    finished.message.clone()
+                    finished.message.text.clone()
                 },
             });
             let over = conversation
@@ -934,7 +943,8 @@ fn begin_task(
 #[derive(Clone, Default, Serialize)]
 struct Finished {
     status: String,
-    message: String,
+    /// The model's words, or a notice.
+    message: Notice,
     steps: u32,
     wall_s: f64,
     input_tokens: u64,
@@ -949,7 +959,7 @@ impl From<&RunResult> for Finished {
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or_default(),
-            message: r.message.clone(),
+            message: r.notice.clone().unwrap_or_else(|| Notice::raw(&r.message)),
             steps: r.steps,
             wall_s: r.wall_s,
             input_tokens: r.usage.input_tokens,
@@ -1259,12 +1269,7 @@ pub fn run() {
                         for (_, tx) in state.confirms.lock().unwrap().drain() {
                             let _ = tx.send(false);
                         }
-                        let _ = app.emit(
-                            "agent-event",
-                            Event::Note {
-                                text: "kill switch: stopping".into(),
-                            },
-                        );
+                        let _ = app.emit("kill-switch", ());
                     }
                 })
                 .build(),

@@ -11,6 +11,8 @@
 //!
 //! The HUD follows along through `voice` events ([`Heard`]).
 
+use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -18,9 +20,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use mydive_core::Notice;
 use mydive_store::{Voice, WakeWord};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::notices;
 
 /// How long a pause settles a phrase in always mode: the command is taken once the speaker stops.
 pub const SILENCE: Duration = Duration::from_millis(1400);
@@ -47,8 +52,6 @@ const SILENT_LEVELS: u32 = 6;
 /// With the microphone open, level lines come about 12 times a second whatever the loudness. A
 /// gap this long means the input stopped (the audio setup changed and did not come back).
 const MIC_GAP: Duration = Duration::from_secs(5);
-/// What the user is told when the microphone stops; i18n.ts translates it.
-pub const MIC_LOST: &str = "the microphone stopped sending sound";
 /// How long the input may be digital silence (the helper's "silent" lines) before always mode
 /// says so; the microphone test says it sooner, MUTED_TEST.
 const MUTED_AFTER: Duration = Duration::from_secs(15);
@@ -77,7 +80,7 @@ impl Silence {
 }
 
 /// What a listening that ended on its own says about its input, if it got only quiet: only
-/// digital silence in a hold is MUTED (always mode says it with Muted while it listens); level
+/// digital silence in a hold is MIC_MUTED (always mode says it with Muted while it listens); level
 /// lines all at 0 are a quiet input. Needs SILENT_LEVELS of them: a quick click-click can end
 /// before the first level. Nothing for an audio file, which has its own silences.
 fn quiet_error(
@@ -86,21 +89,15 @@ fn quiet_error(
     levels: u32,
     loudest: f32,
     from_file: bool,
-) -> Option<String> {
+) -> Option<Notice> {
     if from_file || levels < SILENT_LEVELS {
         return None;
     }
     if silents == levels {
-        return (purpose == Purpose::Hold).then(|| MUTED.to_string());
+        return (purpose == Purpose::Hold).then(|| notices::MIC_MUTED.plain());
     }
-    (loudest == 0.0).then(|| {
-        "no sound came from the microphone: check the input in System Settings, Sound".to_string()
-    })
+    (loudest == 0.0).then(|| notices::MIC_QUIET.plain())
 }
-
-/// What the user is told when the input is only digital silence; i18n.ts translates it.
-pub const MUTED: &str = "the microphone sends only silence: it may be muted, or its input \
-                         volume is at zero (System Settings, Sound)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -133,17 +130,17 @@ pub enum Heard {
     },
     /// Something to say meanwhile (the speech model is downloading).
     Status {
-        text: String,
+        notice: Notice,
     },
     /// How loud the microphone is, 0 to 1: shown so the user sees it hears them.
     Level {
         level: f32,
     },
-    /// Always mode: the input has been digital silence for MUTED_AFTER (on, with MUTED as text),
+    /// Always mode: the input has been digital silence for MUTED_AFTER (on, with what to say),
     /// or sound came back after that was said (off).
     Muted {
         on: bool,
-        text: String,
+        notice: Option<Notice>,
     },
     /// Always mode, after a spoken command ran: the next phrase within `ms` needs no wake word
     /// (on), or that time is over, or the user said "thanks" (off).
@@ -154,7 +151,7 @@ pub enum Heard {
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
     Error {
-        text: String,
+        notice: Notice,
     },
 }
 
@@ -163,9 +160,29 @@ struct Line {
     kind: String,
     #[serde(default)]
     text: String,
+    /// What the user is told, by code (notices.rs helper), and its values.
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    args: BTreeMap<String, String>,
     /// The characters of a final phrase where a word starts after a pause.
     #[serde(default)]
     pauses: Vec<usize>,
+}
+
+impl Line {
+    /// What this line tells the user; without a known code, macOS's own words.
+    fn notice(&self) -> Notice {
+        let Some(kind) = notices::helper::ALL.iter().find(|k| k.code == self.code) else {
+            return Notice::raw(&self.text);
+        };
+        let args: Vec<(&str, &dyn Display)> = self
+            .args
+            .iter()
+            .map(|(k, v)| (k.as_str(), v as &dyn Display))
+            .collect();
+        kind.with(&args)
+    }
 }
 
 struct Listening {
@@ -539,14 +556,14 @@ impl Ears {
         if now.is_some() || !may() {
             return;
         }
-        let error = |text: String| {
-            let _ = app.emit("voice", Heard::Error { text });
+        let error = |notice: Notice| {
+            let _ = app.emit("voice", Heard::Error { notice });
         };
         if mydive_macos::os_major() < MIN_MACOS {
-            return error(format!("voice needs macOS {MIN_MACOS} or later"));
+            return error(notices::VOICE_MACOS.with(&[("version", &MIN_MACOS)]));
         }
         let Some(path) = helper_path() else {
-            return error("the voice helper (mydive-listen) is missing from the app".into());
+            return error(notices::VOICE_HELPER_MISSING.plain());
         };
         let mut cmd = Command::new(path);
         cmd.args(["--word", WAKE_WORD]);
@@ -584,7 +601,7 @@ impl Ears {
             .spawn();
         let mut child = match spawned {
             Ok(c) => c,
-            Err(e) => return error(format!("could not listen: {e}")),
+            Err(e) => return error(notices::VOICE_FAILED.with(&[("detail", &e)])),
         };
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
@@ -659,8 +676,7 @@ impl Ears {
                                     let _ = app.emit(
                                         "voice",
                                         Heard::Error {
-                                            text: "held for a minute: what was heard is dropped"
-                                                .into(),
+                                            notice: notices::VOICE_HELD.plain(),
                                         },
                                     );
                                 }
@@ -801,14 +817,14 @@ impl Ears {
                             }
                         }
                     }
-                    ("stage", _) if l.text == "microphone allowed" => {
+                    ("note", _) if l.code == notices::helper::MIC_ALLOWED.code => {
                         allowed = true;
                         *opening.lock().unwrap() = Instant::now();
                         busy.store(false, Ordering::SeqCst);
                     }
                     ("status", _) => {
                         busy.store(true, Ordering::SeqCst);
-                        let _ = app.emit("voice", Heard::Status { text: l.text });
+                        let _ = app.emit("voice", Heard::Status { notice: l.notice() });
                     }
                     ("level", _) => {
                         if let Ok(level) = l.text.parse::<f32>() {
@@ -821,7 +837,7 @@ impl Ears {
                                     "voice",
                                     Heard::Muted {
                                         on: false,
-                                        text: String::new(),
+                                        notice: None,
                                     },
                                 );
                             }
@@ -842,13 +858,13 @@ impl Ears {
                                 "voice",
                                 Heard::Muted {
                                     on: true,
-                                    text: MUTED.into(),
+                                    notice: Some(notices::MIC_MUTED.plain()),
                                 },
                             );
                         }
                     }
                     ("error", _) => {
-                        error = Some(l.text);
+                        error = Some(l.notice());
                         // The helper can go on sending levels after its recognizer failed: the
                         // meter would move while nothing is understood. End it and say so.
                         if purpose == Purpose::Always {
@@ -865,19 +881,17 @@ impl Ears {
             let lost = lost.load(Ordering::SeqCst);
             if lost {
                 error = Some(match purpose {
-                    Purpose::Always => format!("{MIC_LOST}: myDive listens again in a moment"),
-                    Purpose::Hold => format!("{MIC_LOST}: try again"),
+                    Purpose::Always => notices::MIC_LOST_ALWAYS.plain(),
+                    Purpose::Hold => notices::MIC_LOST_HOLD.plain(),
                 });
             } else if !done && error.is_none() {
                 // Ended from here (STOP_GRACE, OPEN_LIMIT) or crashed.
                 error = Some(if ready {
-                    "the voice helper did not finish: what was heard is dropped".to_string()
+                    notices::VOICE_UNFINISHED.plain()
                 } else if allowed {
-                    format!("{AUDIO_STUCK}: restart the Mac, or run sudo killall coreaudiod")
+                    notices::AUDIO_STUCK_RESTART.plain()
                 } else {
-                    "the microphone did not open: is myDive allowed in System Settings, \
-                     Privacy & Security, Microphone?"
-                        .to_string()
+                    notices::MIC_NOT_OPEN.plain()
                 });
             } else if ready && error.is_none() {
                 error = quiet_error(purpose, silents, levels, loudest, from_file);
@@ -886,7 +900,8 @@ impl Ears {
                 &mut log,
                 started,
                 &format!(
-                    "end: done {done}, {levels} levels, loudest {loudest:.2}, error {error:?}"
+                    "end: done {done}, {levels} levels, loudest {loudest:.2}, error {:?}",
+                    error.as_ref().map(|e| &e.text)
                 ),
             );
             let mut now = ears.now.lock().unwrap();
@@ -910,8 +925,8 @@ impl Ears {
             }
             match (command, error) {
                 (Some(text), _) => then(&app, text, purpose),
-                (None, Some(text)) => {
-                    let _ = app.emit("voice", Heard::Error { text });
+                (None, Some(notice)) => {
+                    let _ = app.emit("voice", Heard::Error { notice });
                     // A lost microphone, or an audio service that did not answer: once the
                     // user restarts it (or the input comes back), always mode is listening again.
                     // Not when myDive may not use the microphone or this Mac cannot recognize:
@@ -935,7 +950,7 @@ impl Ears {
                     let _ = app.emit(
                         "voice",
                         Heard::Error {
-                            text: "the voice helper stopped before listening".into(),
+                            notice: notices::VOICE_ENDED.plain(),
                         },
                     );
                 }
@@ -1102,12 +1117,10 @@ pub struct Mic {
 /// microphone opens it answers late, up to about 5 s: with 3 s here a working one was called stuck
 /// at every start (experiments section 59).
 pub const LIST_LIMIT: Duration = Duration::from_secs(10);
-/// What the user is told then; i18n.ts translates it.
-pub const AUDIO_STUCK: &str = "the Mac's audio service (coreaudiod) does not answer";
 
 /// The system's inputs, the one it uses now marked default. Never waits past LIST_LIMIT: a listing
 /// that hangs keeps its thread, and no other starts until it is back.
-pub fn list_mics(app: &AppHandle) -> Result<Vec<Mic>, String> {
+pub fn list_mics(app: &AppHandle) -> Result<Vec<Mic>, Notice> {
     static LISTING: AtomicBool = AtomicBool::new(false);
     let started = Instant::now();
     let found = within(LIST_LIMIT, &LISTING, mydive_macos::audio_inputs);
@@ -1121,7 +1134,7 @@ pub fn list_mics(app: &AppHandle) -> Result<Vec<Mic>, String> {
         ),
         None => log_line(&mut log, started, "microphones not listed: no answer"),
     }
-    let mics = found.ok_or(AUDIO_STUCK)?;
+    let mics = found.ok_or_else(|| notices::AUDIO_STUCK.plain())?;
     Ok(mics
         .into_iter()
         .map(|m| Mic {
@@ -1168,12 +1181,12 @@ pub enum Tested {
         text: String,
         wake: bool,
     },
-    /// What the helper said about the microphone (the one in use, a change).
+    /// What the helper said about the microphone (the one in use, a change); None takes it back.
     Note {
-        text: String,
+        notice: Option<Notice>,
     },
     Error {
-        text: String,
+        notice: Notice,
     },
     End,
 }
@@ -1210,7 +1223,7 @@ impl MicTest {
         locale: &str,
         word: WakeWord,
         ended: impl Fn(&AppHandle) + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<(), Notice> {
         self.opening();
         let started = self.spawn(app, mic, gain, locale, word, ended);
         self.opening.store(false, Ordering::SeqCst);
@@ -1225,10 +1238,9 @@ impl MicTest {
         locale: &str,
         word: WakeWord,
         ended: impl Fn(&AppHandle) + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<(), Notice> {
         self.stop();
-        let path =
-            helper_path().ok_or("the voice helper (mydive-listen) is missing from the app")?;
+        let path = helper_path().ok_or_else(|| notices::VOICE_HELPER_MISSING.plain())?;
         let mut cmd = Command::new(path);
         cmd.args(["--word", WAKE_WORD]);
         // The test checks what always mode hears, with always mode's engine.
@@ -1245,8 +1257,11 @@ impl MicTest {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("could not listen: {e}"))?;
-        let stdout = child.stdout.take().ok_or("could not listen")?;
+            .map_err(|e| notices::VOICE_FAILED.with(&[("detail", &e)]))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| Notice::raw("could not listen"))?;
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         *self.now.lock().unwrap() = Some((id, child));
         let test = self.clone();
@@ -1266,7 +1281,7 @@ impl MicTest {
                         let _ = app.emit(
                             "mic-test",
                             Tested::Error {
-                                text: MIC_LOST.into(),
+                                notice: notices::MIC_LOST.plain(),
                             },
                         );
                     }
@@ -1299,9 +1314,7 @@ impl MicTest {
                             *sound.lock().unwrap() = Some(Instant::now());
                             if silence.sound() {
                                 // The note goes: the input sends sound again.
-                                emit(Tested::Note {
-                                    text: String::new(),
-                                });
+                                emit(Tested::Note { notice: None });
                             }
                             emit(Tested::Level { level });
                         }
@@ -1310,7 +1323,9 @@ impl MicTest {
                         *sound.lock().unwrap() = Some(Instant::now());
                         emit(Tested::Level { level: 0.0 });
                         if silence.silent(Instant::now(), MUTED_TEST) {
-                            emit(Tested::Note { text: MUTED.into() });
+                            emit(Tested::Note {
+                                notice: Some(notices::MIC_MUTED.plain()),
+                            });
                         }
                     }
                     "partial" => {
@@ -1327,17 +1342,10 @@ impl MicTest {
                             text: l.text,
                         })
                     }
-                    "stage"
-                        if l.text.starts_with("microphone")
-                            || l.text.starts_with("the microphone")
-                            || l.text.starts_with("no microphone")
-                            || l.text.starts_with("the chosen")
-                            || l.text.starts_with("the audio setup") =>
-                    {
-                        emit(Tested::Note { text: l.text })
-                    }
-                    "status" => emit(Tested::Note { text: l.text }),
-                    "error" => emit(Tested::Error { text: l.text }),
+                    "note" | "status" => emit(Tested::Note {
+                        notice: Some(l.notice()),
+                    }),
+                    "error" => emit(Tested::Error { notice: l.notice() }),
                     "done" => break,
                     _ => {}
                 }
@@ -1547,12 +1555,13 @@ mod tests {
     #[test]
     fn a_hold_of_only_digital_silence_is_a_muted_microphone() {
         let (hold, always) = (Purpose::Hold, Purpose::Always);
-        assert_eq!(quiet_error(hold, 6, 6, 0.0, false).as_deref(), Some(MUTED));
+        let muted = quiet_error(hold, 6, 6, 0.0, false).unwrap();
+        assert!(muted.is(&notices::MIC_MUTED), "{muted}");
         // Always mode said it while listening: no second message when it ends.
         assert_eq!(quiet_error(always, 6, 6, 0.0, false), None);
         // Levels all at 0: a quiet input, not a muted one.
         let quiet = quiet_error(hold, 0, 6, 0.0, false).unwrap();
-        assert!(quiet.starts_with("no sound came"), "{quiet}");
+        assert!(quiet.is(&notices::MIC_QUIET), "{quiet}");
         // Some sound, too few lines, or an audio file: nothing to say.
         assert_eq!(quiet_error(hold, 3, 6, 0.2, false), None);
         assert_eq!(quiet_error(hold, 5, 5, 0.0, false), None);

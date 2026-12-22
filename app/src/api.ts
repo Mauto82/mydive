@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust commands and events (app/src-tauri/src/lib.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Notice } from "./i18n";
 
 export type ProviderKind = "ollama" | "openrouter" | "openai_compat" | "anthropic" | "google";
 
@@ -45,12 +46,12 @@ export type Heard =
   | { kind: "words"; text: string }
   | { kind: "countdown"; text: string; ms: number }
   | { kind: "run"; text: string }
-  | { kind: "status"; text: string }
+  | { kind: "status"; notice: Notice }
   | { kind: "level"; level: number }
-  | { kind: "muted"; on: boolean; text: string }
+  | { kind: "muted"; on: boolean; notice: Notice | null }
   | { kind: "follow"; on: boolean; ms: number }
   | { kind: "off" }
-  | { kind: "error"; text: string };
+  | { kind: "error"; notice: Notice };
 
 /** What drivers.rs found on this Mac. */
 export interface ClaudeFound {
@@ -98,7 +99,8 @@ export type AgentEvent =
 
 export interface Finished {
   status: string;
-  message: string;
+  /** The model's words, or why the run ended. */
+  message: Notice;
   steps: number;
   wall_s: number;
   input_tokens: number;
@@ -112,7 +114,7 @@ export interface ConfirmRequest {
    *  "go_on": `what` asks whether to go on (the step limit, a pause in a Claude run);
    *  "question": `what` is the whole question (a program asking to use the Mac). */
   kind: "action" | "resume" | "go_on" | "question";
-  what: string;
+  what: Notice;
 }
 
 export interface Profile {
@@ -135,7 +137,7 @@ export const api = {
   permissions: () => invoke<Permissions>("permissions"),
   requestScreenCapture: () => invoke<boolean>("request_screen_capture"),
   openPrivacy: (pane: "accessibility" | "screen_recording") => invoke<void>("open_privacy", { pane }),
-  dataLocation: (settings: Settings) => invoke<string>("data_location", { settings }),
+  dataLocation: (settings: Settings) => invoke<Notice>("data_location", { settings }),
   recentRuns: () => invoke<RunRow[]>("recent_runs"),
   startTask: (task: string, guide = false) => invoke<void>("start_task", { task, guide }),
   guideNext: () => invoke<void>("guide_next"),
@@ -173,6 +175,8 @@ export const onAgentEvent = (f: (e: AgentEvent) => void): Promise<UnlistenFn> =>
   listen<AgentEvent>("agent-event", (e) => f(e.payload));
 export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
   listen<Finished>("agent-finished", (e) => f(e.payload));
+/** The kill switch was pressed, with a run going on or not. */
+export const onKillSwitch = (f: () => void): Promise<UnlistenFn> => listen("kill-switch", f);
 export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
   listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
 /** Which way the HUD opens from the orb: toward the middle of the screen (lib.rs place_hud). */
@@ -187,8 +191,9 @@ export interface Mic {
 export type MicTested =
   | { kind: "level"; level: number }
   | { kind: "words"; text: string; wake: boolean }
-  | { kind: "note"; text: string }
-  | { kind: "error"; text: string }
+  /** Null takes the last one back. */
+  | { kind: "note"; notice: Notice | null }
+  | { kind: "error"; notice: Notice }
   | { kind: "end" };
 export const onMicTest = (f: (m: MicTested) => void): Promise<UnlistenFn> =>
   listen<MicTested>("mic-test", (e) => f(e.payload));
@@ -198,22 +203,3 @@ export const onSettingsSaved = (f: (s: Settings) => void): Promise<UnlistenFn> =
   listen<Settings>("settings-saved", (e) => f(e.payload));
 export const onConfirmDone = (f: (r: { allow: boolean }) => void): Promise<UnlistenFn> =>
   listen<{ allow: boolean }>("confirm-done", (e) => f(e.payload));
-
-export function describeEvent(e: AgentEvent): string {
-  switch (e.kind) {
-    case "started":
-      return `${e.provider}: screenshots are processed on ${e.data_location}`;
-    case "step": {
-      const acts = e.actions.length ? e.actions.join(", ") : "—";
-      return `${String(e.step).padStart(2, "0")} · ${acts}${e.message ? ` — ${e.message}` : ""}`;
-    }
-    case "verify":
-      return `checking the result (${e.round}/${e.of})`;
-    case "acted":
-      return e.blocked ? "blocked by a safety rule" : e.ok ? "actions done" : "an action failed";
-    case "note":
-      return e.text;
-    case "guide":
-      return `guide: ${e.text || e.action}`;
-  }
-}

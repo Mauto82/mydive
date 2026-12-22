@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mydive_core::Platform;
 use mydive_core::executor::{ConfirmMode, Confirmer, ExecutorOptions, TakeoverMode};
+use mydive_core::{Notice, Platform};
 use mydive_macos::{MacPlatform, ancestors, apps_in, exe_of};
 use mydive_mcp::{Config, MydiveServer};
 use tauri::{AppHandle, Manager};
@@ -22,7 +22,7 @@ use tokio::net::{UnixListener, UnixStream};
 
 use mydive_store::{Keychain, allowed_clients, save_allowed_clients};
 
-use crate::{AppState, HudConfirmer};
+use crate::{AppState, HudConfirmer, notices};
 
 /// The socket's path, the same for the app and the relay: next to the settings database.
 pub fn path() -> Option<PathBuf> {
@@ -63,13 +63,8 @@ impl Client {
         Some(Client { key, name, hosts })
     }
 
-    /// Names the program with its path: a copy elsewhere, or a program merely called Claude,
-    /// shows where it lives.
-    fn question(&self) -> String {
-        format!(
-            "{} ({}) wants to use this Mac through myDive: see the screen and use the mouse and keyboard, with myDive's safety rules. Everything started from {} counts as {}.\n\nAllow it from now on?",
-            self.name, self.key, self.name, self.name
-        )
+    fn question(&self) -> Notice {
+        notices::CLIENT_ASKS.with(&[("name", &self.name), ("path", &self.key)])
     }
 }
 
@@ -234,7 +229,7 @@ fn allowed(app: &AppHandle, client: &Client) -> bool {
     }
     // Only when no other question is up: a bubble that changes under the cursor could take a
     // click meant for another question.
-    let answer = HudConfirmer::new(app).ask_if_free(&client.question());
+    let answer = HudConfirmer::new(app).ask_if_free(client.question());
     clients.asking.store(false, Ordering::SeqCst);
     match answer {
         None => false,

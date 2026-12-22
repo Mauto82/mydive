@@ -7,12 +7,13 @@ import {
   onFinished,
   onHeard,
   onHudSide,
+  onKillSwitch,
   onSettingsSaved,
   type HudSide,
   type Settings,
 } from "./api";
 import { listen } from "@tauri-apps/api/event";
-import { applyI18n, type Key, loadLanguage, said, statusLabel, t } from "./i18n";
+import { applyI18n, asNotice, type Key, loadLanguage, said, statusLabel, t } from "./i18n";
 
 // The HUD is myDive's face: an orb always on screen, bottom right. At rest it shows how to give
 // it a task: a keyboard (a click opens a bubble to type it, Enter runs it), a white mic (a click on
@@ -213,6 +214,8 @@ function openInput() {
   requestAnimationFrame(() => task.focus());
 }
 
+/** Notices of a task that did not start whose cure is in the settings. */
+const IN_SETTINGS = new Set<string | null>(["no_model", "key_missing", "keychain_read"]);
 async function submit() {
   const text = task.value.trim();
   if (!text) return;
@@ -221,9 +224,7 @@ async function submit() {
     await api.startTask(text, guideMode);
     task.value = "";
   } catch (e) {
-    const msg = String(e);
-    // A missing key or model is fixed in the settings.
-    speak("block", said(msg), /key|model|provider|settings/i.test(msg));
+    speak("block", said(e), IN_SETTINGS.has(asNotice(e).code));
   }
 }
 
@@ -322,11 +323,10 @@ document.addEventListener("keydown", (ev) => {
 
 /** The cloud shows a voice status (the speech model downloading) until listening starts. */
 let voiceStatus = false;
-/** The bubble says the microphone sends only silence (voice.rs MUTED), until sound comes back:
+/** The bubble says the microphone sends only silence (notices.rs MIC_MUTED), until sound comes back:
  * any level above 0 takes it back, whichever listening it comes from (a cancelled one, after a
  * test or a settings change, never says Muted off). */
 let mutedShown = false;
-const isMuted = (text: string) => text.startsWith("the microphone sends only silence");
 /** A conversation (voice.rs FOLLOW_UP): after a spoken command ran, the next one needs no wake
  * word for a while. Said under the answer, or in a listening bubble when nothing shows. */
 let following = false;
@@ -387,7 +387,7 @@ onHeard((h) => {
       return;
     case "status":
       voiceStatus = true;
-      return think(said(h.text), t("voice.status"));
+      return think(said(h.notice), t("voice.status"));
     case "run":
       clickTalk = false;
       stopCountdown();
@@ -403,11 +403,12 @@ onHeard((h) => {
       // Not over a result, a question or a task being typed: those stay until the user is done.
       if (talking.some((el) => !el.hidden)) return;
       mutedShown = true;
-      return speak("block", said(h.text), true);
+      return speak("block", said(h.notice), true);
     case "error":
       clickTalk = false;
-      mutedShown = isMuted(h.text);
-      return speak("block", said(h.text), /microphone|Microphone/.test(h.text));
+      mutedShown = h.notice.code === "mic_muted";
+      // The microphone is chosen and tested in the settings.
+      return speak("block", said(h.notice), h.notice.code?.startsWith("mic_"));
   }
 });
 
@@ -475,12 +476,12 @@ onAgentEvent((e) => {
       placeGuide();
       return show("act", `${t("guide.state")}: ${e.text || e.action}`);
     }
-    case "note":
-      // With no run going on (it cancelled voice) the orb goes back to rest.
-      if (!e.text.startsWith("kill switch")) return;
-      if (running) show("pause", t("run.stopping"));
-      else idle();
   }
+});
+onKillSwitch(() => {
+  // With no run going on (it cancelled voice) the orb goes back to rest.
+  if (running) show("pause", t("run.stopping"));
+  else idle();
 });
 
 // Guide mode: where the spot falls in this window (lib.rs), per step; the two messages can come
@@ -519,13 +520,13 @@ onConfirmRequest((r) => {
   const goOn = r.kind === "go_on";
   const question = r.kind === "question" || goOn;
   $("confirm-lead").textContent = question ? said(r.what) : t(resume ? "resume.text" : "confirm.text");
-  $("confirm-what").textContent = resume || question ? "" : r.what;
+  $("confirm-what").textContent = resume || question ? "" : r.what.text;
   $("confirm-what").hidden = resume || question;
   $("allow").textContent = t(resume ? "resume.go" : goOn ? "limit.go" : "confirm.allow");
   $("deny").textContent = t(resume ? "resume.stop" : goOn ? "limit.stop" : "confirm.deny");
   only(bubble);
   if (resume) show("pause", t("resume.state"));
-  else show("ask", question ? said(r.what) : t("confirm.state", { what: r.what }));
+  else show("ask", question ? said(r.what) : t("confirm.state", { what: r.what.text }));
 });
 onConfirmDone((r) => {
   pending = null;
@@ -563,7 +564,7 @@ onFinished((r) => {
   // Done: the model's own words. Stopped: how, in plain words, and why underneath. Otherwise the
   // message, which says what went wrong.
   if (state === "done") {
-    speak(state, r.message || statusLabel(r.status));
+    speak(state, r.message.text || statusLabel(r.status));
     // Always listening: the answer goes after a while and the orb shows it listens again, so the
     // next command needs no click on the check (it heard anyway, but it looked finished).
     if (voice === "always") {
@@ -574,7 +575,8 @@ onFinished((r) => {
     }
   }
   else if (state === "pause") speak(state, statusLabel(r.status), false, r.status === "denied" ? said(r.message) : "");
-  else speak(state, r.message ? said(r.message) : statusLabel(r.status), false, r.message ? statusLabel(r.status) : "");
+  else if (r.message.text) speak(state, said(r.message), false, statusLabel(r.status));
+  else speak(state, statusLabel(r.status));
 });
 
 orb.onclick = () => {

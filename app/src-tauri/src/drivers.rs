@@ -15,6 +15,8 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::notices;
+
 /// The name myDive's server has in Claude's MCP lists.
 const SERVER: &str = "mydive";
 
@@ -350,7 +352,7 @@ fn run_limited(cmd: &mut Command) -> anyhow::Result<std::process::Output> {
         if started.elapsed() >= CLAUDE_LIMIT {
             let _ = child.kill();
             let _ = child.wait();
-            anyhow::bail!("claude did not answer in {} s", CLAUDE_LIMIT.as_secs());
+            anyhow::bail!(notices::CLAUDE_SLOW.with(&[("secs", &CLAUDE_LIMIT.as_secs())]));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -362,7 +364,7 @@ fn run_limited(cmd: &mut Command) -> anyhow::Result<std::process::Output> {
 /// (`shown`).
 pub fn connect_claude_code(me: &Path, shown: &[String]) -> anyhow::Result<()> {
     let home = home();
-    let claude = claude_code_bin(&home).ok_or_else(|| anyhow::anyhow!("Claude Code not found"))?;
+    let claude = claude_code_bin(&home).ok_or_else(|| notices::CLAUDE_MISSING.plain())?;
     connect_claude_code_with(&claude, &claude_code_config(&home), &home, me, shown)
 }
 
@@ -419,16 +421,11 @@ fn connect_claude_code_with(
         &["mcp", "add", "--scope", "user", SERVER, "--", &me, "mcp"],
     )?;
     if !out.status.success() {
-        anyhow::bail!(
-            "claude mcp add failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+        let said = String::from_utf8_lossy(&out.stderr);
+        anyhow::bail!(notices::CLAUDE_ADD_FAILED.with(&[("detail", &said.trim())]));
     }
     if !failed.is_empty() {
-        anyhow::bail!(
-            "connected, but these folders still use another myDive: {}",
-            failed.join(", ")
-        );
+        anyhow::bail!(notices::CLAUDE_FOLDERS.with(&[("folders", &failed.join(", "))]));
     }
     Ok(())
 }
@@ -442,18 +439,18 @@ pub fn connect_claude_app(me: &Path) -> anyhow::Result<()> {
 fn write_server(config: &Path, me: &Path) -> anyhow::Result<()> {
     let mut json: Value = match std::fs::read_to_string(config) {
         Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text).map_err(|e| {
-            anyhow::anyhow!("{} is not valid JSON, left as it is: {e}", config.display())
+            notices::CLAUDE_CONFIG_JSON.with(&[("path", &config.display()), ("detail", &e)])
         })?,
         _ => Value::Object(Map::new()),
     };
     let root = json
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("{} is not a JSON object", config.display()))?;
+        .ok_or_else(|| notices::CLAUDE_CONFIG_SHAPE.with(&[("path", &config.display())]))?;
     let servers = root
         .entry("mcpServers")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("mcpServers in {} is not an object", config.display()))?;
+        .ok_or_else(|| notices::CLAUDE_CONFIG_SHAPE.with(&[("path", &config.display())]))?;
     servers.insert(
         SERVER.into(),
         serde_json::json!({ "command": me.to_string_lossy(), "args": ["mcp"] }),

@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::action::ActionResult;
+use crate::notice::{self, Notice};
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
 use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
@@ -132,11 +133,8 @@ impl Transport for OpenAiTransport {
         let finish = choice["finish_reason"].as_str().unwrap_or("");
         let refusal = choice["message"]["refusal"]
             .as_str()
-            .map(str::to_string)
-            .or_else(|| {
-                (finish == "content_filter")
-                    .then(|| "blocked by the provider's content filter".into())
-            });
+            .map(Notice::raw)
+            .or_else(|| (finish == "content_filter").then(|| notice::CONTENT_FILTER.plain()));
         Ok(Reply {
             content: choice["message"]["content"]
                 .as_str()
@@ -199,15 +197,15 @@ impl Provider for OpenAiProvider {
         self.agent.at_limit(task, shot)
     }
 
-    fn data_location(&self) -> String {
+    fn data_location(&self) -> Notice {
         if self.cfg.base_url.starts_with(OPENROUTER_EU) {
-            "OpenRouter EU endpoint: processed and routed only within the EU/EEA, UK and Switzerland".into()
+            notice::AT_OPENROUTER_EU.plain()
         } else if self.cfg.is_openrouter() {
-            "OpenRouter: the model's provider, wherever OpenRouter routes it (not limited to the EU)".into()
+            notice::AT_OPENROUTER.plain()
         } else if self.cfg.is_gemini() {
-            "Google's Gemini API: processed by Google, not limited to the EU".into()
+            notice::AT_GOOGLE.plain()
         } else {
-            format!("the server at {}", self.cfg.base_url)
+            notice::AT_SERVER.with(&[("url", &self.cfg.base_url)])
         }
     }
 }

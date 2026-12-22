@@ -301,7 +301,7 @@ fn run(a: RunArgs) -> Result<bool> {
     // One run on the desktop at a time: the app or the MCP server may be running one.
     let _desktop = mydive_core::RunLock::take()
         .context("cannot check for other myDive runs")?
-        .context(mydive_core::run_lock::BUSY)?;
+        .context(mydive_core::notice::DESKTOP_BUSY.plain())?;
     let mut executor = Executor::new(platform, screen, opts, confirmer, stop)?;
     let run_opts = RunOptions {
         max_steps: a.max_steps,
@@ -466,7 +466,7 @@ fn mcp(a: McpArgs) -> Result<()> {
         let label = model_label(&settings);
         let data_location = settings
             .build_provider(&Keychain)
-            .map(|p| p.data_location())
+            .map(|p| p.data_location().text)
             .unwrap_or_else(|e| format!("nowhere yet: {e:#}"));
         let s = settings.clone();
         Delegate {

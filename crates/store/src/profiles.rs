@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::notices;
+
 pub use mydive_core::prompts::INSTRUCTIONS_MAX;
 
 const NAME_MAX: usize = 80;
@@ -170,10 +172,7 @@ impl Profiles {
     pub fn save(&self, file: Option<&str>, p: &Profile) -> Result<String> {
         let n = p.instructions.chars().count();
         if n > INSTRUCTIONS_MAX {
-            bail!(
-                "the instructions are {n} characters long, at most {INSTRUCTIONS_MAX}: every \
-                 step of every task sends them to the model"
-            );
+            bail!(notices::PROFILE_TOO_LONG.with(&[("n", &n), ("max", &INSTRUCTIONS_MAX)]));
         }
         let file = match file {
             Some(f) => {
@@ -203,7 +202,7 @@ impl Profiles {
             .trim_end_matches(".txt");
         let p = Profile::parse(text, fallback);
         if p.instructions.is_empty() {
-            bail!("the file holds no instructions");
+            bail!(notices::PROFILE_EMPTY.plain());
         }
         self.save(None, &p)
     }
