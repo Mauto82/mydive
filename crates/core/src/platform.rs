@@ -88,6 +88,16 @@ pub trait Platform: Send + Sync {
     fn menu_item_at(&self, _x: f64, _y: f64) -> bool {
         false
     }
+    /// The button, link or menu item a click at this point would press, with its label: the
+    /// executor asks before one that deletes, sends or pays. `None` for anything else, or when
+    /// the platform cannot tell (a web page whose browser shows nothing to accessibility).
+    fn button_at(&self, _x: f64, _y: f64) -> Option<UiTarget> {
+        None
+    }
+    /// The button Return would press in the window that has the keys (a dialog's blue one).
+    fn default_button(&self) -> Option<UiTarget> {
+        None
+    }
     /// The apps the frontmost app's selected items open in (a .command selected in Finder opens
     /// in Terminal on cmd+o).
     fn selection_opens(&self) -> Vec<String> {

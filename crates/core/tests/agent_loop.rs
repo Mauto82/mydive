@@ -8,7 +8,9 @@ use std::time::Duration;
 use anyhow::Result;
 use image::RgbaImage;
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
-use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
+use mydive_core::executor::{
+    Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
+};
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
@@ -40,6 +42,11 @@ struct Fake {
     controls: Vec<(u32, &'static str, &'static str, (f64, f64))>,
     /// Every menu item's command (a Cocoa selector) and shortcut.
     menu_command: Option<(&'static str, &'static str)>,
+    /// The label of the button under every click, and of the one Return presses, in TextEdit.
+    button: Mutex<Option<&'static str>>,
+    default_button: Mutex<Option<&'static str>>,
+    /// A Return opens a dialog with this default button.
+    return_opens: Option<&'static str>,
 }
 
 impl Fake {
@@ -120,6 +127,9 @@ impl Platform for Fake {
             *self.active.lock().unwrap() = None;
         }
         self.log(format!("key {combo}"));
+        if combo == "enter" && self.return_opens.is_some() {
+            *self.default_button.lock().unwrap() = self.return_opens;
+        }
         Ok(())
     }
     fn key_hold(&self, keys: &[String], _: f64) -> Result<()> {
@@ -128,6 +138,9 @@ impl Platform for Fake {
     }
     fn type_text(&self, text: &str) -> Result<()> {
         self.log(format!("type {text}"));
+        if text == "\n" && self.return_opens.is_some() {
+            *self.default_button.lock().unwrap() = self.return_opens;
+        }
         Ok(())
     }
     fn open_app(&self, name: &str) -> Result<()> {
@@ -178,6 +191,12 @@ impl Platform for Fake {
     fn opens_at(&self, x: f64, _: f64) -> Option<String> {
         // A Finder row of a .command, at x 900.
         (x == 900.0).then(|| "/System/Applications/Utilities/Terminal.app".into())
+    }
+    fn button_at(&self, _: f64, _: f64) -> Option<UiTarget> {
+        self.button.lock().unwrap().map(textedit_button)
+    }
+    fn default_button(&self) -> Option<UiTarget> {
+        self.default_button.lock().unwrap().map(textedit_button)
     }
     fn ui_view(&self) -> Option<UiView> {
         if self.controls.is_empty() {
@@ -1577,4 +1596,185 @@ fn a_menu_item_that_quits_or_deletes_needs_a_yes() {
         0,
     );
     assert!(fake.calls().contains(&"menu File > Save".to_string()));
+}
+
+fn textedit_button(label: &'static str) -> UiTarget {
+    UiTarget {
+        app: Some(TEXTEDIT.into()),
+        center: None,
+        role: "button".into(),
+        label: label.into(),
+    }
+}
+
+/// Answers yes or no, keeps what it was asked, and can close the menu under the question.
+struct Asked {
+    allow: bool,
+    what: Mutex<Vec<String>>,
+    closes_menu_of: Mutex<Option<Arc<Fake>>>,
+}
+
+impl Confirmer for Asked {
+    fn confirm(&self, what: &str) -> bool {
+        self.what.lock().unwrap().push(what.into());
+        if let Some(fake) = self.closes_menu_of.lock().unwrap().take() {
+            *fake.button.lock().unwrap() = None;
+        }
+        self.allow
+    }
+}
+
+fn asking(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor, Arc<Asked>) {
+    *fake.front.lock().unwrap() = Some(TEXTEDIT.into());
+    let asked = Arc::new(Asked {
+        allow,
+        what: Mutex::new(Vec::new()),
+        closes_menu_of: Mutex::new(None),
+    });
+    let (fake, ex, _) = setup_with(fake, confirm, asked.clone());
+    (fake, ex, asked)
+}
+
+fn act(ex: &mut Executor, action: Action) -> Result<ActionResult, Abort> {
+    ex.execute(&PlannedAction {
+        id: "a".into(),
+        action,
+    })
+}
+
+fn left_click() -> Action {
+    Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(Point::new(100, 100)),
+        hold: None,
+    }
+}
+
+fn ret(repeat: u32) -> Action {
+    Action::Key {
+        combo: "return".into(),
+        repeat,
+    }
+}
+
+#[test]
+fn a_button_that_deletes_sends_or_pays_needs_a_yes_however_it_is_pressed() {
+    let fake = || Fake {
+        controls: vec![(101, TEXTEDIT, "Elimina", (800.0, 100.0))],
+        button: Mutex::new(Some("Send")),
+        default_button: Mutex::new(Some("Buy now")),
+        ..Fake::default()
+    };
+    let cases = [
+        (
+            Action::Press { element: 101 },
+            "press \"Elimina\" in TextEdit",
+        ),
+        (left_click(), "click \"Send\" in TextEdit"),
+        (ret(1), "key return, which presses \"Buy now\" in TextEdit"),
+        (
+            Action::Type { text: "x\n".into() },
+            "type \"x\\n\", which presses \"Buy now\" in TextEdit",
+        ),
+    ];
+    for (action, question) in cases {
+        let (f, mut ex, asked) = asking(fake(), ConfirmMode::Risky, false);
+        let res = act(&mut ex, action.clone());
+        assert!(matches!(res, Err(Abort::Denied(_))), "{question}");
+        assert_eq!(*asked.what.lock().unwrap(), [question]);
+        assert_eq!(f.calls(), Vec::<String>::new(), "{question}");
+        // Allowed: it runs, asked once.
+        let (f, mut ex, asked) = asking(fake(), ConfirmMode::Risky, true);
+        let res = act(&mut ex, action.clone()).unwrap();
+        assert!(res.ok, "{question}: {}", res.text);
+        assert_eq!(asked.what.lock().unwrap().len(), 1);
+        assert!(!f.calls().is_empty());
+        // No questions at all in a disposable VM.
+        let (_, mut ex, asked) = asking(fake(), ConfirmMode::None, false);
+        assert!(act(&mut ex, action).unwrap().ok);
+        assert!(asked.what.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn ordinary_buttons_and_the_calculator_are_not_asked_about() {
+    let fake = Fake {
+        controls: vec![
+            (101, TEXTEDIT, "Save", (800.0, 100.0)),
+            (
+                102,
+                "/System/Applications/Calculator.app",
+                "Delete",
+                (1.0, 1.0),
+            ),
+        ],
+        button: Mutex::new(Some("Send to Back")),
+        ..Fake::default()
+    };
+    let (_, mut ex, asked) = asking(fake, ConfirmMode::Risky, false);
+    for a in [
+        Action::Press { element: 101 },
+        Action::Press { element: 102 },
+        left_click(),
+        ret(1),
+    ] {
+        assert!(act(&mut ex, a).unwrap().ok);
+    }
+    assert!(asked.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_menu_item_that_closed_under_the_question_is_not_clicked_blind_nor_asked_twice() {
+    let fake = Fake {
+        button: Mutex::new(Some("Move to Trash")),
+        ..Fake::default()
+    };
+    let (fake, mut ex, asked) = asking(fake, ConfirmMode::Risky, true);
+    *asked.closes_menu_of.lock().unwrap() = Some(fake.clone());
+    let res = act(&mut ex, left_click()).unwrap();
+    assert!(
+        !res.ok && res.text.contains("no longer there"),
+        "{}",
+        res.text
+    );
+    assert!(!fake.calls().iter().any(|c| c.starts_with("click")));
+    // The model opens the menu again: the yes still holds, once.
+    *fake.button.lock().unwrap() = Some("Move to Trash");
+    assert!(act(&mut ex, left_click()).unwrap().ok);
+    assert_eq!(asked.what.lock().unwrap().len(), 1);
+    assert!(act(&mut ex, left_click()).unwrap().ok);
+    assert_eq!(asked.what.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_return_does_not_press_the_risky_button_of_a_dialog_the_one_before_opened() {
+    for action in [
+        ret(3),
+        Action::Type {
+            text: "\n\nx".into(),
+        },
+    ] {
+        let fake = Fake {
+            return_opens: Some("Delete"),
+            ..Fake::default()
+        };
+        let (fake, mut ex, asked) = asking(fake, ConfirmMode::Risky, true);
+        let res = act(&mut ex, action).unwrap();
+        assert!(!res.ok && res.text.contains("Delete"), "{}", res.text);
+        assert_eq!(fake.calls().len(), 1, "{:?}", fake.calls());
+        assert!(asked.what.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_menu_item_named_send_needs_a_yes_without_a_known_command() {
+    let (fake, mut ex, asked) = asking(Fake::default(), ConfirmMode::Risky, false);
+    let menu = |title: &str| Action::Menu {
+        path: vec!["Message".into(), title.into()],
+    };
+    assert!(matches!(act(&mut ex, menu("Send")), Err(Abort::Denied(_))));
+    assert_eq!(asked.what.lock().unwrap().len(), 1);
+    assert!(act(&mut ex, menu("Send to Back")).unwrap().ok);
+    assert!(!fake.calls().contains(&"menu Message > Send".to_string()));
 }

@@ -1763,6 +1763,46 @@ last screenshot:
 **Next.** The held-out suite with and without the list, to see the cost on tasks that do not
 need it (tokens per step, steps). Then the read-back of what changed after each action.
 
+### 54. A question before a button that deletes, sends or pays
+
+**Why.** In risky mode myDive asked before cmd+q, moving to the Trash by shortcut and the menu
+items behind them, but pressed or clicked a button called Delete, Send or Buy without a word. Found
+while reading rizzo-flow (Apache-2.0) and Ollama's decision models, small models that answer closed
+questions with a probability. A word list came first: it works with every provider and in a Claude
+session, needs no model, and only ever adds a question.
+
+**What changed** (branch feat/confirm-risky-buttons). The executor asks when the first words of a
+button, link or menu item say it deletes, loses unsaved work, sends or pays, in English and
+Italian, whether it is pressed by number, clicked, or pressed by Return as a dialog's default
+button. The question names it: click "Send" in Safari.
+
+**Setup.** A disposable clone of `mydive-golden` in English, the release build as an MCP server
+driven by a script, no model. The question was answered Allow by a stand-in that first showed a real
+dialog for a second, so the keys left the app as they do with a person. One run per row.
+
+| Step | Asked | Result |
+|---|---|---|
+| TextEdit, closing an unsaved document: press Delete by number | yes | pressed |
+| Same dialog, click on Delete | yes | clicked |
+| Same dialog, Return (the default is Save) | no | Save pressed |
+| Safari, a page: click Send (a button with a span inside) | yes | the page got the click |
+| Same page, link Buy now | yes | clicked |
+| Same page, button Continue | no | clicked |
+| Finder, menu Finder > Empty Trash… | yes | the dialog opened |
+| Return on that dialog, whose default is Empty Trash | yes | Trash emptied |
+| Finder, a file's context menu: click Move to Trash | yes | the menu had closed under the question: nothing clicked, the model told to open it again |
+| Menu opened again, same click | no | file in the Trash |
+
+- The context menu is why the button is looked up again after a yes: the click would have landed on
+  the window under the menu. The yes then holds once, for two minutes.
+- Finder's Empty Trash asks twice, for the menu item and for the dialog.
+- Not covered: a message sent with Return from a chat's text field, cmd+shift+d in Mail, space on a
+  focused button, a page whose browser shows nothing to accessibility, other languages. The Italian
+  words are tested as strings only, not on an Italian Mac.
+
+**Next.** A local decision model (Tev1 4B in Ollama) for the labels the list does not know, measured
+on Italian labels first, and for whether a phrase heard in a conversation is meant for myDive.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

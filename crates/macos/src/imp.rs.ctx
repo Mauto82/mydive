@@ -22,6 +22,7 @@ tensions:
   - "app_path and open_app also find an app by the name Finder shows in the Mac's language (CFBundleDisplayName in the app's InfoPlist.loctable or .lproj InfoPlist.strings, any language; NSFileManager's display name follows the asking process's languages, English only for myDive, and failed in the Italian VM): open -a knows only file names, and on an Italian Mac the model asked for Promemoria, got an error and did the task in Notes (2026-12-19). The same lookup lets the executor's guards see Terminale as Terminal"
   - "Permissions belong to the responsible process: the terminal for the CLI, myDive.app for the app and for Claude through the app's socket, tart-guest-agent in the eval VMs"
   - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (myDive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"
+  - "button_at and default_button answer for whatever app is there, hidden and host apps too: they feed the question to the user, never the model's list of controls"
 
 conceptualTests:
   - name: "Typing is layout independent"

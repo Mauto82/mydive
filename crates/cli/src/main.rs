@@ -158,7 +158,7 @@ struct McpArgs {
     base_url: Option<String>,
     #[arg(long)]
     eu: bool,
-    /// Ask on this machine before risky shortcuts, and before going on after a takeover.
+    /// Ask on this machine before risky actions, and before going on after a takeover.
     /// `none` only in a disposable VM.
     #[arg(long, value_enum, default_value = "risky")]
     confirm: Confirm,

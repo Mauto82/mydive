@@ -357,6 +357,62 @@ fn inner_text(children: &[CFType], depth: u8) -> String {
     String::new()
 }
 
+/// What a control is called: its title, description, title element, placeholder, the text inside a
+/// row, cell, button or link, else its help.
+fn label_of(n: &Node, row: bool) -> String {
+    let titled_by = n
+        .title_element
+        .as_ref()
+        .and_then(read)
+        .and_then(|t| t.value.as_ref().and_then(value_text))
+        .unwrap_or_default();
+    let mut label = [&n.title, &n.description, &titled_by, &n.placeholder]
+        .into_iter()
+        .find(|s| !s.trim().is_empty())
+        .cloned()
+        .unwrap_or_default();
+    if label.is_empty() && (row || matches!(n.role.as_str(), "AXCell" | "AXButton" | "AXLink")) {
+        label = inner_text(&n.children, 3);
+    }
+    if label.is_empty() {
+        label = n.help.clone();
+    }
+    label
+}
+
+/// Role, label and centre.
+pub type Button = (String, String, Option<(f64, f64)>);
+
+/// The element as a button, when it is a button, a link or a menu item.
+pub fn button(el: &CFType) -> Option<Button> {
+    let n = read(el)?;
+    if !matches!(
+        n.role.as_str(),
+        "AXButton" | "AXMenuButton" | "AXLink" | "AXMenuItem"
+    ) {
+        return None;
+    }
+    let center = n.frame.map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0));
+    Some((short_role(&n.role, &n.subrole), label_of(&n, false), center))
+}
+
+/// The button Return presses in the app's focused window, or in the sheet or alert over it.
+pub fn default_button(pid: i32) -> Option<Button> {
+    let app = app_element(pid)?;
+    let win = super::ax_attr(app.as_CFTypeRef(), "AXFocusedWindow")?;
+    timeout(&win);
+    let of = |w: &CFType| super::ax_attr(w.as_CFTypeRef(), "AXDefaultButton");
+    // A sheet is a child of its window, and the keys go to it.
+    let sheet = children_of(&super::ax_attr(win.as_CFTypeRef(), "AXChildren"))
+        .into_iter()
+        .find(|k| super::role(k.as_CFTypeRef()).as_deref() == Some("AXSheet"));
+    let el = match &sheet {
+        Some(s) => of(s),
+        None => of(&win),
+    }?;
+    button(&el)
+}
+
 struct Walk {
     started: Instant,
     visited: usize,
@@ -421,23 +477,7 @@ impl Walk {
             return;
         }
         let secure = n.subrole == "AXSecureTextField";
-        let titled_by = n
-            .title_element
-            .as_ref()
-            .and_then(read)
-            .and_then(|t| t.value.as_ref().and_then(value_text))
-            .unwrap_or_default();
-        let mut label = [&n.title, &n.description, &titled_by, &n.placeholder]
-            .into_iter()
-            .find(|s| !s.trim().is_empty())
-            .cloned()
-            .unwrap_or_default();
-        if label.is_empty() && (row || n.role == "AXCell" || n.role == "AXButton") {
-            label = inner_text(&n.children, 3);
-        }
-        if label.is_empty() {
-            label = n.help.clone();
-        }
+        let label = label_of(n, row);
         let mut states = Vec::new();
         let toggle = matches!(n.role.as_str(), "AXCheckBox" | "AXRadioButton");
         let mut value = if secure {
