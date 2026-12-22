@@ -58,6 +58,52 @@ pub struct MenuItem {
     pub enabled: bool,
 }
 
+/// Where an open window that is not on screen is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elsewhere {
+    OtherDesktop,
+    /// On a desktop in view and still not shown: minimised, or its app is hidden.
+    Minimised,
+}
+
+/// An open window the screenshot does not show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherWindow {
+    pub app: String,
+    pub title: String,
+    pub place: Elsewhere,
+}
+
+/// The most windows listed that are not on screen.
+pub const MAX_ELSEWHERE: usize = 20;
+
+/// The open windows the model cannot see, after the controls. `None` when there are none.
+pub fn render_elsewhere(windows: &[OtherWindow]) -> Option<String> {
+    if windows.is_empty() {
+        return None;
+    }
+    let mut out = vec![
+        "Open windows not on screen (to reach one: open_app its app, then menu Window > its title \
+         if another window comes up):"
+            .to_string(),
+    ];
+    for w in windows.iter().take(MAX_ELSEWHERE) {
+        let place = match w.place {
+            Elsewhere::OtherDesktop => "on another desktop",
+            Elsewhere::Minimised => "minimised or hidden",
+        };
+        out.push(format!(
+            "- {} — {:?}, {place}",
+            clip(&w.app),
+            clip(&w.title)
+        ));
+    }
+    if windows.len() > MAX_ELSEWHERE {
+        out.push(format!("(+{} more)", windows.len() - MAX_ELSEWHERE));
+    }
+    Some(out.join("\n"))
+}
+
 /// The lines the model reads after the screenshot. `to_model` converts a logical point into the
 /// screenshot's pixels.
 pub fn render(view: &UiView, to_model: &dyn Fn(f64, f64) -> Point) -> String {
@@ -327,6 +373,30 @@ mod tests {
         assert!(text.contains("— no window"));
         assert!(text.contains("(+40 more controls not listed)"));
         assert!(text.contains("use the screenshot"));
+    }
+
+    #[test]
+    fn windows_not_on_screen_say_where_they_are() {
+        assert_eq!(render_elsewhere(&[]), None);
+        let w = |title: &str, place| OtherWindow {
+            app: "TextEdit".into(),
+            title: title.into(),
+            place,
+        };
+        let text = render_elsewhere(&[
+            w("preventivo.txt", Elsewhere::OtherDesktop),
+            w("a\nb", Elsewhere::Minimised),
+        ])
+        .unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("not on screen"));
+        assert_eq!(
+            lines[1],
+            "- TextEdit — \"preventivo.txt\", on another desktop"
+        );
+        assert_eq!(lines[2], "- TextEdit — \"a b\", minimised or hidden");
+        let many = vec![w("x", Elsewhere::OtherDesktop); MAX_ELSEWHERE + 3];
+        assert!(render_elsewhere(&many).unwrap().ends_with("(+3 more)"));
     }
 
     #[test]

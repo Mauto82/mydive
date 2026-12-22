@@ -9,6 +9,7 @@ tensions:
   - "Guide mode waits for the user with wait_change: done when more than 0.02% of the image differs from the first frame (a few typed characters or a focus ring; a caret is 0.005%), then no change for 2 s so a word being typed is finished. The cursor is not in the screenshots, and the app's own windows (the guide ring) are left out, so neither counts. A click with no visible effect is never seen: the Done button covers it. The top 30 points of each display are left out: macOS shows its purple screen-recording indicator there when the capture starts, and in the VM that alone ended the first wait (2026-12-20)"
   - "With with_controls the shot also carries the front app's controls (Platform::ui_view rendered by ui::render), read after the image and converted with that image's geometry, so numbers and positions match it. The read is not counted in capture_ms. Off for the MCP server's own screenshots: a client keeps every tool result, so it asks for the list with the controls tool"
   - "DisplayMode::Main is the old behaviour, the main display alone: a setting for those who want it"
+  - "around takes only the 240-point square at the pointer, for the executor to tell whether a scroll moved anything: over the whole screen a video or a clock would count as movement, and a caret stays under its 0.5% share"
 
 conceptualTests:
   - name: "The user's desk: an iPad as the main display, the Mac's screen above it"

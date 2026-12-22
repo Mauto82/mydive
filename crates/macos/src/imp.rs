@@ -29,9 +29,13 @@ use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig, bundle_name};
 use mydive_core::ui::{MenuItem, UiView};
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{
+    NSApplicationActivationPolicy, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
+    NSWorkspace,
+};
 
 mod ax;
+mod desktops;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -1050,6 +1054,36 @@ impl Platform for MacPlatform {
         let (view, controls) = ax::read_view(pid, &name)?;
         *held = controls;
         Some(view)
+    }
+
+    fn windows_elsewhere(&self) -> Vec<mydive_core::ui::OtherWindow> {
+        desktops::windows_elsewhere(&|pid| {
+            let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+            if app.activationPolicy() != NSApplicationActivationPolicy::Regular
+                || self.kept_out(pid, app_path_of_pid(pid).as_deref())
+            {
+                return None;
+            }
+            app.localizedName().map(|n| n.to_string())
+        })
+    }
+
+    fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
+        let bar = if horizontal {
+            "AXHorizontalScrollBar"
+        } else {
+            "AXVerticalScrollBar"
+        };
+        let (mut el, _) = self.element_at(x, y)?;
+        for _ in 0..30 {
+            if let Some(b) = ax_attr(el.as_CFTypeRef(), bar) {
+                return ax_attr(b.as_CFTypeRef(), "AXValue")?
+                    .downcast::<CFNumber>()?
+                    .to_f64();
+            }
+            el = ax_attr(el.as_CFTypeRef(), "AXParent")?;
+        }
+        None
     }
 
     fn ui_target(&self, id: u32) -> Option<UiTarget> {

@@ -274,6 +274,14 @@ impl Screen {
             .then(|| self.platform.ui_view())
             .flatten()
             .map(|view| crate::ui::render(&view, &|x, y| to_model(&geo, x, y)));
+        let elsewhere = self
+            .controls
+            .then(|| crate::ui::render_elsewhere(&self.platform.windows_elsewhere()))
+            .flatten();
+        let controls = match (controls, elsewhere) {
+            (Some(c), Some(e)) => Some(format!("{c}\n{e}")),
+            (c, e) => c.or(e),
+        };
         *self.geo.lock().unwrap() = geo;
         Ok(Shot {
             data,
@@ -284,6 +292,16 @@ impl Screen {
             note,
             controls,
         })
+    }
+
+    /// The screen around a logical point, to tell whether a scroll there moved anything. `None`
+    /// when the platform cannot capture an area.
+    pub fn around(&self, x: f64, y: f64) -> Option<Patch> {
+        let side = 2.0 * PATCH_REACH;
+        let area = self
+            .platform
+            .capture_area(x - PATCH_REACH, y - PATCH_REACH, side, side);
+        Some(Patch(DynamicImage::ImageRgba8(area.ok()?).to_rgb8()))
     }
 
     fn grab(&self, geo: &Geometry) -> Result<image::RgbaImage> {
@@ -529,6 +547,21 @@ pub enum Waited {
     /// `interrupted` said so: the user pressed Done, or the run was stopped.
     Interrupted,
     TimedOut,
+}
+
+/// Half the side of the square compared around the pointer by [`Screen::around`], in points: a
+/// sidebar's width, so what moves elsewhere (a video, a clock) does not count.
+const PATCH_REACH: f64 = 120.0;
+/// A list that scrolls changes several per cent of the square; a caret 0.1%.
+const PATCH_SHARE: f64 = 0.005;
+
+pub struct Patch(RgbImage);
+
+impl Patch {
+    pub fn differs(&self, other: &Patch) -> bool {
+        self.0.dimensions() != other.0.dimensions()
+            || changed_share(&self.0, &other.0) > PATCH_SHARE
+    }
 }
 
 /// The share of pixels whose colour moved by more than a little (24 on any channel, above JPEG

@@ -258,6 +258,16 @@ async fn setup(
     allow: bool,
     delegate: Option<ProviderFactory>,
 ) -> Setup {
+    setup_with(fake, confirm, allow, delegate, true).await
+}
+
+async fn setup_with(
+    fake: Fake,
+    confirm: ConfirmMode,
+    allow: bool,
+    delegate: Option<ProviderFactory>,
+    screenshot_after: bool,
+) -> Setup {
     let fake = Arc::new(fake);
     let answer = Arc::new(Answer {
         allow,
@@ -268,7 +278,7 @@ async fn setup(
         max_edge: 1280,
         image_format: ImageFormat::Png,
         displays: Default::default(),
-        screenshot_after: true,
+        screenshot_after,
         executor: ExecutorOptions {
             confirm,
             takeover: TakeoverMode::Batch,
@@ -1007,7 +1017,8 @@ async fn a_menu_command_gets_time_before_the_next_action() {
     // cmd+s right after a click on Make Upper Case hung TextEdit (experiments section 31).
     let fake = Fake::default();
     *fake.front.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
-    let s = setup(fake, ConfirmMode::None, true, None).await;
+    // No screenshots: taking them varies by more than the margin on a busy machine.
+    let s = setup_with(fake, ConfirmMode::None, true, None, false).await;
     let t = std::time::Instant::now();
     let r = call(&s, "click", json!({"x": 300, "y": 300})).await;
     let plain = t.elapsed();

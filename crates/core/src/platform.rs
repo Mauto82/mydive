@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use image::RgbaImage;
 
 use crate::action::Button;
-use crate::ui::{MenuItem, UiView};
+use crate::ui::{MenuItem, OtherWindow, UiView};
 
 /// Identifies the focused window: changes when an action opens or closes a window, a dialog or a
 /// sheet such as Save.
@@ -134,6 +134,16 @@ pub trait Platform: Send + Sync {
     /// cannot read them, or the front app is one that stays out of screenshots (a host app, a
     /// hidden app): its controls would show what its windows do.
     fn ui_view(&self) -> Option<UiView> {
+        None
+    }
+    /// The open windows the screenshot does not show: on another desktop or minimised, without
+    /// those of the apps that stay out of screenshots. Empty when the platform cannot tell.
+    fn windows_elsewhere(&self) -> Vec<OtherWindow> {
+        Vec::new()
+    }
+    /// How far the scrollable area under this point is scrolled, 0 at the start and 1 at the end,
+    /// from its scroll bar. `None` when it has none that can be read (most web pages).
+    fn scroll_position(&self, _x: f64, _y: f64, _horizontal: bool) -> Option<f64> {
         None
     }
     /// Control `id` of the last view: the app it belongs to and its centre, for the executor's

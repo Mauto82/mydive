@@ -16,7 +16,7 @@ tensions:
   - "Known limits (red team, 2026-12-18): the lock and the pause belong to one process, so a second myDive server, or another process with Accessibility (a Bash osascript in the client), can click Allow on a confirmation; a reconnect starts unpaused; a Return in a terminal launched between a typing check and the key press can still land; the terminal list is a deny list. Register myDive once, keep the client's shell tools on approval, and prefer a disposable VM"
 
 workflows:
-  action_tool: "lock desktop → paused? ask the user (a no is final) → anchor only before the first action or with takeover off → executor.execute (stop, takeover, host/terminal guard, risky confirmation) → result text + frontmost app/window + fresh screenshot"
+  action_tool: "lock desktop → paused? ask the user (a no is final) → anchor only before the first action or with takeover off → executor.execute (stop, takeover, host/terminal guard, risky confirmation) → result text + frontmost app/window + fresh, still screenshot"
   do_task: "lock desktop → paused? ask the user → mouse moved since the last action? stop → build provider once → new Executor sharing the stop flag → run_task with progress notifications → re-anchor the eyes-and-hands executor → outcome text (isError unless done)"
 
 conceptualTests:
