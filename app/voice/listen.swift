@@ -220,7 +220,7 @@ final class Commands: @unchecked Sendable {
         }
     }
 
-    private func stop() {
+    func stop() {
         emit("stage", "stop")
         lock.lock()
         if !open {
@@ -411,7 +411,9 @@ do { try await analyzer.start(inputSequence: stream) } catch { fail("Speech reco
 commands.onFlush = { Task { try? await analyzer.finalize(through: nil) } }
 
 if let file {
-    // Tests: the file plays at its own pace, as if spoken, then listening waits for "stop".
+    // Tests: the file plays at its own pace, as if spoken. Then listening waits for "stop", or
+    // ends by itself 4 s later, time for the app to settle the last phrase (its SILENCE and
+    // a flush): each file is one listening, so the next file plays in the next one.
     guard let audio = try? AVAudioFile(forReading: URL(fileURLWithPath: file)) else {
         fail("cannot read \(file)")
     }
@@ -422,6 +424,10 @@ if let file {
           (try? audio.read(into: buf)) != nil, buf.frameLength > 0 {
         feeder.feed(buf)
         try? await Task.sleep(nanoseconds: 100_000_000)
+    }
+    Task {
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        commands.stop()
     }
     await commands.waitForStop()
 } else {

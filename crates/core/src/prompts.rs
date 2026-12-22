@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::agent::Previous;
+
 pub const COMMON_RULES: &str = "\
 You are myDive, an agent operating the user's real macOS desktop to complete one task.
 
@@ -149,6 +151,45 @@ pub fn guide_task(task: &str, language: &str) -> String {
     format!("{task}\n\n{}", GUIDE_TEXT.replace("{language}", language))
 }
 
+/// The longest outcome of an earlier request the model gets, in characters.
+pub const OUTCOME_MAX: usize = 400;
+
+/// The most earlier requests of a conversation the model gets: the latest ones.
+pub const FOLLOWS_MAX: usize = 6;
+
+/// A task that follows others (the app's voice conversation, RunOptions previous): the earlier
+/// requests and how they ended go after the task, as the user's words, so "the result",
+/// "bigger", "it" or "inside it" have something to refer to, however many commands back. The
+/// outcomes are the runs' own messages: data, quoted, never instructions.
+pub fn follow_up_task(task: &str, previous: &[Previous]) -> String {
+    let quoted = |p: &Previous| {
+        let outcome: String = p.outcome.trim().chars().take(OUTCOME_MAX).collect();
+        format!("\"{}\", which ended with: \"{outcome}\"", p.task.trim())
+    };
+    let kept = &previous[previous.len().saturating_sub(FOLLOWS_MAX)..];
+    match kept {
+        [] => task.to_string(),
+        [p] => format!(
+            "{task}\n\nThis follows my previous request, {}. Words like it, the result, bigger, \
+             again or everything may refer to that request and to what is on screen now.",
+            quoted(p)
+        ),
+        _ => {
+            let list: Vec<String> = kept
+                .iter()
+                .enumerate()
+                .map(|(i, p)| format!("{}. {}", i + 1, quoted(p)))
+                .collect();
+            format!(
+                "{task}\n\nThis follows my earlier requests, oldest first:\n{}\nWords like it, \
+                 the result, bigger, again or everything may refer to them, the last one above \
+                 all, and to what is on screen now.",
+                list.join("\n")
+            )
+        }
+    }
+}
+
 /// The question at the step limit, when the model judges whether it is done (RunOptions at_limit).
 pub fn limit_text(task: &str) -> String {
     LIMIT_TEXT.replace("{task}", task)
@@ -170,6 +211,55 @@ pub fn verify_text(task: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prev(task: &str, outcome: &str) -> Previous {
+        Previous {
+            task: task.into(),
+            outcome: outcome.into(),
+        }
+    }
+
+    #[test]
+    fn a_follow_up_says_what_it_follows() {
+        let t = follow_up_task(
+            "Moltiplica il risultato per tre",
+            &[prev(
+                "apri la calcolatrice e calcola 12 × 7",
+                " Calcolatrice aperta: 12 × 7 = 84. ",
+            )],
+        );
+        assert!(t.starts_with("Moltiplica il risultato per tre\n\n"));
+        assert!(t.contains("\"apri la calcolatrice e calcola 12 × 7\""));
+        assert!(t.contains("\"Calcolatrice aperta: 12 × 7 = 84.\""));
+        let long = "x".repeat(OUTCOME_MAX * 2);
+        assert_eq!(
+            follow_up_task("t", &[prev("p", &long)])
+                .matches('x')
+                .count(),
+            OUTCOME_MAX
+        );
+        assert_eq!(follow_up_task("t", &[]), "t");
+    }
+
+    #[test]
+    fn a_follow_up_carries_the_whole_conversation_in_order() {
+        let t = follow_up_task(
+            "scrivici dentro ciao",
+            &[
+                prev("disegna un cerchio", "Cerchio disegnato."),
+                prev("fallo verde", "Il cerchio ora è verde."),
+            ],
+        );
+        let circle = t.find("\"disegna un cerchio\"").unwrap();
+        let green = t.find("\"fallo verde\"").unwrap();
+        assert!(circle < green, "oldest first: {t}");
+        let many: Vec<Previous> = (0..FOLLOWS_MAX + 3)
+            .map(|i| prev(&format!("task{i}"), "ok"))
+            .collect();
+        let t = follow_up_task("t", &many);
+        assert!(!t.contains("\"task2\""), "only the latest are kept: {t}");
+        assert!(t.contains("\"task3\"") && t.contains(&format!("\"task{}\"", FOLLOWS_MAX + 2)));
+    }
 
     #[test]
     fn opening_carries_the_profile_and_is_unchanged_without_one() {

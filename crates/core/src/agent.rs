@@ -14,7 +14,7 @@ use serde_json::json;
 
 use crate::action::{Action, ActionResult, PlannedAction};
 use crate::executor::{Abort, Executor};
-use crate::prompts::guide_task;
+use crate::prompts::{follow_up_task, guide_task};
 use crate::provider::{Decision, Provider, Stop, Usage};
 use crate::screen::{Shot, Waited};
 
@@ -40,6 +40,19 @@ pub struct RunOptions {
     /// Guide mode (the app only): the model shows the user one action at a time and the user
     /// does it; nothing the model plans is run but screenshot and zoom.
     pub guide: Option<Guide>,
+    /// The requests this one follows, oldest first (the app's voice conversation): "the
+    /// result", "bigger" or "it" refer to them. Empty for a task on its own.
+    pub previous: Vec<Previous>,
+}
+
+/// The request a task follows, and how it ended: the model starts every task from the screen
+/// alone, and "multiply the result by 3" after "compute 12 × 7" gave 21 × 3 (experiments
+/// section 50).
+#[derive(Debug, Clone)]
+pub struct Previous {
+    pub task: String,
+    /// The run's own last words (its message), or how it ended.
+    pub outcome: String,
 }
 
 /// Guide mode's settings.
@@ -86,6 +99,7 @@ impl Default for RunOptions {
             more_steps: 0,
             at_limit: AtLimit::AskUser,
             guide: None,
+            previous: Vec::new(),
         }
     }
 }
@@ -243,6 +257,14 @@ fn run_loop(
     res: &mut RunResult,
     log: &mut Log,
 ) -> Result<(), End> {
+    // A follow-up carries what it follows for the whole run: its verification needs it too.
+    let followed;
+    let task = if opts.previous.is_empty() {
+        task
+    } else {
+        followed = follow_up_task(task, &opts.previous);
+        followed.as_str()
+    };
     let shot = ex.screen.capture()?;
     res.capture_s += shot.capture_ms / 1000.0;
     log.shot("step00.png", &shot);

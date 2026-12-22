@@ -106,8 +106,13 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
 - **Always listening.** Pause, then start with the wake word: "myDive, open Calculator".
   - The command shows in the bubble for 3 seconds before it runs. To cancel it, click the orb,
     press Esc or press `⌘⇧⎋`.
-  - Anyone the microphone hears can say the wake word, a call or a video included: keep an eye on
-    the bubble.
+  - **One command after another.** When a spoken task is done, say the next command within 15
+    seconds without the wake word: "make it bigger", "now close everything". The bubble says so
+    while it waits. Each command knows the ones before it in the conversation: "draw a circle",
+    "make it green", "write hello inside it". Say "thanks" (or "grazie", "basta") to end the conversation; after 15
+    seconds of silence the wake word is needed again.
+  - Anyone the microphone hears can say the wake word, a call or a video included, and during
+    those 15 seconds anyone can give the next command: keep an eye on the bubble.
 
 **Wake word.** "myDive" is an English name, and the Italian recognizer sometimes drops it
 altogether. If spoken commands are ignored, choose **Computer** as the wake word: in our tests it

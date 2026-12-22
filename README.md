@@ -120,7 +120,9 @@ The app keeps keys in the macOS Keychain.
   command shows in the orb's bubble for 3 seconds before it runs: click the orb, press Esc or
   ⌘⇧⎋ to cancel it. Anyone the microphone hears can say the wake word, including a call or a
   video, so keep an eye on the bubble or use hold to talk. The Italian recognizer often drops
-  "myDive", an English name: the wake word can be **Computer** instead.
+  "myDive", an English name: the wake word can be **Computer** instead. Once a spoken task is
+  done, the next command within 15 seconds needs no wake word, one after another, until a
+  "thanks" or 15 seconds of silence.
 
 Settings › Voice › Microphone picks the input and myDive's own input volume, and its **Test**
 shows the level and the words heard. A microphone that stops sending sound, or sends only

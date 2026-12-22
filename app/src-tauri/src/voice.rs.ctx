@@ -9,6 +9,7 @@ tensions:
   - "Always mode decides on settled phrases: Italian dictation heard 'ma Dive apri…' as 'Dive apri…' until the phrase settled. A partial result counts only one way: when it started with the wake word and a command, and the settled phrase dropped the wake word but starts with that same command word, within WAKE_WINDOW (Wake hearing); a guess like 'Mi dive un' for 'Mi diverto un sacco' settles to another first word and is forgotten. After SILENCE without new words the app sends 'flush'. Anything that is not a command is forgotten at once, so the words heard never pile up"
   - "The wake word counts only at the start of a settled phrase (Wake): anywhere in it, 'Stocks may dive…', 'My dive computer…' or someone talking about myDive started tasks. Speak after a pause: chatter and the command in one breath settle as one phrase and nothing runs. A bare 'myDive' makes the next phrase the command for WAKE_WINDOW (6 s), then is forgotten"
   - "The wake word takes only the forms the recognizers gave in the tests ('My Dive', 'ma Dive', 'ma i dive', 'Mai dive', 'mai daiv', 'mydive', and from the developer's Mac on 2026-12-20 'Mai dai', 'Mi dive', 'My dave', 'Mai vive'), as whole words: each extra form is more everyday speech that wakes myDive ('may dive' was dropped for that). 'dai' and 'dave' follow only my and mai, 'vive' only mai, since 'ma dai' and 'mi dai' are everyday Italian; 'ma dove', 'le dive' and 'my day' are not it. The Italian recognizer still drops the word now and then: extra recognizer hints ('Mai Daiv', 'My Dive') changed nothing in the tests. Measured on the developer's Mac: the Italian SpeechTranscriber dropped a spoken 'my dive' altogether ('Cerca informazioni sulla Salernitana su Internet.'), kept 'Dive' alone or 'Mai vive' with Italian voices, and kept 'Computer' every time. 'Dive' alone does not count ('Dive computers are on sale' is talk), nor a possessive ('Computer's frozen'); the user can choose Computer as the wake word (store WakeWord)"
+  - "A spoken command opens a conversation: once its run ends, the next always-mode listening takes the next phrase within FOLLOW_UP (15 s) as a command without the wake word (Wake::follow), one command at a time, like Skydive's; the countdown still applies to each, and the command's run gets every earlier task of the conversation and its outcome (lib.rs conversation, RunOptions previous; a command with the wake word starts it afresh), or 'the result' means nothing to the model. Only a run started by a spoken command does it (lib.rs on_heard, set after begin_task, which cancels voice); a cancelled countdown, the kill switch, a settings change or a typed task end it, and so does a phrase that is only 'grazie', 'basta' or 'thanks' (END_WORDS, Settled::End). A phrase begun inside the window counts when it settles after it. Anyone in the room can speak in those 15 s: the bubble says the conversation is open"
   - "A spoken command in always mode shows for COUNTDOWN (3 s, lib.rs) before it runs, and a click on the orb, Esc (a global shortcut registered only meanwhile) or the kill switch cancels it: anyone the microphone hears, a call or a video included, can say 'myDive, …', and the executor asks only for risky key combos. It then follows the orb's guide toggle like a typed task (lib.rs set_guide_mode, kept in AppState since the toggle lives in the HUD): with guide mode on it shows the steps and does not act"
   - "Hold mode runs whatever was said on release, right away, as the user chose; risky actions still ask in the orb's bubble like typed tasks. The right Option key opens the microphone only after HOLD_DELAY held alone, and another key or click while it is down drops what was heard (HoldKey): Option also types @, # and accents. A hold longer than HOLD_LIMIT is dropped, not run: its release was missed. After a helper error nothing runs, not even the words already shown"
   - "The kill switch also cancels voice: what is being heard and a command counting down. Without it a command said just before the switch still ran, because begin_task clears the stop flag. A cancelled listening drops what it heard: every listening has an id, and a reader whose id is no longer the current one returns without running anything"
@@ -19,42 +20,34 @@ tensions:
   - "The microphone and its gain are chosen in the settings (mic by CoreAudio UID, mic_gain in percent). The gain multiplies myDive's copy of the samples, never the system's input volume, which other apps share. An unplugged choice falls back to the system's input, said in the log and in the test"
   - "The settings' microphone test closes voice while it runs (a test 'myDive, apri le note' would otherwise run) and reopens it after; it shows the level and the words, marks them when they start with the wake word, and ends after TEST_LIMIT. It counts as running from the click (MicTest opening), so nothing reopens voice before its helper starts; hold mode checks it too, and a typed task stops it"
   - "Always mode listens again after a listening that ended by itself, waiting longer (relisten_delay, up to a minute) while they keep ending within seconds; one that ended before the microphone opened is reported as an error and not retried"
-  - "MYDIVE_VOICE_FILE plays an audio file instead of the microphone, for VM tests (the VMs have no microphone), also in release builds, which is what the VMs run. Once the file has given a command it does not play again, or always mode would repeat that command forever"
+  - "MYDIVE_VOICE_FILE plays audio files instead of the microphone, for VM tests (the VMs have no microphone), also in release builds, which is what the VMs run. Several files, separated by ':', play one per listening, so a conversation can be tested; each plays once, then nothing more, or always mode would repeat a command forever"
 
 conceptualTests:
   - name: "Hold to talk"
     steps:
-      - action: "voice set to hold; hold right Option, say 'apri la calcolatrice e calcola 1234 per 56', release"
-        expect: "the orb turns red and shows the words while they are spoken; on release the task runs and Calculator shows 69104"
-      - action: "hold right Option and type ò (an @ on an Italian keyboard), then release"
-        expect: "@ is typed; nothing runs"
+      - {action: "voice set to hold; hold right Option, say 'apri la calcolatrice e calcola 1234 per 56', release", expect: "the orb turns red and shows the words while they are spoken; on release the task runs and Calculator shows 69104"}
+      - {action: "hold right Option and type ò (an @ on an Italian keyboard), then release", expect: "@ is typed; nothing runs"}
   - name: "Click to talk"
     steps:
-      - action: "voice set to hold; click the orb once, say 'apri la calcolatrice e calcola 12 per 7', click the orb again"
-        expect: "the first click turns the orb red at once and the bubble's meter moves with the voice; the second click runs the task and Calculator shows 84"
-      - action: "click the orb, say something, click 'Type instead'"
-        expect: "nothing runs; the typing bubble opens"
+      - {action: "voice set to hold; click the orb once, say 'apri la calcolatrice e calcola 12 per 7', click the orb again", expect: "the first click turns the orb red at once and the bubble's meter moves with the voice; the second click runs the task and Calculator shows 84"}
+      - {action: "click the orb, say something, click 'Type instead'", expect: "nothing runs; the typing bubble opens"}
   - name: "Always listening ignores other talk"
     steps:
-      - action: "voice set to always; say 'che bella giornata oggi', pause, then 'myDive, apri la calcolatrice e calcola 12 per 7'"
-        expect: "nothing runs after the first phrase; after the second, the command without myDive shows with a countdown, then runs and Calculator shows 84"
-      - action: "say 'the stocks may dive today, my dive computer said so'"
-        expect: "nothing shows and nothing runs"
+      - {action: "voice set to always; say 'che bella giornata oggi', pause, then 'myDive, apri la calcolatrice e calcola 12 per 7'", expect: "nothing runs after the first phrase; after the second, the command without myDive shows with a countdown, then runs and Calculator shows 84"}
+      - {action: "say 'the stocks may dive today, my dive computer said so'", expect: "nothing shows and nothing runs"}
   - name: "A spoken command can be cancelled"
     steps:
-      - action: "voice set to always; say 'myDive, apri le note', then click the orb (or press Esc, or the kill switch) while the countdown shows"
-        expect: "nothing runs; the orb goes back to listening"
-      - action: "guide mode on in the orb; say 'myDive, apri le note' and let the countdown run"
-        expect: "the guide bubble shows the first step and the ring marks where to click; myDive itself clicks nothing"
+      - {action: "voice set to always; say 'myDive, apri le note', then click the orb (or press Esc, or the kill switch) while the countdown shows", expect: "nothing runs; the orb goes back to listening"}
+      - {action: "guide mode on in the orb; say 'myDive, apri le note' and let the countdown run", expect: "the guide bubble shows the first step and the ring marks where to click; myDive itself clicks nothing"}
   - name: "A typed task closes the microphone"
     steps:
-      - action: "voice set to always; type a task in the orb while myDive is listening"
-        expect: "listening stops without running what it heard; it starts again when the task ends"
+      - {action: "voice set to always; type a task in the orb while myDive is listening", expect: "listening stops without running what it heard; it starts again when the task ends"}
   - name: "A muted microphone is said"
     steps:
-      - action: "voice set to always; set the input volume to zero in System Settings, Sound, and wait 20 seconds"
-        expect: "the orb says the microphone sends only silence and points to the settings"
-      - action: "set the input volume back up and speak"
-        expect: "the warning goes and the orb listens again, the meter moving"
-      - action: "voice set to always in a quiet room, nobody talking, for a minute"
-        expect: "no warning"
+      - {action: "voice set to always; set the input volume to zero in System Settings, Sound, and wait 20 seconds", expect: "the orb says the microphone sends only silence and points to the settings"}
+      - {action: "set the input volume back up and speak", expect: "the warning goes and the orb listens again, the meter moving"}
+      - {action: "voice set to always in a quiet room, nobody talking, for a minute", expect: "no warning"}
+  - name: "A conversation needs the wake word once"
+    steps:
+      - {action: "voice set to always; say 'myDive, apri le note', let it run; when it is done, within 15 seconds say 'scrivi una nota: comprare il latte'", expect: "the second command shows its countdown without myDive and runs; the bubble said the next command needs no myDive"}
+      - {action: "after that run, say 'grazie'; then, 20 seconds later, say 'apri la calcolatrice'", expect: "'grazie' runs nothing and the bubble goes; the last phrase is ignored: no myDive at the start"}

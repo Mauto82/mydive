@@ -14,7 +14,7 @@
 use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,9 @@ pub const SILENCE: Duration = Duration::from_millis(1400);
 pub const WAKE_WORD: &str = "myDive";
 /// How long a "myDive" said alone waits for the command in the next phrase.
 pub const WAKE_WINDOW: Duration = Duration::from_secs(6);
+/// After a spoken command has run, how long the next phrase counts as a command without the wake
+/// word (always mode): a conversation, one command at a time, like talking to someone.
+pub const FOLLOW_UP: Duration = Duration::from_secs(15);
 /// How long the right Option key must be held alone before the microphone opens: Option is also
 /// how @, # and accents are typed.
 pub const HOLD_DELAY: Duration = Duration::from_millis(300);
@@ -142,6 +145,12 @@ pub enum Heard {
         on: bool,
         text: String,
     },
+    /// Always mode, after a spoken command ran: the next phrase within `ms` needs no wake word
+    /// (on), or that time is over, or the user said "thanks" (off).
+    Follow {
+        on: bool,
+        ms: u64,
+    },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
     Error {
@@ -174,6 +183,11 @@ pub struct Ears {
     counting: Mutex<Option<u64>>,
     /// Always-mode listenings in a row that ended soon after they started.
     quick_ends: AtomicU32,
+    /// A spoken command started a run: the next always-mode listening is a conversation
+    /// (FOLLOW_UP). Taken by that listening once the microphone opens.
+    follow: AtomicBool,
+    /// The current listening took a conversation: its command follows the last run.
+    conversing: AtomicBool,
 }
 
 /// The voice log (Logs/org.mydive.desktop/voice.log): what the helper did, so "it does not hear
@@ -211,9 +225,9 @@ fn log_line(log: &mut Option<std::fs::File>, started: Instant, line: &str) {
     }
 }
 
-/// A test audio file (MYDIVE_VOICE_FILE) already gave a command: it does not play again, or
-/// always mode would run that command forever.
-static FILE_SPENT: AtomicBool = AtomicBool::new(false);
+/// How many of the test audio files (MYDIVE_VOICE_FILE, separated by ':') have played. Each plays
+/// in one listening, once: always mode listens again after a command, and would run it forever.
+static FILES_PLAYED: AtomicUsize = AtomicUsize::new(0);
 
 /// How "myDive" comes out of the recognizers, as a first and a second part: "My Dive"
 /// (SpeechTranscriber), "ma Dive" (Italian dictation), "ma i dive" and "Mai dive" (Italian
@@ -303,16 +317,52 @@ pub enum Settled {
     Command(String),
     /// "myDive" alone: the next phrase, if it comes within [`WAKE_WINDOW`], is the command.
     Armed,
+    /// "Thanks", "that's all" while a command was awaited: the conversation is over.
+    End,
     /// Not for myDive: forgotten.
     Forget,
+}
+
+/// Phrases that end a conversation instead of being a command: said whole, nothing after.
+const END_WORDS: &[&str] = &[
+    "basta",
+    "basta così",
+    "basta cosi",
+    "grazie",
+    "grazie mille",
+    "ok grazie",
+    "fine",
+    "stop",
+    "niente",
+    "nient altro",
+    "niente altro",
+    "è tutto",
+    "e tutto",
+    "thanks",
+    "thank you",
+    "ok thanks",
+    "that s all",
+    "that is all",
+    "nothing else",
+    "done",
+];
+
+fn ends_conversation(phrase: &str) -> bool {
+    let w: Vec<String> = words(phrase).into_iter().map(|(w, _)| w).collect();
+    END_WORDS.contains(&w.join(" ").as_str())
 }
 
 /// The wake word over settled phrases (always mode).
 #[derive(Default)]
 pub struct Wake {
     pub word: WakeWord,
-    /// When a bare "myDive" was heard.
+    /// Until when the next phrase is the command: a bare "myDive" (WAKE_WINDOW) or a
+    /// conversation after a spoken command ran (FOLLOW_UP).
     armed: Option<Instant>,
+    /// The armed time is a conversation's, not a bare wake word's.
+    following: bool,
+    /// The phrase being spoken started while armed: it counts even if it settles a little after.
+    spoke_armed: bool,
     /// The phrase being spoken started with the wake word and a command while it was being
     /// heard: the command's first word, and when. The Italian recognizer can drop the wake word
     /// when the phrase settles ("My Dive cerca…" settles as "Cerca…"); the phrase still counts if
@@ -324,6 +374,9 @@ pub struct Wake {
 impl Wake {
     /// Words of the phrase still being spoken.
     pub fn hearing(&mut self, partial: &str) {
+        if self.armed(Instant::now()) && !partial.trim().is_empty() {
+            self.spoke_armed = true;
+        }
         let first = wake_command_for(self.word, partial)
             .and_then(|c| words(&c).into_iter().next().map(|(w, _)| w));
         if let Some(first) = first {
@@ -341,14 +394,19 @@ impl Wake {
             now.saturating_duration_since(seen) <= WAKE_WINDOW
                 && words(phrase).first().is_some_and(|(w, _)| *w == first)
         });
-        let was_armed = self.armed(now) || in_partial;
+        let was_armed = self.armed(now) || in_partial || self.spoke_armed;
         self.armed = None;
+        self.following = false;
+        self.spoke_armed = false;
         if let Some(command) = wake_command_for(self.word, phrase) {
             return Settled::Command(command);
         }
         if wake_end_for(self.word, phrase).is_some() {
-            self.armed = Some(now);
+            self.armed = Some(now + WAKE_WINDOW);
             return Settled::Armed;
+        }
+        if was_armed && ends_conversation(phrase) {
+            return Settled::End;
         }
         match phrase.trim() {
             p if was_armed && !p.is_empty() => Settled::Command(p.to_string()),
@@ -356,10 +414,20 @@ impl Wake {
         }
     }
 
-    /// A bare "myDive" is still waiting for its command.
+    /// A bare "myDive", or a conversation, is still waiting for its command.
     pub fn armed(&self, now: Instant) -> bool {
-        self.armed
-            .is_some_and(|t| now.saturating_duration_since(t) <= WAKE_WINDOW)
+        self.armed.is_some_and(|until| now <= until)
+    }
+
+    /// A spoken command has run: the next phrase within FOLLOW_UP is the command.
+    pub fn follow(&mut self, now: Instant) {
+        self.armed = Some(now + FOLLOW_UP);
+        self.following = true;
+    }
+
+    /// A conversation is waiting for its next command.
+    pub fn following(&self, now: Instant) -> bool {
+        self.following && self.armed(now)
     }
 }
 
@@ -475,12 +543,20 @@ impl Ears {
         if word == WakeWord::Computer {
             cmd.args(["--word", "Computer"]);
         }
-        // Tests in a VM without a microphone: an audio file plays as if spoken, until it has
-        // given a command once.
-        let file = std::env::var("MYDIVE_VOICE_FILE").ok();
-        if file.is_some() && FILE_SPENT.load(Ordering::SeqCst) {
-            return;
-        }
+        // Tests in a VM without a microphone: audio files play as if spoken, one per listening,
+        // each once (a conversation is "myDive, …" in the first and the next command in the
+        // second), then nothing more.
+        let files = std::env::var("MYDIVE_VOICE_FILE").ok();
+        let file = files.as_deref().map(|f| {
+            f.split(':')
+                .nth(FILES_PLAYED.load(Ordering::SeqCst))
+                .map(str::to_string)
+        });
+        let file = match file {
+            Some(None) => return,
+            Some(Some(f)) => Some(f),
+            None => None,
+        };
         if let Some(file) = &file {
             cmd.args(["--file", file]);
         }
@@ -540,6 +616,7 @@ impl Ears {
                 let (sound, lost) = (sound.clone(), lost.clone());
                 std::thread::spawn(move || {
                     let mut armed = false;
+                    let mut following = false;
                     while ears.current() == Some(id) {
                         std::thread::sleep(Duration::from_millis(200));
                         if !opened.load(Ordering::SeqCst)
@@ -579,12 +656,20 @@ impl Ears {
                                     ears.send(id, "flush");
                                 }
                                 drop(c);
-                                // A bare "myDive" that got no command: the bubble goes.
-                                let now_armed = wake.lock().unwrap().armed(Instant::now());
+                                // A bare "myDive" or a conversation that got no command: the
+                                // bubble goes.
+                                let (now_armed, now_following) = {
+                                    let w = wake.lock().unwrap();
+                                    (w.armed(Instant::now()), w.following(Instant::now()))
+                                };
+                                if following && !now_following {
+                                    let _ = app.emit("voice", Heard::Follow { on: false, ms: 0 });
+                                }
                                 if armed && !now_armed {
                                     let _ = app.emit("voice", Heard::Off);
                                 }
                                 armed = now_armed;
+                                following = now_following;
                             }
                         }
                     }
@@ -617,6 +702,19 @@ impl Ears {
                         *sound.lock().unwrap() = Instant::now();
                         opened.store(true, Ordering::SeqCst);
                         let _ = app.emit("voice", Heard::Listening { purpose });
+                        let follow =
+                            purpose == Purpose::Always && ears.follow.swap(false, Ordering::SeqCst);
+                        ears.conversing.store(follow, Ordering::SeqCst);
+                        if follow {
+                            wake.lock().unwrap().follow(Instant::now());
+                            log_line(
+                                &mut log,
+                                started,
+                                "conversation: next command without myDive",
+                            );
+                            let ms = FOLLOW_UP.as_millis() as u64;
+                            let _ = app.emit("voice", Heard::Follow { on: true, ms });
+                        }
                     }
                     ("partial", Purpose::Hold) => {
                         partial = l.text;
@@ -652,6 +750,7 @@ impl Ears {
                         let taken = match &settled {
                             Settled::Command(_) => "command",
                             Settled::Armed => "myDive alone, waiting for the command",
+                            Settled::End => "conversation ended",
                             Settled::Forget => "no myDive at the start: ignored",
                         };
                         log_line(&mut log, started, &format!("settled: {taken}"));
@@ -668,6 +767,10 @@ impl Ears {
                                         text: String::new(),
                                     },
                                 );
+                            }
+                            Settled::End => {
+                                let _ = app.emit("voice", Heard::Follow { on: false, ms: 0 });
+                                let _ = app.emit("voice", Heard::Off);
                             }
                             Settled::Forget => {
                                 let _ = app.emit("voice", Heard::Off);
@@ -778,8 +881,8 @@ impl Ears {
                     .filter(|t| !t.is_empty() && error.is_none()),
                 Purpose::Always => command,
             };
-            if command.is_some() && from_file {
-                FILE_SPENT.store(true, Ordering::SeqCst);
+            if from_file {
+                FILES_PLAYED.fetch_add(1, Ordering::SeqCst);
             }
             match (command, error) {
                 (Some(text), _) => then(&app, text, purpose),
@@ -877,15 +980,28 @@ impl Ears {
     /// countdown (a task started another way, voice turned off, the kill switch).
     pub fn cancel(&self) {
         self.cancel_countdown();
+        self.follow(false);
         if let Some(mut l) = self.now.lock().unwrap().take() {
             let _ = l.child.kill();
             let _ = l.child.wait();
         }
     }
 
-    /// Cancels a spoken command waiting out its countdown.
+    /// Cancels a spoken command waiting out its countdown, and with it the conversation.
     pub fn cancel_countdown(&self) {
         self.counting.lock().unwrap().take();
+        self.follow(false);
+    }
+
+    /// The command just heard was said in a conversation: it follows the last run.
+    pub fn conversing(&self) -> bool {
+        self.conversing.load(Ordering::SeqCst)
+    }
+
+    /// Whether the next always-mode listening is a conversation (FOLLOW_UP): set when a spoken
+    /// command starts its run; anything that cancels voice clears it.
+    pub fn follow(&self, on: bool) {
+        self.follow.store(on, Ordering::SeqCst);
     }
 
     /// Waits `d` for a spoken command to be cancelled. True when it was not: the command runs.
@@ -1507,6 +1623,72 @@ mod tests {
         let late = t + WAKE_WINDOW + Duration::from_secs(1);
         assert!(!wake.armed(late));
         assert_eq!(wake.settle("apri Mail", late), Settled::Forget);
+    }
+
+    #[test]
+    fn a_conversation_takes_the_next_command_without_the_wake_word() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        wake.follow(t);
+        assert!(wake.following(t + Duration::from_secs(5)));
+        assert_eq!(
+            wake.settle("Lo voglio più grande.", t + Duration::from_secs(5)),
+            Settled::Command("Lo voglio più grande.".into())
+        );
+        // One command per listening: the run that follows opens the next conversation.
+        assert_eq!(
+            wake.settle("che bella giornata", t + Duration::from_secs(6)),
+            Settled::Forget
+        );
+
+        // The wake word still works inside a conversation, and is not part of the command.
+        wake.follow(t);
+        assert_eq!(
+            wake.settle("myDive, chiudi tutto", t + Duration::from_secs(2)),
+            Settled::Command("chiudi tutto".into())
+        );
+    }
+
+    #[test]
+    fn a_conversation_ends_with_thanks_or_after_its_time() {
+        let t = Instant::now();
+        let mut wake = Wake::default();
+        for done in ["Grazie!", "basta così", "OK, thanks.", "That's all"] {
+            wake.follow(t);
+            assert_eq!(
+                wake.settle(done, t + Duration::from_secs(3)),
+                Settled::End,
+                "{done}"
+            );
+            assert!(!wake.following(t + Duration::from_secs(3)));
+        }
+        // "Thanks" heard with no conversation going on is just talk.
+        assert_eq!(wake.settle("grazie", t), Settled::Forget);
+        // A thank-you with a command is a command.
+        wake.follow(t);
+        assert_eq!(
+            wake.settle("grazie, adesso apri le note", t + Duration::from_secs(3)),
+            Settled::Command("grazie, adesso apri le note".into())
+        );
+
+        // Silence past FOLLOW_UP: the next phrase needs the wake word again.
+        wake.follow(t);
+        let late = t + FOLLOW_UP + Duration::from_secs(1);
+        assert!(!wake.following(late));
+        assert_eq!(wake.settle("apri Mail", late), Settled::Forget);
+    }
+
+    #[test]
+    fn a_command_begun_in_the_conversation_counts_when_it_settles_after() {
+        let mut wake = Wake::default();
+        // Started speaking inside the window (hearing uses the clock: follow from now).
+        wake.follow(Instant::now());
+        wake.hearing("ordina due");
+        let after = Instant::now() + FOLLOW_UP + Duration::from_secs(2);
+        assert_eq!(
+            wake.settle("ordina due poke", after),
+            Settled::Command("ordina due poke".into())
+        );
     }
 
     #[test]

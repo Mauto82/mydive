@@ -327,6 +327,31 @@ let voiceStatus = false;
  * test or a settings change, never says Muted off). */
 let mutedShown = false;
 const isMuted = (text: string) => text.startsWith("the microphone sends only silence");
+/** A conversation (voice.rs FOLLOW_UP): after a spoken command ran, the next one needs no wake
+ * word for a while. Said under the answer, or in a listening bubble when nothing shows. */
+let following = false;
+let subBeforeFollow = "";
+const followHint = () => t("voice.follow", { word: wakeName });
+function follow(on: boolean) {
+  following = on;
+  const sub = $("say-sub");
+  if (on) {
+    if (say.hidden) {
+      hearing("");
+      subBeforeFollow = "";
+      sub.textContent = followHint();
+    } else {
+      subBeforeFollow = sub.textContent ?? "";
+      sub.textContent = subBeforeFollow ? `${subBeforeFollow} · ${followHint()}` : followHint();
+    }
+    return;
+  }
+  if (!sub.textContent?.includes(followHint())) return;
+  sub.textContent = subBeforeFollow;
+  // Over: an answer kept on screen for the conversation goes, like a done one after a while.
+  if (say.classList.contains("s-done") || say.classList.contains("s-listen")) idle();
+}
+
 function unmute() {
   if (mutedShown && orb.classList.contains("s-block")) idle();
   mutedShown = false;
@@ -349,7 +374,11 @@ onHeard((h) => {
     case "words":
       return hearing(h.text);
     case "countdown":
+      // The conversation's command is taken: the run after it opens the next one.
+      following = false;
       return countdown(h.text, h.ms);
+    case "follow":
+      return follow(h.on);
     case "level":
       // The real input level: the orb's bars and the bubble's meter follow it.
       document.body.style.setProperty("--lvl", String(h.level));
@@ -364,6 +393,7 @@ onHeard((h) => {
       stopCountdown();
       return think(h.text, t("voice.run"));
     case "off":
+      following = false;
       clickTalk = false;
       stopCountdown();
       if (orb.classList.contains("s-listen")) idle();
@@ -539,7 +569,7 @@ onFinished((r) => {
     if (voice === "always") {
       const shown = $("say-text").textContent;
       window.setTimeout(() => {
-        if (!running && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
+        if (!running && !following && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
       }, DONE_SHOWN_MS);
     }
   }

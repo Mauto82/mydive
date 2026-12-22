@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
-use mydive_core::{Event, Guide, Platform, RunLock, RunOptions, RunResult, Screen, run_task};
+use mydive_core::{
+    Event, Guide, Platform, Previous, RunLock, RunOptions, RunResult, Screen, run_task,
+};
 use mydive_macos::{
     MacPlatform, OptionKey, give_keys_to_front_app, permissions as mac_permissions,
     watch_right_option,
@@ -67,6 +69,11 @@ struct AppState {
     guide_next: Arc<AtomicBool>,
     /// The orb's guide toggle (set_guide_mode): a spoken command follows it like a typed one.
     guide_mode: AtomicBool,
+    /// The runs of the voice conversation, oldest first, each task and how it ended: a command
+    /// said in the conversation follows them all (RunOptions previous), so "the result",
+    /// "bigger" or "inside it" mean something however many commands back. A spoken command
+    /// with the wake word starts it afresh.
+    conversation: Mutex<Vec<Previous>>,
 }
 
 /// Asks in a bubble that comes out of the orb: the HUD widens to the left (`confirm-request`),
@@ -334,8 +341,23 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
     }
     let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
     let guide = state.guide_mode.load(Ordering::SeqCst);
-    if let Err(e) = begin_task(app, text, guide) {
-        let _ = app.emit("voice", voice::Heard::Error { text: e });
+    // Said in a conversation: the run follows the one before (voice.rs FOLLOW_UP).
+    let previous = {
+        let mut conversation = state.conversation.lock().unwrap();
+        if purpose == voice::Purpose::Always && state.ears.conversing() {
+            conversation.clone()
+        } else {
+            conversation.clear();
+            Vec::new()
+        }
+    };
+    match begin_task(app, text, guide, previous) {
+        // A conversation: once the run ends, the next phrase needs no wake word (FOLLOW_UP).
+        // Set after begin_task, which cancels voice and with it any conversation.
+        Ok(()) => state.ears.follow(purpose == voice::Purpose::Always),
+        Err(e) => {
+            let _ = app.emit("voice", voice::Heard::Error { text: e });
+        }
     }
 }
 
@@ -651,7 +673,7 @@ fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
 
 #[tauri::command]
 fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
-    begin_task(&app, task, guide.unwrap_or(false))
+    begin_task(&app, task, guide.unwrap_or(false), Vec::new())
 }
 
 /// The orb's guide toggle, so that spoken commands follow it too.
@@ -707,7 +729,12 @@ struct GuideAt {
 /// The guide mark's window, in points.
 const GUIDE_MARK: f64 = 96.0;
 
-fn begin_task(app: &AppHandle, task: String, guide: bool) -> CmdResult<()> {
+fn begin_task(
+    app: &AppHandle,
+    task: String,
+    guide: bool,
+    previous: Vec<Previous>,
+) -> CmdResult<()> {
     let app = app.clone();
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
@@ -800,6 +827,7 @@ fn begin_task(app: &AppHandle, task: String, guide: bool) -> CmdResult<()> {
                     };
                     Guide::new(language, app.state::<AppState>().guide_next.clone())
                 }),
+                previous,
             };
             let emitter = app.clone();
             let mut on_event = move |e: Event| {
@@ -848,6 +876,21 @@ fn begin_task(app: &AppHandle, task: String, guide: bool) -> CmdResult<()> {
                 ..Finished::default()
             },
         };
+        {
+            let mut conversation = state.conversation.lock().unwrap();
+            conversation.push(Previous {
+                task: task.clone(),
+                outcome: if finished.message.is_empty() {
+                    finished.status.clone()
+                } else {
+                    finished.message.clone()
+                },
+            });
+            let over = conversation
+                .len()
+                .saturating_sub(mydive_core::prompts::FOLLOWS_MAX);
+            conversation.drain(..over);
+        }
         drop(_desktop);
         guide_mark(&app, None, "", 0);
         state.running.store(false, Ordering::SeqCst);
@@ -1209,6 +1252,7 @@ pub fn run() {
                 stop: Arc::new(AtomicBool::new(false)),
                 guide_next: Arc::new(AtomicBool::new(false)),
                 guide_mode: AtomicBool::new(false),
+                conversation: Mutex::new(Vec::new()),
                 running: AtomicBool::new(false),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
                 ears: Arc::new(voice::Ears::default()),
