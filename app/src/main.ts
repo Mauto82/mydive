@@ -502,6 +502,7 @@ async function relanguage() {
 
 // --- microphone ------------------------------------------------------------------
 let micsLoaded = false;
+let micsFailed = false;
 /** The system's inputs in the select; the saved one stays chosen, marked when unplugged. */
 async function loadMics() {
   const select = field("mic") as HTMLSelectElement;
@@ -513,8 +514,15 @@ async function loadMics() {
     const said_ = $("mic-said");
     said_.className = "bad";
     said_.textContent = said(String(e));
+    micsFailed = true;
     return;
   }
+  // It answers again: the message goes, unless a test has put its own there since.
+  if (micsFailed && !testing) {
+    $("mic-said").className = "";
+    $("mic-said").textContent = t("set.micTestWhy");
+  }
+  micsFailed = false;
   const chosen = micsLoaded ? select.value : settings.mic;
   const system = mics.find((m) => m.default);
   $("mic-system").textContent = system ? t("set.micSystemNamed", { name: system.name }) : t("set.micSystem");

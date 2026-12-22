@@ -163,6 +163,9 @@ struct Line {
     kind: String,
     #[serde(default)]
     text: String,
+    /// The characters of a final phrase where a word starts after a pause.
+    #[serde(default)]
+    pauses: Vec<usize>,
 }
 
 struct Listening {
@@ -353,7 +356,7 @@ fn ends_conversation(phrase: &str) -> bool {
 }
 
 /// The wake word over settled phrases (always mode).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Wake {
     pub word: WakeWord,
     /// Until when the next phrase is the command: a bare "myDive" (WAKE_WINDOW) or a
@@ -387,6 +390,19 @@ impl Wake {
     /// The words being spoken started with the wake word and a command.
     pub fn heard_wake(&self) -> bool {
         self.in_partial.is_some()
+    }
+
+    /// The part of a settled phrase to look at: from the wake word, when it was said after a pause
+    /// (`pauses`, in characters) and other talk came before it in the same phrase; else all of it.
+    pub fn after_pause<'a>(&self, phrase: &'a str, pauses: &[usize], now: Instant) -> &'a str {
+        if self.armed(now) || self.spoke_armed || wake_end_for(self.word, phrase).is_some() {
+            return phrase;
+        }
+        pauses
+            .iter()
+            .filter_map(|n| phrase.char_indices().nth(*n).map(|(i, _)| &phrase[i..]))
+            .find(|rest| wake_end_for(self.word, rest).is_some())
+            .unwrap_or(phrase)
     }
 
     pub fn settle(&mut self, phrase: &str, now: Instant) -> Settled {
@@ -745,14 +761,21 @@ impl Ears {
                         }
                     }
                     ("final", Purpose::Always) => {
-                        let settled = wake.lock().unwrap().settle(&l.text, Instant::now());
+                        let settled = {
+                            let mut w = wake.lock().unwrap();
+                            let now = Instant::now();
+                            let phrase = w.after_pause(&l.text, &l.pauses, now);
+                            w.settle(phrase, now)
+                        };
                         // How each phrase was taken, never its words: "heard, not for myDive" and
                         // "not heard" look alike to the user.
                         let taken = match &settled {
                             Settled::Command(_) => "command",
                             Settled::Armed => "myDive alone, waiting for the command",
                             Settled::End => "conversation ended",
-                            Settled::Forget => "no myDive at the start: ignored",
+                            Settled::Forget => {
+                                "no wake word at the start or after a pause: ignored"
+                            }
                         };
                         log_line(&mut log, started, &format!("settled: {taken}"));
                         match settled {
@@ -1066,7 +1089,7 @@ fn mic_args(mic: &str, gain: u32) -> Vec<String> {
     args
 }
 
-/// An input the system has, as the helper lists it.
+/// An input the system has.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mic {
     pub uid: String,
@@ -1075,49 +1098,62 @@ pub struct Mic {
 }
 
 /// How long listing the inputs may take. CoreAudio can hang when the system's audio service
-/// (coreaudiod) is stuck: the helper then never answers (2026-12-20, the developer's Mac).
-pub const LIST_LIMIT: Duration = Duration::from_secs(3);
+/// (coreaudiod) is stuck: it then never answers (2026-12-20, the developer's Mac). While a
+/// microphone opens it answers late, up to about 5 s: with 3 s here a working one was called stuck
+/// at every start (experiments section 59).
+pub const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// What the user is told then; i18n.ts translates it.
 pub const AUDIO_STUCK: &str = "the Mac's audio service (coreaudiod) does not answer";
 
-/// The system's inputs, the one it uses now marked default. Never waits past LIST_LIMIT.
-pub fn list_mics() -> Result<Vec<Mic>, String> {
-    let path = helper_path().ok_or("the voice helper (mydive-listen) is missing from the app")?;
-    let mut child = Command::new(path)
-        .arg("--list-devices")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not list the microphones: {e}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or("could not list the microphones")?;
-    let reader = std::thread::spawn(move || {
-        BufReader::new(stdout)
-            .lines()
-            .map_while(Result::ok)
-            .filter_map(|l| serde_json::from_str::<Mic>(&l).ok())
-            .collect::<Vec<_>>()
-    });
+/// The system's inputs, the one it uses now marked default. Never waits past LIST_LIMIT: a listing
+/// that hangs keeps its thread, and no other starts until it is back.
+pub fn list_mics(app: &AppHandle) -> Result<Vec<Mic>, String> {
+    static LISTING: AtomicBool = AtomicBool::new(false);
     let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < LIST_LIMIT => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(AUDIO_STUCK.into());
-            }
-        }
+    let found = within(LIST_LIMIT, &LISTING, mydive_macos::audio_inputs);
+    let took = started.elapsed().as_millis();
+    let mut log = voice_log(app);
+    match &found {
+        Some(mics) => log_line(
+            &mut log,
+            started,
+            &format!("microphones listed: {} in {took} ms", mics.len()),
+        ),
+        None => log_line(&mut log, started, "microphones not listed: no answer"),
     }
-    reader
-        .join()
-        .map_err(|_| "could not list the microphones".to_string())
+    let mics = found.ok_or(AUDIO_STUCK)?;
+    Ok(mics
+        .into_iter()
+        .map(|m| Mic {
+            uid: m.uid,
+            name: m.name,
+            default: m.default,
+        })
+        .collect())
+}
+
+/// What `work` gives, if it answers within `limit`. One at a time (`busy`): a call waits for the
+/// one before it, inside the same limit.
+fn within<T: Send + 'static>(
+    limit: Duration,
+    busy: &'static AtomicBool,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let started = Instant::now();
+    while busy.swap(true, Ordering::SeqCst) {
+        if started.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let done = work();
+        busy.store(false, Ordering::SeqCst);
+        let _ = tx.send(done);
+    });
+    rx.recv_timeout(limit.saturating_sub(started.elapsed()))
+        .ok()
 }
 
 /// What the settings window's microphone test is told ("mic-test").
@@ -1349,6 +1385,73 @@ pub fn mode(app: &AppHandle) -> (Voice, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hung_listing_ends_at_the_limit_and_does_not_pile_up() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let limit = Duration::from_millis(150);
+        assert_eq!(within(limit, &BUSY, || 7), Some(7));
+        let hang = || std::thread::sleep(Duration::from_millis(600));
+        let t = Instant::now();
+        assert_eq!(within(limit, &BUSY, hang), None);
+        // The next one does not start while the first hangs.
+        assert_eq!(within(limit, &BUSY, || ()), None);
+        assert!(
+            t.elapsed() < Duration::from_millis(550),
+            "{:?}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(within(limit, &BUSY, || 8), Some(8));
+    }
+
+    #[test]
+    fn the_wake_word_counts_after_a_pause_inside_a_phrase() {
+        let now = Instant::now();
+        let computer = Wake {
+            word: WakeWord::Computer,
+            ..Wake::default()
+        };
+        // Characters, not bytes: "è" is two bytes.
+        let talk = "la pizza è buona computer apri le note";
+        let at = "la pizza è buona ".chars().count();
+        let settle = |w: &Wake, text: &str, pauses: &[usize]| {
+            let mut w = w.clone();
+            let part = w.after_pause(text, pauses, now).to_string();
+            w.settle(&part, now)
+        };
+        assert_eq!(
+            settle(&computer, talk, &[3, at]),
+            Settled::Command("apri le note".into())
+        );
+        // No pause before it: someone talking about a computer.
+        assert_eq!(settle(&computer, talk, &[]), Settled::Forget);
+        assert_eq!(settle(&computer, talk, &[3, 999]), Settled::Forget);
+        // Alone after the pause: the next phrase is the command.
+        assert_eq!(
+            settle(&computer, "la pizza è buona computer", &[at]),
+            Settled::Armed
+        );
+        // Said at the start, a later pause changes nothing.
+        let two = "computer scrivi una nota computer nuovo";
+        assert_eq!(
+            settle(&computer, two, &["computer scrivi una nota ".len()]),
+            Settled::Command("scrivi una nota computer nuovo".into())
+        );
+        // In a conversation the whole phrase is the command.
+        let mut following = computer.clone();
+        following.follow(now);
+        assert_eq!(
+            settle(&following, talk, &[at]),
+            Settled::Command(talk.into())
+        );
+        // The default wake word, as the recognizers write it.
+        let mine = Wake::default();
+        assert_eq!(
+            settle(&mine, "che bella giornata ma dive apri le note", &[19]),
+            Settled::Command("apri le note".into())
+        );
+    }
 
     #[test]
     fn the_command_is_what_follows_the_wake_word() {

@@ -4,7 +4,8 @@
 //
 //   {"kind":"ready"}                    the microphone is open
 //   {"kind":"partial","text":"..."}     words heard so far in the current phrase (may change)
-//   {"kind":"final","text":"..."}       a phrase, settled
+//   {"kind":"final","text":"...","pauses":[12]}  a phrase, settled, and at which characters a word
+//                                       starts after a pause (PAUSE)
 //   {"kind":"engine","text":"..."}      which recognizer runs ("speech it_IT", "dictation it_IT")
 //   {"kind":"status","text":"..."}      something to tell the user meanwhile (a model download)
 //   {"kind":"level","text":"0.42"}      how loud the input is, 0 to 1, about 12 times a second
@@ -19,7 +20,6 @@
 //
 //   mydive-listen [--locale it_IT] [--word myDive]... [--file clip.wav]
 //                 [--device <CoreAudio UID>] [--gain 1.5] [--engine speech|dictation]
-//   mydive-listen --list-devices        one {"kind":"device","uid","name","default"} per input
 //
 // --device picks an input instead of the system's (gone: the system's, said in a stage line);
 // --gain multiplies the samples before the meter and the recognizer, for a quiet microphone,
@@ -33,9 +33,10 @@ import Speech
 /// Lines come from the audio thread (levels) and from the recognizer's task: one at a time.
 let printing = NSLock()
 
-func emit(_ kind: String, _ text: String? = nil) {
-    var obj: [String: String] = ["kind": kind]
+func emit(_ kind: String, _ text: String? = nil, pauses: [Int] = []) {
+    var obj: [String: Any] = ["kind": kind]
     if let text { obj["text"] = text }
+    if !pauses.isEmpty { obj["pauses"] = pauses }
     if let data = try? JSONSerialization.data(withJSONObject: obj),
        let line = String(data: data, encoding: .utf8) {
         printing.lock()
@@ -97,19 +98,6 @@ func defaultInput() -> AudioObjectID {
     var size = UInt32(MemoryLayout<AudioObjectID>.size)
     _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
     return id
-}
-
-func listDevices() {
-    let def = defaultInput()
-    for id in inputDevices() {
-        let obj: [String: Any] = ["kind": "device", "uid": stringProperty(id, kAudioDevicePropertyDeviceUID),
-                                  "name": stringProperty(id, kAudioObjectPropertyName), "default": id == def]
-        if let data = try? JSONSerialization.data(withJSONObject: obj),
-           let line = String(data: data, encoding: .utf8) {
-            print(line)
-        }
-    }
-    fflush(stdout)
 }
 
 func sampleRate(_ id: AudioObjectID) -> Double {
@@ -323,7 +311,6 @@ while let a = args.next() {
     case "--device": deviceUID = args.next() ?? ""
     case "--engine": engine = args.next() ?? ""
     case "--gain": gain = min(max(Float(args.next() ?? "") ?? 1, 0.1), 8)
-    case "--list-devices": listDevices(); exit(0)
     default: fail("unknown argument \(a)")
     }
 }
@@ -387,6 +374,47 @@ final class Commands: @unchecked Sendable {
 let commands = Commands()
 commands.start()
 
+/// How long the sound drops for a pause between words: longer than a comma, shorter than the
+/// app's SILENCE, which ends the phrase.
+let PAUSE = 0.5
+
+/// Where the sound pauses, in seconds of the audio given to the recognizer. Measured on the sound:
+/// the recognizer's word times leave no gaps, a pause is counted in the word after it.
+final class Pauses: @unchecked Sendable {
+    private let lock = NSLock()
+    private var now = 0.0
+    /// The voice's level, in dBFS: it falls slowly, so one loud noise does not make the rest quiet.
+    private var voice: Float = -50
+    private var quietSince: Double?
+    private var spans: [(from: Double, to: Double)] = []
+
+    func heard(_ db: Float, for seconds: Double) {
+        lock.withLock {
+            let start = now
+            now += seconds
+            voice = max(db, voice - 3 * Float(seconds), -50)
+            if db < voice - 20 {
+                if quietSince == nil { quietSince = start }
+                return
+            }
+            if let q = quietSince, start - q >= PAUSE {
+                spans.append((q, start))
+                if spans.count > 200 { spans.removeFirst(100) }
+            }
+            quietSince = nil
+        }
+    }
+
+    /// Nobody is speaking now.
+    var quiet: Bool { lock.withLock { quietSince.map { now - $0 >= 0.25 } ?? false } }
+
+    /// The sound paused after `from` and before `to`.
+    func between(_ from: Double, _ to: Double) -> Bool {
+        lock.withLock { spans.contains { $0.from >= from && $0.to <= to } }
+    }
+}
+let pauses = Pauses()
+
 /// Converts whatever the source gives into the format the transcriber wants.
 final class Feeder {
     let target: AVAudioFormat
@@ -403,19 +431,20 @@ final class Feeder {
     /// How loud the input is, from -60 dBFS (0) to 0 dBFS (1): the HUD shows it, so the user
     /// sees whether the microphone hears them.
     func meter(_ buffer: AVAudioPCMBuffer) {
-        guard Date().timeIntervalSince(lastLevel) >= 0.08,
-              let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-        lastLevel = Date()
+        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
         var sum: Float = 0
         for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
         let rms = (sum / Float(buffer.frameLength)).squareRoot()
+        let db = 20 * log10(max(rms, 1e-7))
+        pauses.heard(db, for: Double(buffer.frameLength) / buffer.format.sampleRate)
+        guard Date().timeIntervalSince(lastLevel) >= 0.08 else { return }
+        lastLevel = Date()
         // Below -120 dBFS no microphone hears a room, however quiet: it is muted or at zero.
         // Every channel: an interface may carry the microphone on another one than the first.
         if isDigitalSilence(buffer) {
             emit("silent")
             return
         }
-        let db = 20 * log10(max(rms, 1e-7))
         emit("level", String(format: "%.2f", min(max((db + 60) / 60, 0), 1)))
     }
 
@@ -490,11 +519,13 @@ if engine != "dictation", SpeechTranscriber.isAvailable,
         locale: l,
         transcriptionOptions: [],
         reportingOptions: [.volatileResults],
-        attributeOptions: []
+        attributeOptions: [.audioTimeRange]
     )
 } else if let l = await DictationTranscriber.supportedLocale(equivalentTo: wanted) {
     locale = l
-    module = DictationTranscriber(locale: l, preset: .progressiveShortDictation)
+    var preset = DictationTranscriber.Preset.progressiveShortDictation
+    preset.attributeOptions.insert(.audioTimeRange)
+    module = DictationTranscriber(locale: l, preset: preset)
 } else {
     fail("Speech recognition does not support \(wanted.identifier) on this Mac.")
 }
@@ -528,9 +559,59 @@ guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith:
 let (stream, sink) = AsyncStream<AnalyzerInput>.makeStream()
 let feeder = Feeder(target: format, sink: sink)
 
+/// The results so far: how many, and where the last recognized word ends in the audio.
+final class Spoken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var results = 0
+    private var end: CMTime?
+    func heard(_ text: AttributedString) {
+        let e = text.runs.compactMap { $0.audioTimeRange?.end }.max()
+        lock.withLock {
+            results += 1
+            if let e { end = e }
+        }
+    }
+    var state: (results: Int, end: CMTime?) { lock.withLock { (results, end) } }
+}
+let spoken = Spoken()
+
+/// The characters of a phrase (its spaces at the start not counted) where a word starts after a
+/// pause.
+func pausesIn(_ text: AttributedString) -> [Int] {
+    var found: [Int] = []
+    var at = 0
+    var previous: Double?
+    for run in text.runs {
+        let part = String(text[run.range].characters)
+        if let time = run.audioTimeRange, let word = part.firstIndex(where: \.isLetter) {
+            if let previous, pauses.between(previous, time.end.seconds) {
+                found.append(at + part[..<word].unicodeScalars.count)
+            }
+            previous = time.start.seconds
+        }
+        at += part.unicodeScalars.count
+    }
+    let spaces = String(text.characters).prefix(while: \.isWhitespace).unicodeScalars.count
+    return found.map { $0 - spaces }
+}
+
 func say(_ text: AttributedString, final: Bool) {
+    spoken.heard(text)
     let t = String(text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-    if !t.isEmpty { emit(final ? "final" : "partial", t) }
+    if !t.isEmpty { emit(final ? "final" : "partial", t, pauses: final ? pausesIn(text) : []) }
+}
+
+/// Settles the phrase so far. Not while someone is speaking: a word being spoken has no result
+/// yet, and settling lost it, so "Computer, apri le note" a moment after other talk came out as
+/// "apri le note" (experiments section 58). It waits for the pause, or for a new word, and then
+/// the phrase goes on; in steady noise it waits a second at most.
+func flush() async {
+    let before = spoken.state.results
+    for _ in 0..<20 where !pauses.quiet {
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        if spoken.state.results != before { return }
+    }
+    try? await analyzer.finalize(through: spoken.state.end)
 }
 let results = Task {
     do {
@@ -544,7 +625,7 @@ let results = Task {
     }
 }
 do { try await analyzer.start(inputSequence: stream) } catch { fail("Speech recognition did not start: \(error.localizedDescription)") }
-commands.onFlush = { Task { try? await analyzer.finalize(through: nil) } }
+commands.onFlush = { Task { await flush() } }
 
 if let file {
     // Tests: the file plays at its own pace, as if spoken. Then listening waits for "stop", or

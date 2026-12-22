@@ -36,6 +36,8 @@ use objc2_app_kit::{
 
 mod ax;
 mod desktops;
+mod inputs;
+pub use inputs::{Input, audio_inputs};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
