@@ -50,6 +50,12 @@ enum Cmd {
         #[arg(long)]
         save: Option<PathBuf>,
     },
+    /// Print the front app's controls as the model reads them next to a screenshot.
+    Controls {
+        /// Keep this app out too (repeatable), as run and mcp do.
+        #[arg(long = "hide-app", value_name = "APP")]
+        hide_apps: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -119,6 +125,10 @@ struct RunArgs {
     /// bar).
     #[arg(long, default_value = "all")]
     displays: DisplayMode,
+    /// Screenshots only: no list of the front app's controls, and no press, set_value or menu
+    /// (to compare runs with and without it).
+    #[arg(long)]
+    no_controls: bool,
     /// Save screenshots, steps.jsonl and result.json here.
     #[arg(long)]
     log_dir: Option<PathBuf>,
@@ -184,6 +194,7 @@ fn main() -> ExitCode {
             hide_apps,
             save,
         } => doctor(&ollama_host, &hide_apps, save.as_deref()).map(|_| true),
+        Cmd::Controls { hide_apps } => controls(&hide_apps),
     };
     match out {
         Ok(true) => ExitCode::SUCCESS,
@@ -258,7 +269,8 @@ fn run(a: RunArgs) -> Result<bool> {
         Arc::new(MacPlatform::new().hiding(&hidden_apps(&a.hide_apps)));
     let screen = Screen::new(platform.clone(), a.max_edge)?
         .with_format(a.image_format)
-        .with_displays(a.displays);
+        .with_displays(a.displays)
+        .with_controls(!a.no_controls);
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     ctrlc::set_handler(move || {
@@ -509,10 +521,39 @@ fn mcp(a: McpArgs) -> Result<()> {
         },
         confirm
     );
-    tokio::runtime::Builder::new_multi_thread()
+    // The server runs on its own thread; the main thread keeps the run loop turning, so the
+    // active app the guards read stays current (NSWorkspace updates it only through that loop).
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
-        .build()?
-        .block_on(server.serve_stdio())
+        .build()?;
+    let serving = std::thread::spawn(move || runtime.block_on(server.serve_stdio()));
+    mydive_macos::run_main_loop_until(|| serving.is_finished());
+    serving
+        .join()
+        .map_err(|_| anyhow::anyhow!("the MCP server thread panicked"))?
+}
+
+fn controls(hide_apps: &[String]) -> Result<bool> {
+    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&hidden_apps(hide_apps)));
+    let screen = Screen::new(platform.clone(), 1280)?;
+    let t0 = Instant::now();
+    let Some(view) = platform.ui_view() else {
+        println!(
+            "no controls readable (no front window, no Accessibility permission, or an app kept out of view)"
+        );
+        return Ok(false);
+    };
+    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "{}",
+        mydive_core::ui::render(&view, &|x, y| screen.to_model(x, y))
+    );
+    eprintln!(
+        "{} controls (+{} not listed) read in {ms:.0} ms",
+        view.controls.len(),
+        view.more
+    );
+    Ok(true)
 }
 
 fn short(s: &str, n: usize) -> String {

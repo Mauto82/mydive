@@ -99,6 +99,9 @@ pub struct Shot {
     /// Text to read with the image: which displays it shows and where the mouse is (several
     /// displays only).
     pub note: Option<String>,
+    /// The front app's controls as the model reads them ([`crate::ui::render`]), read right after
+    /// the image so their numbers and positions match it. Only the latest one is worth sending.
+    pub controls: Option<String>,
 }
 
 impl std::fmt::Debug for Shot {
@@ -129,6 +132,8 @@ pub struct Screen {
     max_long_edge: u32,
     mode: DisplayMode,
     pub format: ImageFormat,
+    /// Read the front app's controls with every screenshot.
+    controls: bool,
     geo: Mutex<Geometry>,
 }
 
@@ -141,8 +146,15 @@ impl Screen {
             max_long_edge,
             mode: DisplayMode::All,
             format: ImageFormat::Png,
+            controls: false,
             geo: Mutex::new(geo),
         })
+    }
+
+    /// Every screenshot carries the front app's controls, when the platform can read them.
+    pub fn with_controls(mut self, on: bool) -> Self {
+        self.controls = on;
+        self
     }
 
     pub fn with_format(mut self, format: ImageFormat) -> Self {
@@ -255,14 +267,22 @@ impl Screen {
     fn finish(&self, geo: Geometry, img: RgbImage, t0: Instant) -> Result<Shot> {
         let note = self.note(&geo);
         let (width, height) = geo.model;
+        let data = Arc::new(encode(&img, self.format)?);
+        let capture_ms = ms(t0);
+        let controls = self
+            .controls
+            .then(|| self.platform.ui_view())
+            .flatten()
+            .map(|view| crate::ui::render(&view, &|x, y| to_model(&geo, x, y)));
         *self.geo.lock().unwrap() = geo;
         Ok(Shot {
-            data: Arc::new(encode(&img, self.format)?),
+            data,
             format: self.format,
             width,
             height,
-            capture_ms: ms(t0),
+            capture_ms,
             note,
+            controls,
         })
     }
 
@@ -336,6 +356,7 @@ impl Screen {
             height: h,
             capture_ms: ms(t0),
             note: None,
+            controls: None,
         })
     }
 }

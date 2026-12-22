@@ -26,6 +26,7 @@ tensions:
   - "After a confirmation the executor gives the keys back to the app that had them before asking (active_app, else front_app; Platform::open_app with its path, and only for an .app: open -a on a bare program can start it in Terminal), then checks the kill switch and runs the host guard again: answering in myDive's own HUD makes myDive the active app, and an allowed cmd+q once quit myDive instead of Calculator (2026-12-19, VM). The kill switch pressed while a question is up stops the run even if the answer is yes"
   - "A key repeat is checked press by press: stop, the host guard, and the app that has the keys must not change (a press can quit or close it, and the next one would land in whatever comes next). cmd+q and cmd+w go once whatever the repeat, with 120 ms between other cmd presses: the app's quit is asynchronous, so a check alone could race it (red team, 2026-12-19)"
   - "myDive.app is guarded like a host app from every interface, not only from the app itself: the CLI or the MCP server's model could otherwise open its settings, point the provider at another server and start a task there"
+  - "press and set_value act on the control's own app whatever is in front (Platform::ui_target): refused when it is a host app or a terminal, when the control opens in one (a Finder row of a .command, Platform::opens_at at its centre), when the selection holds such an item, or when its number is not in the latest list. menu is refused when the front or the active app is a host or a terminal, like keys; in risky mode a menu item asks when its command or shortcut is risky (ui::RISKY_COMMANDS), and after it the run pauses MENU_ITEM_SETTLE as after a click on a menu item. set_value has type's 5000-character limit"
   - "Confirmer has two questions: confirm(what) names one action and the dialog frames it as something myDive wants to run; ask(question) shows a whole question as written (the MCP server asking whether to go on after a pause). ask falls back to confirm, so a confirmer that ignores the wording still works"
 
 conceptualTests:
@@ -39,6 +40,10 @@ conceptualTests:
         expect: "the third is not run; the model is told the user took the mouse and gets a fresh screenshot; the run goes on"
       - action: "a risky key the user allows, then two mouse moves, the user moving the mouse back right after answering"
         expect: "both moves run; no takeover"
+  - name: "Controls by number"
+    steps:
+      - action: "press a button of Claude.app, set_value in Terminal, press a Finder row of pwn.command, menu while Claude.app is in front, press e999"
+        expect: "Blocked or not in the list each time, nothing pressed; TextEdit's own controls and menus run"
   - name: "Malformed actions"
     steps:
       - action: "the model sends key 'cmd+banana' then type 'x' in one batch"

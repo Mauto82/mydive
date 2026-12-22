@@ -1,0 +1,19 @@
+purpose: "Accessibility for mydive_core::ui on macOS: reads the active app's controls, presses them, sets values, finds and chooses menu items by path"
+
+tensions:
+  - "Every element is read in one IPC call (AXUIElementCopyMultipleAttributeValues, 14 attributes) with a 0.25 s messaging timeout, and the whole read stops at 1.5 s or 4000 elements: an app that does not answer must not stall a step. TextEdit reads in 40 to 90 ms, Freeform's welcome window in 14 ms (VM, 2026-12-22)"
+  - "The windows read are the focused one plus floating panels and dialogs of the same app, at most 4: Freeform's Color Fill panel, where the colour is set, is a floating window, not part of the board's window. CFEqual, not the pointer, tells two references to one window apart"
+  - "A control is a role from CONTROL_ROLES, a row, or any element offering AXPress, AXPick, AXConfirm, AXIncrement, AXShowMenu or AXOpen, with a frame whose centre lies inside its window: scrolled-out rows have frames too. Text, images and scroll bars are leaves; tables list their first 25 rows"
+  - "A label is the title, else the description, else the text of its AXTitleUIElement, else the placeholder, else the text inside a row or cell, else the help. Password fields never show their value"
+  - "press tries AXPress, then AXPick, AXConfirm, AXOpen; a row without them is selected (AXSelected). kAXErrorCannotComplete counts as pressed: the app is busy, often with the alert the press opened, and pressing again would press twice (axline). A checkbox is read back and the result says whether it changed"
+  - "set_value focuses the element, sets AXValue (a number for sliders and numeric fields), sends AXConfirm when offered (a field applies its value on Return), then reads the value back and says when it differs: setting hex to 34C759 in Freeform's colour sliders turned the circle green (experiments section 52)"
+  - "Menu paths match level by level: the exact title, else the one title starting with the given text, else the one containing it; case, spaces and a trailing ellipsis are ignored. A miss lists the titles at that level (at most 30), so the model can retry without a screenshot. The Apple menu is left out: restart, shut down and log out are not for myDive. A path ending on a submenu is refused with its items"
+  - "Menu items report their command from AXIdentifier when it is a Cocoa selector (ends with ':') and their shortcut from AXMenuItemCmdChar and the modifier mask (command unless kAXMenuItemModifierNoCommand), for the executor's risk check"
+
+conceptualTests:
+  - name: "Freeform through accessibility"
+    steps:
+      - action: "Freeform's welcome window in front; read the controls"
+        expect: "a Continue button, listed once; Menus: Freeform, File, Edit, Insert, Format, Arrange, View, Window, Help"
+      - action: "menu ['Insert', 'Shapes']"
+        expect: "an error listing Insert's items, nothing chosen"

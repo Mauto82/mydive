@@ -254,21 +254,25 @@ mod tests {
                 role: Role::System,
                 text: "rules".into(),
                 image: None,
+                controls_at: None,
             },
             Msg {
                 role: Role::User,
                 text: "task".into(),
                 image: None,
+                controls_at: None,
             },
             Msg {
                 role: Role::User,
                 text: "more".into(),
                 image: None,
+                controls_at: None,
             },
             Msg {
                 role: Role::Assistant,
                 text: "{}".into(),
                 image: None,
+                controls_at: None,
             },
         ];
         let b = body(

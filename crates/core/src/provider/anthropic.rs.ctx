@@ -1,7 +1,7 @@
 purpose: "Claude through Anthropic's Messages API with the user's API key, speaking the same JSON protocol as every other provider"
 
 tensions:
-  - "Not Claude's native computer-use tool: the JSON protocol (json_protocol.rs) keeps one agent loop, one action type and one set of guards for every vendor. The reply is constrained with output_config.format (structured outputs), which needs additionalProperties false on every object, so the shared schema is closed here, not in json_protocol"
+  - "Not Claude's native computer-use tool: the JSON protocol (json_protocol.rs) keeps one agent loop, one action type and one set of guards for every vendor. The reply is constrained with output_config.format (structured outputs), which needs additionalProperties false on every object, so the shared schema is closed here, not in json_protocol. The controls list rides in the user message text like every other provider's; only the latest one is kept"
   - "No temperature: API version 2026-10-21 refuses sampling parameters on every model, so the protocol's retry at 0.3 is not sent; the retry still drops the bad replies"
   - "Thinking cannot be turned off on claude-opus-5-5, the default model; effort is set to medium explicitly and max_tokens is 16000 because thinking counts against it. Only text blocks are the reply; thinking and fallback blocks are left out"
   - "fallbacks default with the server-side-fallback beta: when a safety classifier declines, the API runs the request again on another model instead of stopping the run. A decline that stands is stop_reason refusal and ends the run as Refusal"

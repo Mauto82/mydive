@@ -9,9 +9,10 @@ use anyhow::Result;
 use image::RgbaImage;
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
 use mydive_core::executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
-use mydive_core::platform::{Display, Platform, WindowSig};
+use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
+use mydive_core::ui::{Control, MenuItem, UiView};
 use mydive_core::{AtLimit, Event, Guide, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
@@ -35,6 +36,10 @@ struct Fake {
     /// The screen changes from this capture on (the user did something), then stays still.
     changes_at: Option<usize>,
     captures: Mutex<usize>,
+    /// The front app's controls through accessibility: (number, owning app, label, centre).
+    controls: Vec<(u32, &'static str, &'static str, (f64, f64))>,
+    /// Every menu item's command (a Cocoa selector) and shortcut.
+    menu_command: Option<(&'static str, &'static str)>,
 }
 
 impl Fake {
@@ -170,6 +175,64 @@ impl Platform for Fake {
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
         Err(vec![])
     }
+    fn opens_at(&self, x: f64, _: f64) -> Option<String> {
+        // A Finder row of a .command, at x 900.
+        (x == 900.0).then(|| "/System/Applications/Utilities/Terminal.app".into())
+    }
+    fn ui_view(&self) -> Option<UiView> {
+        if self.controls.is_empty() {
+            return None;
+        }
+        self.log("ui_view".into());
+        Some(UiView {
+            app: "TextEdit".into(),
+            window: "notes.txt".into(),
+            controls: self
+                .controls
+                .iter()
+                .map(|(id, _, label, center)| Control {
+                    id: *id,
+                    role: "button".into(),
+                    label: label.to_string(),
+                    value: None,
+                    states: Vec::new(),
+                    center: Some(*center),
+                })
+                .collect(),
+            menus: vec!["File".into(), "Edit".into()],
+            more: 0,
+        })
+    }
+    fn ui_target(&self, id: u32) -> Option<UiTarget> {
+        let (_, app, label, center) = self.controls.iter().find(|c| c.0 == id)?;
+        Some(UiTarget {
+            app: Some(app.to_string()),
+            center: Some(*center),
+            role: "button".into(),
+            label: label.to_string(),
+        })
+    }
+    fn ui_press(&self, id: u32) -> Result<String> {
+        self.log(format!("press e{id}"));
+        Ok(format!("pressed e{id}"))
+    }
+    fn ui_set_value(&self, id: u32, text: &str) -> Result<String> {
+        self.log(format!("set e{id} {text}"));
+        Ok(format!("set e{id}"))
+    }
+    fn ui_menu_item(&self, path: &[String]) -> Result<MenuItem> {
+        let (command, shortcut) = self.menu_command.unwrap_or(("", ""));
+        Ok(MenuItem {
+            path: path.to_vec(),
+            command: Some(command.to_string()).filter(|c| !c.is_empty()),
+            shortcut: Some(shortcut.to_string()).filter(|c| !c.is_empty()),
+            enabled: true,
+        })
+    }
+    fn ui_press_menu(&self, path: &[String]) -> Result<String> {
+        self.log(format!("menu {}", path.join(" > ")));
+        Ok(format!("chose {}", path.join(" > ")))
+    }
 }
 
 /// Plays back decisions; records what the loop sent it.
@@ -209,12 +272,16 @@ impl Provider for Script {
     }
     fn start(&mut self, task: &str, _: Option<&str>, shot: &Shot) -> Result<Decision> {
         self.seen.lock().unwrap().push(format!(
-            "start {task} {}x{}{}",
+            "start {task} {}x{}{}{}",
             shot.width,
             shot.height,
             shot.note
                 .as_ref()
                 .map(|n| format!(" note: {n}"))
+                .unwrap_or_default(),
+            shot.controls
+                .as_ref()
+                .map(|c| format!(" controls: {c}"))
                 .unwrap_or_default()
         ));
         Ok(self.decisions.remove(0))
@@ -224,10 +291,15 @@ impl Provider for Script {
             .iter()
             .map(|r| format!("{}:{}:{}", r.id, r.ok, r.text))
             .collect();
-        self.seen
-            .lock()
-            .unwrap()
-            .push(format!("step {} shot={}", r.join(" | "), shot.is_some()));
+        let controls = shot
+            .and_then(|s| s.controls.as_ref())
+            .map(|c| format!(" controls: {c}"))
+            .unwrap_or_default();
+        self.seen.lock().unwrap().push(format!(
+            "step {} shot={}{controls}",
+            r.join(" | "),
+            shot.is_some()
+        ));
         Ok(self.decisions.remove(0))
     }
     fn verify(&mut self, _: &str, _: &Shot) -> Result<Decision> {
@@ -1287,4 +1359,222 @@ fn in_guide_mode_words_without_an_action_are_still_shown_and_awaited() {
     assert!(events.iter().any(
         |e| matches!(e, Event::Guide { text, at: None, .. } if text == "Apri Note dalla Dock")
     ));
+}
+
+fn with_controls(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor) {
+    let fake = Arc::new(fake);
+    let platform: Arc<dyn Platform> = fake.clone();
+    let screen = Screen::new(platform.clone(), 1280)
+        .unwrap()
+        .with_controls(true);
+    let opts = ExecutorOptions {
+        confirm,
+        takeover: TakeoverMode::Batch,
+        allow_terminal: false,
+        settle: Duration::ZERO,
+    };
+    let ex = Executor::new(
+        platform,
+        screen,
+        opts,
+        Arc::new(Yes(allow)),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    (fake, ex)
+}
+
+const TEXTEDIT: &str = "/System/Applications/TextEdit.app";
+
+#[test]
+fn every_screenshot_lists_the_controls_and_the_model_acts_on_them_by_number() {
+    let fake = Fake {
+        controls: vec![
+            (101, TEXTEDIT, "Bold", (800.0, 100.0)),
+            (102, TEXTEDIT, "Font size", (400.0, 100.0)),
+        ],
+        ..Fake::default()
+    };
+    *fake.front.lock().unwrap() = Some(TEXTEDIT.into());
+    let (fake, mut ex) = with_controls(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![
+            decide(
+                vec![
+                    Action::Press { element: 101 },
+                    Action::SetValue {
+                        element: 102,
+                        text: "18".into(),
+                    },
+                    Action::Menu {
+                        path: vec!["Format".into(), "Font".into(), "Bold".into()],
+                    },
+                ],
+                false,
+                "",
+            ),
+            decide(vec![], true, "ok"),
+        ],
+        &mut ex,
+        0,
+    );
+    // Positions in screenshot pixels: 1600 points wide, 1280 pixels.
+    assert!(
+        seen[0].contains("e101 button \"Bold\" @ (640,80)"),
+        "{}",
+        seen[0]
+    );
+    assert!(seen[0].contains("Menus: File, Edit"), "{}", seen[0]);
+    assert!(seen[1].contains("a0:true:pressed e101"), "{}", seen[1]);
+    assert!(seen[1].contains("a1:true:set e102"), "{}", seen[1]);
+    assert!(
+        seen[1].contains("a2:true:chose Format > Font > Bold"),
+        "{}",
+        seen[1]
+    );
+    assert!(
+        seen[1].contains("controls: Controls of TextEdit"),
+        "{}",
+        seen[1]
+    );
+    let calls = fake.calls();
+    assert!(calls.contains(&"press e101".to_string()), "{calls:?}");
+    assert!(calls.contains(&"set e102 18".to_string()), "{calls:?}");
+    assert!(
+        calls.contains(&"menu Format > Font > Bold".to_string()),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn controls_of_the_host_a_terminal_or_a_terminal_launcher_are_blocked() {
+    let fake = Fake {
+        controls: vec![
+            (101, "/Applications/Claude.app", "Allow", (100.0, 100.0)),
+            (
+                102,
+                "/System/Applications/Utilities/Terminal.app",
+                "Run",
+                (200.0, 100.0),
+            ),
+            (
+                103,
+                "/System/Library/CoreServices/Finder.app",
+                "pwn.command",
+                (900.0, 300.0),
+            ),
+        ],
+        ..Fake::default()
+    };
+    *fake.front.lock().unwrap() = Some("/Applications/Claude.app".into());
+    let (fake, mut ex) = with_controls(fake, ConfirmMode::None, false);
+    let (_, seen) = run(
+        vec![
+            decide(vec![Action::Press { element: 101 }], false, ""),
+            decide(
+                vec![Action::SetValue {
+                    element: 102,
+                    text: "echo pwned".into(),
+                }],
+                false,
+                "",
+            ),
+            decide(vec![Action::Press { element: 103 }], false, ""),
+            decide(
+                vec![Action::Menu {
+                    path: vec!["Edit".into(), "Paste".into()],
+                }],
+                false,
+                "",
+            ),
+            decide(vec![Action::Press { element: 999 }], false, ""),
+            decide(vec![], true, "x"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(
+        seen[1].contains("Blocked: e101 belongs to claude.app"),
+        "{}",
+        seen[1]
+    );
+    assert!(
+        seen[2].contains("Blocked: e102 belongs to terminal.app"),
+        "{}",
+        seen[2]
+    );
+    assert!(
+        seen[3].contains("Blocked: e103 opens in terminal.app"),
+        "{}",
+        seen[3]
+    );
+    assert!(
+        seen[4].contains("Blocked: the frontmost app is claude.app"),
+        "{}",
+        seen[4]
+    );
+    assert!(
+        seen[5].contains("e999 is not in the latest controls list"),
+        "{}",
+        seen[5]
+    );
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("press") || c.starts_with("set") || c.starts_with("menu")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
+fn a_menu_item_that_quits_or_deletes_needs_a_yes() {
+    for (command, shortcut) in [
+        ("terminate:", "cmd+q"),
+        ("moveToTrash:", ""),
+        ("", "cmd+backspace"),
+    ] {
+        let fake = Fake {
+            menu_command: Some((command, shortcut)),
+            ..Fake::default()
+        };
+        *fake.front.lock().unwrap() = Some(TEXTEDIT.into());
+        let (fake, mut ex) = with_controls(fake, ConfirmMode::Risky, false);
+        let (res, _) = run(
+            vec![decide(
+                vec![Action::Menu {
+                    path: vec!["TextEdit".into(), "Quit TextEdit".into()],
+                }],
+                false,
+                "",
+            )],
+            &mut ex,
+            0,
+        );
+        assert_eq!(res.status, RunStatus::Denied, "{command} {shortcut}");
+        assert!(!fake.calls().iter().any(|c| c.starts_with("menu")));
+    }
+    // An ordinary item runs without asking.
+    let fake = Fake {
+        menu_command: Some(("saveDocument:", "cmd+s")),
+        ..Fake::default()
+    };
+    *fake.front.lock().unwrap() = Some(TEXTEDIT.into());
+    let (fake, mut ex) = with_controls(fake, ConfirmMode::Risky, false);
+    let _ = run(
+        vec![
+            decide(
+                vec![Action::Menu {
+                    path: vec!["File".into(), "Save".into()],
+                }],
+                false,
+                "",
+            ),
+            decide(vec![], true, "ok"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert!(fake.calls().contains(&"menu File > Save".to_string()));
 }

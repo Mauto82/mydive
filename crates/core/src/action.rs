@@ -1,5 +1,6 @@
 //! The action vocabulary. Names follow the members of Claude's computer-use toolset, so a
-//! provider with a native computer-use tool and one answering in JSON share one executor.
+//! provider with a native computer-use tool and one answering in JSON share one executor; press,
+//! set_value and menu act on the controls the accessibility list shows ([`crate::ui`]).
 //! Every coordinate here is in *model space*: pixels of the screenshot the model saw.
 
 use serde::Serialize;
@@ -119,6 +120,19 @@ pub enum Action {
     OpenSettings {
         pane: String,
     },
+    /// Press control `element` of the latest controls list (its number, 101 for e101).
+    Press {
+        element: u32,
+    },
+    /// Set control `element`'s value and confirm it.
+    SetValue {
+        element: u32,
+        text: String,
+    },
+    /// Choose the front app's menu item at `path`, menu bar title first.
+    Menu {
+        path: Vec<String>,
+    },
     /// The model asked for something malformed; running it reports `reason` back.
     Invalid {
         reason: String,
@@ -175,6 +189,11 @@ impl Action {
             Action::Wait { secs } => format!("wait {secs}s"),
             Action::OpenApp { app } => format!("open_app {app}"),
             Action::OpenSettings { pane } => format!("open_settings {pane}"),
+            Action::Press { element } => format!("press e{element}"),
+            Action::SetValue { element, text } => {
+                format!("set_value e{element} {}", &describe_text(text)[5..])
+            }
+            Action::Menu { path } => format!("menu {}", path.join(" > ")),
             Action::Invalid { reason } => format!("invalid ({})", truncate(reason, 60)),
         }
     }

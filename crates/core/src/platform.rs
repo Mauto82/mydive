@@ -2,10 +2,11 @@
 //! (`mydive-macos`; Windows and Linux later). Coordinates here are *logical* points of the main
 //! display (what the OS clicks in), never model space: [`crate::screen::Screen`] converts.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use image::RgbaImage;
 
 use crate::action::Button;
+use crate::ui::{MenuItem, UiView};
 
 /// Identifies the focused window: changes when an action opens or closes a window, a dialog or a
 /// sheet such as Save.
@@ -117,6 +118,45 @@ pub trait Platform: Send + Sync {
     fn clipboard_change_count(&self) -> Option<i64>;
     /// Text on the clipboard, or `Err(kinds)` naming the non-text data it holds.
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>>;
+
+    /// The front app's controls through the accessibility API, numbered from
+    /// [`crate::ui::FIRST_ID`]; the numbers hold until the next call. `None` when the platform
+    /// cannot read them, or the front app is one that stays out of screenshots (a host app, a
+    /// hidden app): its controls would show what its windows do.
+    fn ui_view(&self) -> Option<UiView> {
+        None
+    }
+    /// Control `id` of the last view: the app it belongs to and its centre, for the executor's
+    /// checks before it is pressed or set.
+    fn ui_target(&self, _id: u32) -> Option<UiTarget> {
+        None
+    }
+    /// Presses control `id` (a button, a checkbox, a tab, a row) without the mouse.
+    fn ui_press(&self, _id: u32) -> Result<String> {
+        bail!("pressing controls is not supported on this platform: click instead")
+    }
+    /// Sets control `id`'s value (a text field, a slider) and confirms it, as Return would.
+    fn ui_set_value(&self, _id: u32, _text: &str) -> Result<String> {
+        bail!("setting values is not supported on this platform: click and type instead")
+    }
+    /// The front app's menu item at `path` ("Insert", "Shape", "Oval"), without choosing it.
+    fn ui_menu_item(&self, _path: &[String]) -> Result<MenuItem> {
+        bail!("menus by path are not supported on this platform: click the menu instead")
+    }
+    /// Chooses the front app's menu item at `path`.
+    fn ui_press_menu(&self, _path: &[String]) -> Result<String> {
+        bail!("menus by path are not supported on this platform: click the menu instead")
+    }
+}
+
+/// A control the model named by number, as the executor checks it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UiTarget {
+    /// The path of the app it belongs to.
+    pub app: Option<String>,
+    pub center: Option<(f64, f64)>,
+    pub role: String,
+    pub label: String,
 }
 
 /// One display, in global logical points.
