@@ -16,6 +16,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::action::{ActionResult, PlannedAction};
+use crate::notice::Notice;
 use crate::screen::Shot;
 
 pub mod anthropic;
@@ -91,6 +92,8 @@ pub struct Decision {
     pub done: bool,
     /// The final answer when done; otherwise the model's note on the step.
     pub message: String,
+    /// When `message` is myDive's own and not the model's (a refusal).
+    pub notice: Option<Notice>,
     pub model_ms: f64,
     pub usage: Usage,
     pub stop: Stop,
@@ -108,6 +111,7 @@ impl Decision {
             actions: Vec::new(),
             done: true,
             message,
+            notice: None,
             model_ms,
             usage,
             stop,
@@ -132,7 +136,7 @@ pub trait Provider: Send {
     /// task is done. Its last planned actions were not run.
     fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
     /// Where the screenshots are processed, shown to the user (data residency).
-    fn data_location(&self) -> String;
+    fn data_location(&self) -> Notice;
 }
 
 #[cfg(test)]

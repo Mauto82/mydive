@@ -10,6 +10,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::action::ActionResult;
+use crate::notice::{self, Notice};
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
 use crate::provider::{Decision, Provider, Usage};
 use crate::screen::Shot;
@@ -152,16 +153,14 @@ impl Provider for OllamaProvider {
         self.agent.at_limit(task, shot)
     }
 
-    fn data_location(&self) -> String {
+    fn data_location(&self) -> Notice {
         let local = ["127.0.0.1", "localhost", "[::1]"]
             .iter()
             .any(|h| self.cfg.host.contains(h));
         match (self.cfg.is_cloud(), local) {
-            (true, _) => {
-                "Ollama cloud (ollama.com servers): screenshots leave this computer".into()
-            }
-            (false, true) => "this computer (local model): screenshots never leave it".into(),
-            (false, false) => format!("the Ollama server at {}", self.cfg.host),
+            (true, _) => notice::AT_OLLAMA_CLOUD.plain(),
+            (false, true) => notice::AT_THIS_COMPUTER.plain(),
+            (false, false) => notice::AT_OLLAMA_SERVER.with(&[("host", &self.cfg.host)]),
         }
     }
 }

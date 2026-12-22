@@ -15,7 +15,7 @@ use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
-use mydive_core::{AtLimit, Event, Guide, RunOptions, RunStatus, Screen, Shot, run_task};
+use mydive_core::{AtLimit, Event, Guide, Notice, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
 struct Fake {
@@ -289,6 +289,7 @@ fn decide(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
             .collect(),
         done,
         message: msg.into(),
+        notice: None,
         model_ms: 10.0,
         usage: Usage {
             input_tokens: 100,
@@ -346,8 +347,8 @@ impl Provider for Script {
         self.seen.lock().unwrap().push("at_limit".into());
         Ok(self.decisions.remove(0))
     }
-    fn data_location(&self) -> String {
-        "nowhere".into()
+    fn data_location(&self) -> Notice {
+        Notice::raw("nowhere")
     }
 }
 
@@ -850,7 +851,7 @@ impl Confirmer for AllowButNoResume {
     fn confirm(&self, _: &str) -> bool {
         true
     }
-    fn resume(&self, _: &str) -> bool {
+    fn resume(&self) -> bool {
         false
     }
 }
@@ -943,8 +944,8 @@ impl Confirmer for Answers {
     fn confirm(&self, _: &str) -> bool {
         true
     }
-    fn ask(&self, q: &str) -> bool {
-        self.1.lock().unwrap().push(q.into());
+    fn ask(&self, q: &Notice) -> bool {
+        self.1.lock().unwrap().push(q.text.clone());
         self.0.lock().unwrap().remove(0)
     }
 }

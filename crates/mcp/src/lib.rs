@@ -18,9 +18,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use mydive_core::agent::STILL_MAX;
 use mydive_core::executor::{Abort, TAKEOVER_PX};
+use mydive_core::notice::{DENIED, DESKTOP_BUSY};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{
-    Action, Button, ConfirmMode, Confirmer, Direction, Event, Executor, ExecutorOptions,
+    Action, Button, ConfirmMode, Confirmer, Direction, Event, Executor, ExecutorOptions, Notice,
     PlannedAction, Platform, Point, Provider, RunOptions, RunStatus, Screen, Shot, TakeoverMode,
     run_task,
 };
@@ -37,6 +38,8 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
+
+pub mod notices;
 
 /// Builds the model `do_task` uses, on its first call (a bad key fails that call, not startup).
 pub type ProviderFactory = Box<dyn Fn() -> anyhow::Result<Box<dyn Provider>> + Send + Sync>;
@@ -262,42 +265,35 @@ fn image_block(shot: &Shot) -> ContentBlock {
     )
 }
 
-/// Why the server paused: `reason` goes to the client's model, `cause` to the user in the
+/// Why the server paused: `reason` goes to the client's model, `question` to the user in the
 /// dialog that asks whether to go on (it speaks to them, and names what really happened).
 #[derive(Clone)]
 struct Pause {
     reason: String,
-    cause: String,
+    question: Notice,
 }
 
 impl Pause {
     fn takeover(why: &str) -> Self {
         Pause {
             reason: format!("the user took over the mouse ({why})"),
-            cause: "you moved the mouse".into(),
+            question: notices::RESUME_MOVED.plain(),
         }
     }
 
     fn killed() -> Self {
         Pause {
             reason: "the user pressed the kill switch (⌘⇧⎋)".into(),
-            cause: "you pressed ⌘⇧⎋".into(),
+            question: notices::RESUME_KILLED.plain(),
         }
     }
 
-    fn denied(why: &str) -> Self {
-        let action = why.strip_prefix("the user did not allow: ").unwrap_or(why);
+    fn denied(what: &str) -> Self {
+        let why = DENIED.with(&[("what", &what)]);
         Pause {
             reason: format!("the user refused an action ({why})"),
-            cause: format!("you said no to: {action}"),
+            question: notices::RESUME_DENIED.with(&[("what", &what)]),
         }
-    }
-
-    fn question(&self) -> String {
-        format!(
-            "myDive stopped because {}.\n\nLet it continue using the mouse and keyboard?",
-            self.cause
-        )
     }
 }
 
@@ -777,7 +773,7 @@ impl MydiveServer {
         let Some(pause) = d.paused.clone() else {
             return Ok(());
         };
-        if self.confirmer.ask(&pause.question()) {
+        if self.confirmer.ask(&pause.question) {
             d.paused = None;
             d.executor.start_batch();
             Ok(())
@@ -822,10 +818,11 @@ impl MydiveServer {
                     "Stopped: {why}. Do not continue on this desktop; ask the user."
                 ))
             }
-            Abort::Denied(why) => {
+            Abort::Denied(what) => {
                 // A no to one action pauses everything: the client's model must not look for
                 // another way (a menu item instead of the shortcut) without the user.
-                d.paused = Some(Pause::denied(&why));
+                d.paused = Some(Pause::denied(&what));
+                let why = DENIED.with(&[("what", &what)]);
                 error_result(format!(
                     "Refused: {why}. Do not try it another way; ask the user. Further actions wait for the user's permission."
                 ))
@@ -896,7 +893,7 @@ impl MydiveServer {
         // One run on the desktop at a time: the app or a CLI run may have it.
         let _desktop = match mydive_core::RunLock::take_at(&delegate.run_lock) {
             Ok(Some(lock)) => lock,
-            Ok(None) => return error_result(mydive_core::run_lock::BUSY),
+            Ok(None) => return error_result(DESKTOP_BUSY.plain().text),
             Err(e) => return error_result(format!("cannot check for other myDive runs: {e}")),
         };
         let provider = d.provider.as_mut().expect("set above");

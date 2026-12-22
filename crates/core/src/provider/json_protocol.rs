@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::action::{
     Action, ActionResult, Button, Direction, PlannedAction, Point, SETTINGS_PANES,
 };
+use crate::notice::Notice;
 use crate::prompts::{COMMON_RULES, limit_text, opening, today, verify_text};
 use crate::provider::{Decision, Stop, Usage};
 use crate::screen::Shot;
@@ -135,7 +136,7 @@ pub struct Reply {
     pub timing: BTreeMap<String, u64>,
     pub cost_usd: f64,
     /// Set when the vendor declined (a refusal field, a content filter).
-    pub refusal: Option<String>,
+    pub refusal: Option<Notice>,
     pub truncated: bool,
 }
 
@@ -246,7 +247,8 @@ impl<T: Transport> JsonAgent<T> {
         });
 
         if let Some(why) = reply.refusal {
-            let mut d = Decision::failed(Stop::Refusal, why, model_ms, reply.usage);
+            let mut d = Decision::failed(Stop::Refusal, why.text.clone(), model_ms, reply.usage);
+            d.notice = Some(why);
             d.cost_usd = reply.cost_usd;
             return Ok(d);
         }
@@ -255,6 +257,7 @@ impl<T: Transport> JsonAgent<T> {
                 actions: parsed.actions,
                 done: parsed.done,
                 message: parsed.message,
+                notice: None,
                 model_ms,
                 usage: reply.usage,
                 stop: Stop::Normal,

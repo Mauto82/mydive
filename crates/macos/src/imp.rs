@@ -25,6 +25,7 @@ use core_graphics::window::{
     kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly,
 };
 use image::RgbaImage;
+use mydive_core::Notice;
 use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig, bundle_name};
@@ -1690,8 +1691,8 @@ impl Confirmer for DialogConfirmer {
         Self::dialog(&format!("myDive wants to run:\n\n{what}"))
     }
 
-    fn ask(&self, question: &str) -> bool {
-        Self::dialog(question)
+    fn ask(&self, question: &Notice) -> bool {
+        Self::dialog(&question.text)
     }
 }
 

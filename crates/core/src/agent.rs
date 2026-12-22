@@ -14,6 +14,7 @@ use serde_json::json;
 
 use crate::action::{Action, ActionResult, PlannedAction};
 use crate::executor::{Abort, Executor};
+use crate::notice::{self, Notice};
 use crate::prompts::{follow_up_task, guide_task};
 use crate::provider::{Decision, Provider, Stop, Usage};
 use crate::screen::{Shot, Waited};
@@ -127,6 +128,9 @@ pub struct RunResult {
     pub provider: String,
     pub status: RunStatus,
     pub message: String,
+    /// When `message` is myDive's own and not the model's, for a page that translates it.
+    #[serde(skip)]
+    pub notice: Option<Notice>,
     pub steps: u32,
     pub actions: u32,
     pub wall_s: f64,
@@ -199,6 +203,7 @@ pub fn run_task(
         provider: provider.label(),
         status: RunStatus::Error,
         message: String::new(),
+        notice: None,
         steps: 0,
         actions: 0,
         wall_s: 0.0,
@@ -219,18 +224,21 @@ pub fn run_task(
     let mut log = Log::open(opts.log_dir.as_ref());
     on_event(Event::Started {
         provider: provider.label(),
-        data_location: provider.data_location(),
+        data_location: provider.data_location().text,
     });
     let t0 = Instant::now();
     if let Err(end) = run_loop(task, provider, executor, opts, on_event, &mut res, &mut log) {
-        let (status, message) = match end {
-            End::Abort(Abort::Takeover(m)) => (RunStatus::Takeover, m),
-            End::Abort(Abort::Denied(m)) => (RunStatus::Denied, m),
-            End::Abort(Abort::Stopped) => (RunStatus::Stopped, "stopped by the user".into()),
-            End::Error(e) => (RunStatus::Error, format!("{e:#}")),
+        let (status, why) = match end {
+            End::Abort(Abort::Takeover(m)) => (RunStatus::Takeover, Notice::raw(m)),
+            End::Abort(Abort::Denied(what)) => {
+                (RunStatus::Denied, notice::DENIED.with(&[("what", &what)]))
+            }
+            End::Abort(Abort::Stopped) => (RunStatus::Stopped, notice::STOPPED.plain()),
+            End::Error(e) => (RunStatus::Error, Notice::of(&e)),
         };
         res.status = status;
-        res.message = message;
+        res.message = why.text.clone();
+        res.notice = Some(why);
     }
     res.wall_s = t0.elapsed().as_secs_f64();
     log.result(&res);
@@ -332,6 +340,7 @@ fn run_loop(
         if let Some(status) = failure {
             res.status = status;
             res.message = decision.message;
+            res.notice = decision.notice;
             return Ok(());
         }
 
@@ -568,16 +577,12 @@ fn show_and_wait(
 }
 
 /// The question at the step limit; the model's last words say where it got to.
-fn limit_question(used: u32, more: u32, message: &str) -> String {
+fn limit_question(used: u32, more: u32, message: &str) -> Notice {
     let last: String = message.trim().chars().take(300).collect();
-    let last = if last.is_empty() {
-        String::new()
-    } else {
-        format!("\n\nLast step: {last}")
-    };
-    format!(
-        "myDive used its {used} steps and the task is not finished.{last}\n\nGo on for {more} more steps?"
-    )
+    if last.is_empty() {
+        return notice::LIMIT.with(&[("used", &used), ("more", &more)]);
+    }
+    notice::LIMIT_LAST.with(&[("used", &used), ("last", &last), ("more", &more)])
 }
 
 fn account(res: &mut RunResult, d: &Decision) {

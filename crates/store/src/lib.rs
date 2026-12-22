@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod notices;
 pub mod profiles;
 
 use anyhow::{Context, Result, bail};
@@ -215,7 +216,7 @@ impl Settings {
 
     pub fn build_provider(&self, keys: &dyn KeyStore) -> Result<Box<dyn Provider>> {
         if self.model().trim().is_empty() {
-            bail!("choose a model in Settings");
+            bail!(notices::NO_MODEL.plain());
         }
         Ok(match self.provider {
             ProviderKind::Ollama => {
@@ -225,7 +226,7 @@ impl Settings {
             }
             ProviderKind::Openrouter => {
                 let key = api_key(keys, self.provider)?
-                    .context("add your OpenRouter API key in Settings")?;
+                    .context(notices::KEY_MISSING.with(&[("provider", &"OpenRouter")]))?;
                 Box::new(OpenAiProvider::new(OpenAiConfig::openrouter(
                     &self.openrouter_model,
                     key,
@@ -240,7 +241,7 @@ impl Settings {
             })?),
             ProviderKind::Anthropic => {
                 let key = api_key(keys, self.provider)?
-                    .context("add your Anthropic API key in Settings")?;
+                    .context(notices::KEY_MISSING.with(&[("provider", &"Anthropic")]))?;
                 Box::new(AnthropicProvider::new(AnthropicConfig::new(
                     &self.anthropic_model,
                     key,
@@ -248,7 +249,7 @@ impl Settings {
             }
             ProviderKind::Google => {
                 let key = api_key(keys, self.provider)?
-                    .context("add your Google Gemini API key in Settings")?;
+                    .context(notices::KEY_MISSING.with(&[("provider", &"Google Gemini")]))?;
                 Box::new(OpenAiProvider::new(OpenAiConfig::gemini(
                     &self.google_model,
                     key,
@@ -329,20 +330,20 @@ impl KeyStore for Keychain {
         match keyring::Entry::new(KEYCHAIN_SERVICE, account)?.get_password() {
             Ok(s) => Ok(Some(s)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e).context("cannot read the keychain"),
+            Err(e) => Err(e).context(notices::KEYCHAIN_READ.plain()),
         }
     }
 
     fn set(&self, account: &str, secret: &str) -> Result<()> {
         keyring::Entry::new(KEYCHAIN_SERVICE, account)?
             .set_password(secret)
-            .context("cannot write the keychain")
+            .context(notices::KEYCHAIN_WRITE.plain())
     }
 
     fn delete(&self, account: &str) -> Result<()> {
         match keyring::Entry::new(KEYCHAIN_SERVICE, account)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e).context("cannot write the keychain"),
+            Err(e) => Err(e).context(notices::KEYCHAIN_WRITE.plain()),
         }
     }
 }

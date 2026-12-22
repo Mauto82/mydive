@@ -10,8 +10,8 @@ use image::RgbaImage;
 use mydive_core::provider::{Decision, Stop, Usage};
 use mydive_core::screen::ImageFormat;
 use mydive_core::{
-    Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, PlannedAction, Platform,
-    Provider, RunOptions, Shot, TakeoverMode, WindowSig,
+    Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, Notice, PlannedAction,
+    Platform, Provider, RunOptions, Shot, TakeoverMode, WindowSig,
 };
 use mydive_mcp::{Config, Delegate, MydiveServer, ProviderFactory};
 use rmcp::model::{
@@ -204,6 +204,7 @@ fn decision(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
             .collect(),
         done,
         message: msg.into(),
+        notice: None,
         model_ms: 1.0,
         usage: Usage::default(),
         stop: Stop::Normal,
@@ -238,8 +239,8 @@ impl Provider for Script {
     fn at_limit(&mut self, _: &str, _: &Shot) -> Result<Decision> {
         anyhow::bail!("do_task keeps a fixed step limit")
     }
-    fn data_location(&self) -> String {
-        "this test".into()
+    fn data_location(&self) -> Notice {
+        Notice::raw("this test")
     }
 }
 

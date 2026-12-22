@@ -10,10 +10,6 @@ use std::path::{Path, PathBuf};
 #[derive(Debug)]
 pub struct RunLock(#[allow(dead_code)] File);
 
-/// What a refused run tells its user.
-pub const BUSY: &str =
-    "another myDive run is using the desktop (the app, the CLI or the MCP server)";
-
 impl RunLock {
     /// Takes the desktop, or None while another run has it.
     pub fn take() -> io::Result<Option<Self>> {

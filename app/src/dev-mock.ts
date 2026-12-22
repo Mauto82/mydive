@@ -60,7 +60,8 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     read_profile: (a) => profiles.get(String(a.file)),
     save_profile: (a) => {
       const p = a.profile as { name: string; instructions: string };
-      if ([...p.instructions].length > 4000) throw `the instructions are ${[...p.instructions].length} characters long, at most 4000: every step of every task sends them to the model`;
+      const n = [...p.instructions].length;
+      if (n > 4000) throw { code: "profile_too_long", args: { n: String(n), max: "4000" }, text: `the instructions are ${n} characters long, at most 4000` };
       const file = (a.file as string | null) ?? freeFile(p.name);
       profiles.set(file, p);
       return file;
@@ -83,7 +84,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
       { id: 2, started_at: "2026-12-19 10:22:33", task: "Apri la calcolatrice e calcola 12 per 7", provider: "ollama", status: "done", message: "84", steps: 4, wall_s: 9.2 },
       { id: 1, started_at: "2026-12-19 09:02:10", task: "Avvia Logic Pro", provider: "ollama", status: "takeover", message: "mouse moved by the user", steps: 2, wall_s: 16 },
     ],
-    data_location: "Ollama cloud (ollama.com servers): screenshots leave this computer",
+    data_location: { code: "at_ollama_cloud", args: {}, text: "Ollama cloud (ollama.com servers): screenshots leave this computer" },
     key_status: {},
     list_clients: [["Terminal", "/System/Applications/Utilities/Terminal.app"]],
     detect_drivers: {

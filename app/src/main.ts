@@ -228,7 +228,7 @@ async function connect(target: "code" | "app") {
     showDriverParts();
     save();
   } catch (e) {
-    note.textContent = said(String(e));
+    note.textContent = said(e);
     note.classList.add("error");
   }
   loadDrivers();
@@ -306,7 +306,7 @@ function save() {
       showWhere(next);
     } catch (e) {
       // Stays until a save goes through: nothing is saved meanwhile.
-      state.textContent = t("set.notSaved", { e: said(String(e)) });
+      state.textContent = t("set.notSaved", { e: said(e) });
       state.classList.add("error");
     }
   });
@@ -337,7 +337,7 @@ $("key-save").onclick = async () => {
     await api.setApiKey(field("provider").value as ProviderKind, input.value);
     input.value = "";
   } catch (e) {
-    $("key-state").textContent = said(String(e));
+    $("key-state").textContent = said(e);
     return;
   }
   refreshKeyState();
@@ -437,7 +437,7 @@ function saveProfile() {
       if (option) option.text = profile.name;
       profileNote(t("set.saved"));
     } catch (e) {
-      profileNote(t("set.notSaved", { e: said(String(e)) }), true);
+      profileNote(t("set.notSaved", { e: said(e) }), true);
     }
   });
 }
@@ -494,7 +494,7 @@ $("profile-export").onclick = async () => {
     const path = await api.exportProfile(editing);
     profileNote(t("set.profileExported", { path }));
   } catch (e) {
-    profileNote(said(String(e)), true);
+    profileNote(said(e), true);
   }
 };
 // The page reads the file the user picks: the app never sees where it was.
@@ -510,7 +510,7 @@ $("profile-file").addEventListener("change", async () => {
     await loadProfiles(file);
     profileNote(t("set.profileImported", { name: $<HTMLInputElement>("profile-name").value }));
   } catch (e) {
-    profileNote(said(String(e)), true);
+    profileNote(said(e), true);
   }
 });
 
@@ -535,7 +535,7 @@ async function loadMics() {
     // Shown where the test reports, so a stuck audio service is not silent.
     const said_ = $("mic-said");
     said_.className = "bad";
-    said_.textContent = said(String(e));
+    said_.textContent = said(e);
     micsFailed = true;
     return;
   }
@@ -581,7 +581,7 @@ $("mic-test").onclick = async () => {
     $("mic-test").textContent = t("set.micTestStop");
   } catch (e) {
     said_.className = "bad";
-    said_.textContent = said(String(e));
+    said_.textContent = said(e);
   }
 };
 onMicTest((m) => {
@@ -596,15 +596,15 @@ onMicTest((m) => {
       said_.title = m.wake ? t("set.micWake") : t("set.micNoWake");
       return;
     case "note":
-      // An empty note takes the last one back (the input sends sound again).
+      // A null note takes the last one back (the input sends sound again).
       if (said_.className !== "heard" && said_.className !== "wake") {
         said_.className = "";
-        said_.textContent = m.text ? said(m.text) : "";
+        said_.textContent = m.notice ? said(m.notice) : "";
       }
       return;
     case "error":
       said_.className = "bad";
-      said_.textContent = said(m.text);
+      said_.textContent = said(m.notice);
       return;
     case "end":
       return testEnded();
