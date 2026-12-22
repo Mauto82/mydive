@@ -97,6 +97,64 @@ pub enum TakeoverMode {
     Off,
 }
 
+/// After ctrl with an arrow or a digit: macOS slides to the other desktop for about 0.7 s, and
+/// until then the app in front is still the one of the desktop left behind (experiments section
+/// 56).
+const DESKTOP_SETTLE: Duration = Duration::from_secs(1);
+/// Between the looks at a scroll, and how many before calling it still.
+const SCROLL_GAP: Duration = Duration::from_millis(120);
+const SCROLL_LOOKS: usize = 4;
+
+/// macOS's own shortcuts for desktops and Mission Control: ctrl+arrow, ctrl+1…9.
+fn switches_desktop(keys: &[String]) -> bool {
+    matches!(keys, [c, k] if c == "ctrl"
+        && (matches!(k.as_str(), "left" | "right" | "up" | "down")
+            || (k.len() == 1 && k.as_bytes()[0].is_ascii_digit())))
+}
+
+/// What a scroll did, for the model: "OK" alone let it take the part of a list it saw for the
+/// whole list. `moved` is what the pixels under the pointer say, `from` and `to` the scroll bar.
+/// The bar counts only when it agrees with the pixels: it may belong to the page around the list
+/// that scrolled.
+fn scroll_note(d: Direction, moved: Option<bool>, from: Option<f64>, to: Option<f64>) -> String {
+    let (way, end, back) = match d {
+        Direction::Down => ("down", "the end", "above"),
+        Direction::Up => ("up", "the start", "below"),
+        Direction::Right => ("right", "the right end", "on the left"),
+        Direction::Left => ("left", "the left end", "on the right"),
+    };
+    let forward = matches!(d, Direction::Down | Direction::Right);
+    let at_end = |p: f64| if forward { p >= 0.995 } else { p <= 0.005 };
+    let bar_moved = matches!((from, to), (Some(a), Some(b)) if a != b);
+    if bar_moved || moved == Some(true) {
+        return match to {
+            Some(p) if bar_moved && at_end(p) => {
+                format!("scrolled {way} to {end}; there is more {back}")
+            }
+            Some(p) if bar_moved => format!(
+                "scrolled {way}: now at {:.0}% (0% is the start, 100% the end), more in both \
+                 directions",
+                (p * 100.0).clamp(1.0, 99.0)
+            ),
+            _ => format!(
+                "scrolled {way}: it moved, so there may be more; it is at {end} only when a \
+                 scroll no longer moves it"
+            ),
+        };
+    }
+    match (moved, to) {
+        (_, Some(p)) if at_end(p) => format!(
+            "nothing moved: what is under the pointer is already at {end} (for another list, \
+             point at it)"
+        ),
+        (Some(false), _) => format!(
+            "nothing moved under the pointer: already at {end}, or this spot does not scroll \
+             (point at the list itself)"
+        ),
+        _ => format!("scrolled {way}"),
+    }
+}
+
 /// Asks the user to allow an action. The CLI shows a native dialog, the app its own.
 pub trait Confirmer: Send + Sync {
     /// `what` names one action ("key cmd+q"); the dialog frames it as something myDive wants to run.
@@ -856,10 +914,19 @@ impl Executor {
                 direction,
                 amount,
             } => {
-                if let Some(at) = at {
-                    let (x, y) = self.screen.to_logical(*at);
-                    p.mouse_move(x, y)?;
-                }
+                let (x, y) = match at {
+                    Some(at) => {
+                        let (x, y) = self.screen.to_logical(*at);
+                        p.mouse_move(x, y)?;
+                        // What the pointer lights up as it arrives is not the scroll.
+                        sleep(SCROLL_GAP);
+                        (x, y)
+                    }
+                    None => p.mouse_position()?,
+                };
+                let horizontal = matches!(direction, Direction::Left | Direction::Right);
+                let before = self.screen.around(x, y);
+                let from = p.scroll_position(x, y, horizontal);
                 let n = (*amount).clamp(1, 50) as i32 * SCROLL_LINES_PER_STEP;
                 match direction {
                     Direction::Up => p.scroll(0, n)?,
@@ -867,7 +934,17 @@ impl Executor {
                     Direction::Left => p.scroll(-n, 0)?,
                     Direction::Right => p.scroll(n, 0)?,
                 }
-                Ok(ActionResult::ok(id))
+                let moved = before.map(|b| {
+                    (0..SCROLL_LOOKS).any(|_| {
+                        sleep(SCROLL_GAP);
+                        self.screen.around(x, y).is_some_and(|now| b.differs(&now))
+                    })
+                });
+                let to = self.scroll_rest(x, y, horizontal, moved);
+                Ok(ActionResult::text(
+                    id,
+                    scroll_note(*direction, moved, from, to),
+                ))
             }
             Action::Type { text } => {
                 p.type_text(text)?;
@@ -997,7 +1074,27 @@ impl Executor {
                 self.await_window(base, Duration::from_secs(2)),
             ));
         }
+        if switches_desktop(&keys) {
+            sleep(DESKTOP_SETTLE);
+        }
         Ok(ActionResult::ok(id))
+    }
+
+    /// The scroll position once it has stopped changing: apps scroll with an animation.
+    fn scroll_rest(&self, x: f64, y: f64, horizontal: bool, moved: Option<bool>) -> Option<f64> {
+        let mut last = self.platform.scroll_position(x, y, horizontal)?;
+        if moved == Some(false) {
+            return Some(last);
+        }
+        for _ in 0..SCROLL_LOOKS {
+            sleep(SCROLL_GAP);
+            let now = self.platform.scroll_position(x, y, horizontal)?;
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        Some(last)
     }
 
     /// After the model's own cmd+c / cmd+x: say whether the copy happened and what it holds,
@@ -1221,5 +1318,44 @@ fn settings_note(pane: &str) -> Option<&'static str> {
              display list that comes with the next screenshot.",
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    #[test]
+    fn a_scroll_says_where_it_ended() {
+        let note = |d, moved, from, to| scroll_note(d, moved, from, to);
+        let down = Direction::Down;
+        assert_eq!(
+            note(down, Some(true), Some(0.2), Some(1.0)),
+            "scrolled down to the end; there is more above"
+        );
+        assert!(note(down, Some(true), Some(0.2), Some(0.4)).contains("now at 40%"));
+        // Close to an end is not the end.
+        assert!(note(down, Some(true), Some(0.2), Some(0.994)).contains("now at 99%"));
+        assert_eq!(
+            note(Direction::Up, Some(false), Some(0.0), Some(0.0)),
+            "nothing moved: what is under the pointer is already at the start (for another list, \
+             point at it)"
+        );
+        // The bar did not move with the pixels: it belongs to the page around the list.
+        assert!(note(down, Some(true), Some(1.0), Some(1.0)).contains("may be more"));
+        assert!(note(down, Some(false), None, None).contains("or this spot does not scroll"));
+        assert!(note(down, Some(false), Some(0.5), Some(0.5)).contains("does not scroll"));
+        assert_eq!(note(down, None, None, None), "scrolled down");
+    }
+
+    #[test]
+    fn only_the_desktop_shortcuts_wait_for_the_slide() {
+        let k = |s: &str| parse_combo(s).unwrap();
+        for s in ["ctrl+right", "ctrl+left", "ctrl+up", "ctrl+2"] {
+            assert!(switches_desktop(&k(s)), "{s}");
+        }
+        for s in ["cmd+right", "ctrl+a", "right", "ctrl+shift+right"] {
+            assert!(!switches_desktop(&k(s)), "{s}");
+        }
     }
 }

@@ -1803,6 +1803,101 @@ dialog for a second, so the keys left the app as they do with a person. One run 
 **Next.** A local decision model (Tev1 4B in Ollama) for the labels the list does not know, measured
 on Italian labels first, and for whether a phrase heard in a conversation is meant for myDive.
 
+### 55. The microphone that stopped when the headphones came out
+
+**Symptom.** On the developer's Mac, voice mode died each time headphones were taken off or put on:
+"the microphone stopped sending sound", again and again. No other app had the problem.
+
+**Cause.** The helper used AVAudioEngine and pointed its input at the chosen microphone. The engine
+opens the system's default input first; moving it to another device counts as a configuration
+change, and the helper answered a configuration change with a new engine, which did the same again.
+The default input was BlackHole (2 channels, virtual) and the chosen one the MacBook's microphone
+(1 channel); the engine kept reporting 2 channels. The earlier fix, a new engine at each change
+(2026-12-20), is what closed the loop.
+
+**Fix.** The helper reads the chosen CoreAudio device directly (an IOProc). A change notification
+only makes it look again: it reopens when the device, its rate or its channels differ from what is
+open, or when no buffer came for 3 s.
+
+**Measured** on the same Mac in the state that failed (default input BlackHole, chosen the
+MacBook's microphone), dictation engine, one run each:
+
+| Helper | Time | Reopened | Level lines |
+|---|---|---|---|
+| Before | 6 s | 52 times | 0 |
+| After | 6 s | 0 | 59 |
+
+An aggregate device created and destroyed by a script stood in for a microphone plugged in and out,
+22 s, 5 changes, one of them 0.4 s after the one before: 5 reopenings, 0.3 to 0.7 s after each change, and level lines in
+every second. A synthetic Italian voice played into BlackHole came out as "Computer, apri la
+calcolatrice e calcola 12 × 7".
+
+**Not measured.** Real Bluetooth headphones, whose microphone changes rate as it opens.
+
+### 56. Several desktops (Spaces)
+
+**Question.** Does myDive work when windows are on different desktops? Nothing in the code or the
+prompt mentions them.
+
+**Setup.** A disposable clone of `mydive-golden`, the release build as an MCP server driven by a
+script, no model. Two desktops, TextEdit's windows on the first, Calculator on the second. One run,
+judged on a screenshot after each step.
+
+| Step | Result |
+|---|---|
+| ctrl+up, then + to add a desktop | works |
+| ctrl+right, ctrl+left | the desktop changes |
+| open_app for an app whose windows are on the other desktop, both ways | macOS moves to that desktop |
+| TextEdit in full screen, then open_app Calculator | leaves the full-screen desktop |
+| menu Window > a TextEdit window on the other desktop | moves there, that window in front |
+
+- Two gaps. The screenshot and the controls list show only the current desktop, and nothing tells
+  the model that an app has windows elsewhere: it can say something is not there when it is one
+  desktop away. And right after ctrl+right the result still named TextEdit as the front app, while
+  the screen, once the animation ended, showed the empty desktop with Finder in front.
+- Not measured: whether a model finds a window on another desktop by itself.
+
+### 57. What a scroll did, and the windows on other desktops
+
+**Why.** On the developer's Mac myDive reported a project missing from Claude Code's sidebar. Its
+answer called the projects it had read, from M to W in the alphabet, the complete list; the one
+asked for starts with A. A scroll's result was only OK. Section 56 found the same kind of blind spot for windows on
+another desktop.
+
+**What changed** (branch fix/mic-device-changes). A scroll's result says whether anything moved
+(the pixels within 120 points of the pointer) and where the list is (its scroll bar, when it can be
+read). Every screenshot's controls are followed by the open windows not on screen, on another
+desktop or minimised. After ctrl+arrow the executor waits 1 s for the slide. One new rule in the
+prompt: before saying something is not there, scroll to both ends and check those windows.
+
+**By script, no model** (disposable VM, one run):
+
+| Where | Result |
+|---|---|
+| TextEdit, 400 lines | start, 3%, 34%, 65%, 97%, end |
+| Finder, 120 files | start, 15%, end, "already at the end" |
+| Safari, a list inside a page | start, moved, end, "already at the end" |
+| Two desktops, 6 windows on the first | all 6 listed from the second; the menu Window reaches the right one |
+| ctrl+right, then the front app | the new desktop's (before: the old one's) |
+
+**With the model** (glm-5.4 through Ollama cloud, main against this branch in the same VM, 3 runs
+each, 20 steps at most):
+
+| Task | main | this branch |
+|---|---|---|
+| "Qual è il totale scritto nel preventivo che ho aperto…", the document on the other desktop, another TextEdit window in front | 1/3 (20, 20 and 6 steps; 54, 67, 12 s) | 3/3 (3 steps each; 6 to 7 s) |
+| "Qual è il codice del progetto admin?", a web list opened at its end, admin at the top | 3/3 (4 to 5 steps) | 3/3 (4 to 6 steps) |
+
+- The list task did not reproduce the failure: main scrolled back up by itself every time. The
+  scroll feedback is right by script; that it prevents the sidebar mistake is not shown.
+- **Held-out suite:** 14/15, median 14.7 s. The miss is Notes, whose check timed out, so the task ran
+  again alone: 2/3 and 5/5 on this branch, 5/5 on main. The cause is the check: with Notes'
+  autocorrect suggestion still open, Notes does not answer AppleScript (2 of 2 by script; after
+  Escape it answers in 0.1 s). The misses are the runs that ended without pressing Escape; the note
+  was written.
+- The other desktops come from private window server functions, looked up at run time. Not tested
+  with several displays.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

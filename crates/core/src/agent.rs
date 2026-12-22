@@ -20,7 +20,7 @@ use crate::screen::{Shot, Waited};
 
 /// The longest wait for the screen to stop moving before the model looks at it (after the
 /// fixed settle): a playing video or a progress bar never stops, and the step goes on anyway.
-const STILL_MAX: Duration = Duration::from_millis(1500);
+pub const STILL_MAX: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone)]
 pub struct RunOptions {

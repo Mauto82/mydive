@@ -7,14 +7,14 @@ use std::time::Duration;
 
 use anyhow::Result;
 use image::RgbaImage;
-use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
+use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
 use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
-use mydive_core::ui::{Control, MenuItem, UiView};
+use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
 use mydive_core::{AtLimit, Event, Guide, RunOptions, RunStatus, Screen, Shot, run_task};
 
 #[derive(Default)]
@@ -47,6 +47,11 @@ struct Fake {
     default_button: Mutex<Option<&'static str>>,
     /// A Return opens a dialog with this default button.
     return_opens: Option<&'static str>,
+    /// A list under the pointer: how many lines it is scrolled by and how many it can be.
+    list: Mutex<Option<(i32, i32)>>,
+    /// The list has a scroll bar that can be read.
+    list_bar: bool,
+    elsewhere: Vec<OtherWindow>,
 }
 
 impl Fake {
@@ -96,7 +101,9 @@ impl Platform for Fake {
     }
     fn capture_area(&self, x: f64, y: f64, w: f64, h: f64) -> Result<RgbaImage> {
         self.log(format!("capture area {x},{y},{w},{h}"));
-        Ok(RgbaImage::new(2 * w as u32, 2 * h as u32))
+        let line = self.list.lock().unwrap().map_or(0, |(at, _)| at);
+        let shade = image::Rgba([(line * 40 % 256) as u8, 0, 0, 255]);
+        Ok(RgbaImage::from_pixel(2 * w as u32, 2 * h as u32, shade))
     }
     fn mouse_position(&self) -> Result<(f64, f64)> {
         Ok(*self.mouse.lock().unwrap())
@@ -116,6 +123,9 @@ impl Platform for Fake {
     }
     fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
         self.log(format!("scroll {dx} {dy}"));
+        if let Some((at, max)) = &mut *self.list.lock().unwrap() {
+            *at = (*at - dy).clamp(0, *max);
+        }
         Ok(())
     }
     fn key_combo(&self, keys: &[String]) -> Result<()> {
@@ -221,6 +231,13 @@ impl Platform for Fake {
             menus: vec!["File".into(), "Edit".into()],
             more: 0,
         })
+    }
+    fn windows_elsewhere(&self) -> Vec<OtherWindow> {
+        self.elsewhere.clone()
+    }
+    fn scroll_position(&self, _: f64, _: f64, horizontal: bool) -> Option<f64> {
+        let (at, max) = (*self.list.lock().unwrap())?;
+        (self.list_bar && !horizontal).then(|| at as f64 / max as f64)
     }
     fn ui_target(&self, id: u32) -> Option<UiTarget> {
         let (_, app, label, center) = self.controls.iter().find(|c| c.0 == id)?;
@@ -1777,4 +1794,72 @@ fn a_menu_item_named_send_needs_a_yes_without_a_known_command() {
     assert_eq!(asked.what.lock().unwrap().len(), 1);
     assert!(act(&mut ex, menu("Send to Back")).unwrap().ok);
     assert!(!fake.calls().contains(&"menu Message > Send".to_string()));
+}
+
+/// The results of scrolling a list of 9 lines, 3 at a time, from line `at`.
+fn scroll_results(at: i32, bar: bool, ways: &[Direction]) -> Vec<String> {
+    let fake = Fake {
+        list: Mutex::new(Some((at, 9))),
+        list_bar: bar,
+        ..Fake::default()
+    };
+    let (_fake, mut ex, _) = asking(fake, ConfirmMode::None, true);
+    ways.iter()
+        .map(|d| {
+            let action = Action::Scroll {
+                at: Some(Point::new(200, 300)),
+                direction: *d,
+                amount: 1,
+            };
+            act(&mut ex, action).unwrap().text
+        })
+        .collect()
+}
+
+#[test]
+fn a_scroll_tells_the_model_whether_the_list_goes_on() {
+    use Direction::{Down, Up};
+    let r = scroll_results(3, true, &[Down, Down, Down, Up]);
+    assert!(r[0].contains("now at 67%"), "{r:?}");
+    assert!(
+        r[1].contains("to the end") && r[1].contains("more above"),
+        "{r:?}"
+    );
+    assert!(r[2].contains("already at the end"), "{r:?}");
+    assert!(r[3].contains("now at 67%"), "{r:?}");
+    // No scroll bar to read (web pages, Electron apps): the pixels alone.
+    let r = scroll_results(6, false, &[Down, Down]);
+    assert!(r[0].contains("there may be more"), "{r:?}");
+    assert!(r[1].contains("nothing moved under the pointer"), "{r:?}");
+}
+
+#[test]
+fn windows_on_another_desktop_come_with_the_screenshot_even_without_controls() {
+    let shot = |controls| {
+        let fake = Fake {
+            elsewhere: vec![OtherWindow {
+                app: "TextEdit".into(),
+                title: "preventivo.txt".into(),
+                place: Elsewhere::OtherDesktop,
+            }],
+            controls,
+            ..Fake::default()
+        };
+        let screen = Screen::new(Arc::new(fake), 1280)
+            .unwrap()
+            .with_controls(true);
+        screen.capture().unwrap().controls.unwrap()
+    };
+    let with = shot(vec![(
+        101,
+        "/Applications/TextEdit.app",
+        "Bold",
+        (10.0, 10.0),
+    )]);
+    assert!(with.contains("e101 button \"Bold\""), "{with}");
+    assert!(
+        with.contains("\"preventivo.txt\", on another desktop"),
+        "{with}"
+    );
+    assert!(shot(vec![]).contains("preventivo.txt"));
 }

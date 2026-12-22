@@ -1,0 +1,17 @@
+purpose: "Lists the open windows that are not on screen, on another desktop (Space) or minimised, for the model"
+
+tensions:
+  - "Uses three private window server functions (CGSMainConnectionID, CGSGetActiveSpace, CGSCopySpacesForWindows), found with dlsym at run time: macOS has no public way to ask a window's desktop. If one is missing the list is empty and nothing else changes"
+  - "A closed window stays in the window list with its title (Mail, Screen Sharing on the developer's Mac) but is on no desktop, so a window needs exactly one desktop to be listed; one on several is a helper. Windows without a title are helpers too: tooltips, tab strips"
+  - "On a desktop in view and not on screen means minimised, or its app hidden; the two are not told apart. In view are the active desktop and, with several displays, those of the windows on screen, since each display has its own"
+  - "The apps that stay out of the screenshots (myDive, its hosts, the hidden ones) are left out, and so are menu bar and background apps: a title can say as much as the window"
+
+conceptualTests:
+  - name: "Two desktops"
+    steps:
+      - action: "TextEdit's preventivo.txt on desktop 1, Calculator on desktop 2; on desktop 2, read the list"
+        expect: "TextEdit, preventivo.txt, on another desktop; Calculator is not listed"
+      - action: "go back to desktop 1, minimise preventivo.txt"
+        expect: "preventivo.txt, minimised or hidden; Calculator, on another desktop"
+      - action: "close preventivo.txt with TextEdit still open"
+        expect: "it is not listed"
