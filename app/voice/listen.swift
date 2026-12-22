@@ -378,13 +378,20 @@ commands.start()
 /// app's SILENCE, which ends the phrase.
 let PAUSE = 0.5
 
-/// Where the sound pauses, in seconds of the audio given to the recognizer. Measured on the sound:
-/// the recognizer's word times leave no gaps, a pause is counted in the word after it.
+/// The same pause between the recognizer's word times, which run a little into it: a pause of
+/// 0.8 s left 0.6 s or more between them, a comma less than 0.3 s (experiments section 61).
+let WORD_GAP = 0.4
+
+/// Where the sound pauses, in seconds of the audio given to the recognizer. The recognizer's word
+/// times show most pauses too, also in noise that hides them here, but sometimes count a pause in
+/// the word after it: pausesIn takes either.
 final class Pauses: @unchecked Sendable {
     private let lock = NSLock()
     private var now = 0.0
     /// The voice's level, in dBFS: it falls slowly, so one loud noise does not make the rest quiet.
     private var voice: Float = -50
+    /// The levels of the last 5 s: the quietest tenth is the room's noise.
+    private var recent: [(at: Double, db: Float)] = []
     private var quietSince: Double?
     private var spans: [(from: Double, to: Double)] = []
 
@@ -393,7 +400,11 @@ final class Pauses: @unchecked Sendable {
             let start = now
             now += seconds
             voice = max(db, voice - 3 * Float(seconds), -50)
-            if db < voice - 20 {
+            recent.append((now, db))
+            recent.removeFirst(recent.firstIndex { $0.at > now - 5 } ?? 0)
+            let room = recent.map(\.db).sorted()[recent.count / 10]
+            // 20 dB under the voice, or down to the room's noise where that is louder.
+            if db < min(max(voice - 20, room + 4), voice - 6) {
                 if quietSince == nil { quietSince = start }
                 return
             }
@@ -580,14 +591,15 @@ let spoken = Spoken()
 func pausesIn(_ text: AttributedString) -> [Int] {
     var found: [Int] = []
     var at = 0
-    var previous: Double?
+    var previous: CMTimeRange?
     for run in text.runs {
         let part = String(text[run.range].characters)
         if let time = run.audioTimeRange, let word = part.firstIndex(where: \.isLetter) {
-            if let previous, pauses.between(previous, time.end.seconds) {
+            if let previous, time.start.seconds - previous.end.seconds >= WORD_GAP
+                || pauses.between(previous.start.seconds, time.end.seconds) {
                 found.append(at + part[..<word].unicodeScalars.count)
             }
-            previous = time.start.seconds
+            previous = time
         }
         at += part.unicodeScalars.count
     }
@@ -604,14 +616,16 @@ func say(_ text: AttributedString, final: Bool) {
 /// Settles the phrase so far. Not while someone is speaking: a word being spoken has no result
 /// yet, and settling lost it, so "Computer, apri le note" a moment after other talk came out as
 /// "apri le note" (experiments section 58). It waits for the pause, or for a new word, and then
-/// the phrase goes on; in steady noise it waits a second at most.
+/// the phrase goes on. Among other voices it is never quiet: it waits 1.5 s at most, since a word
+/// comes out about 1.3 s after it starts (experiments section 61).
 func flush() async {
-    let before = spoken.state.results
-    for _ in 0..<20 where !pauses.quiet {
+    let before = spoken.state
+    for _ in 0..<30 where !pauses.quiet {
         try? await Task.sleep(nanoseconds: 50_000_000)
-        if spoken.state.results != before { return }
+        if spoken.state.results != before.results { return }
     }
-    try? await analyzer.finalize(through: spoken.state.end)
+    guard spoken.state.results == before.results else { return }
+    try? await analyzer.finalize(through: before.end)
 }
 let results = Task {
     do {
