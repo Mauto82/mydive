@@ -1978,6 +1978,46 @@ playing video can still be clicked.
 - Not covered: an advert that is there from the start and looks like a result (0 of 3 runs of the
   old version fell for one), and one that covers the page.
 
+## 61. The wake word in a noisy room (2026-12-22)
+
+"Computer, apri le note" said after other talk was often ignored in a noisy room. Measured with
+files, so nothing was played aloud: two Italian system voices say a sentence, pause, then say the
+command, mixed with pink noise or with five other voices (babble). Each file plays at its own pace to
+the helper (dictation model), with the app's `flush` after 1.4 s without new words. A command counts
+when "Computer" is at the start of a phrase or after a found pause.
+
+**What was wrong.** The words were right, the pause was not found:
+
+- A pause was a drop of 20 dB under the voice. With noise 10 dB under the voice there is no such drop.
+- The notes said the recognizer's word times show no gaps. They do: a pause of 0.8 s left 0.6–0.78 s
+  between two words, one of 0.5 s left 0.30–0.54 s, and the commas in the ordinary talk at most
+  0.27 s. This holds in noise too.
+- In noise the helper never saw quiet, so it settled the phrase after 1 s of waiting. A word comes out
+  about 1.3 s after it starts, so the phrase was sometimes cut right after "computer".
+
+**What changed.** A gap of 0.4 s between word times counts as a pause, as well as one in the sound;
+quiet is also measured against the room's own noise (the quietest tenth of the last 5 s); the wait
+before settling is 1.5 s, and a word that comes out at the last moment stops it.
+
+| Noise under the voice | Pauses | Before | After |
+|---|---|---|---|
+| 10 dB, pink and babble, first sentence* | 0.5–2.4 s | 12/24 | 23/24 |
+| 10 dB, pink, new sentence | 0.5–1.6 s | 1/6 | 6/6 |
+| 10 dB, babble, new sentence | 0.5–1.6 s | 0/6 | 5/6 |
+| none, new sentence | 0.5–1.6 s | 4/6 | 4/6 |
+| 5 dB, pink | 1.4–2.0 s | 7/8 | 7/8 |
+| 5 dB, babble, both sentences | 1.4–2.0 s | 4/16 | 7/16 |
+
+\* Measured before the longer wait was added.
+
+**False starts:** none in 24 runs of ordinary talk with "computer" in it, some right after a comma
+(8 sentences, each clean, with pink noise and with babble at 10 dB).
+
+**What is left.** With other voices only 5 dB under the speaker the recognizer often drops the word
+"Computer" itself; without any `flush` the same runs lose it, so settling is not the cause. A pause of
+half a second is the limit: in the clean files both misses are there. Shorter ones are taken for a
+comma. Voices and noise are synthetic: a real room and the Mac's microphone may do better or worse.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
