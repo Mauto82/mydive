@@ -63,6 +63,19 @@ func stringProperty(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector
     return value.takeRetainedValue() as String
 }
 
+func inputChannels(_ id: AudioObjectID) -> Int {
+    var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
+                                       mScope: kAudioDevicePropertyScopeInput,
+                                       mElement: kAudioObjectPropertyElementMain)
+    var sz: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &sz) == noErr, sz > 0 else { return 0 }
+    let list = UnsafeMutableRawPointer.allocate(byteCount: Int(sz), alignment: 16)
+    defer { list.deallocate() }
+    guard AudioObjectGetPropertyData(id, &a, 0, nil, &sz, list) == noErr else { return 0 }
+    let buffers = UnsafeMutableAudioBufferListPointer(list.assumingMemoryBound(to: AudioBufferList.self))
+    return buffers.reduce(0) { $0 + Int($1.mNumberChannels) }
+}
+
 /// The devices with at least one input channel.
 func inputDevices() -> [AudioObjectID] {
     var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
@@ -73,18 +86,7 @@ func inputDevices() -> [AudioObjectID] {
     guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr else { return [] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &ids) == noErr else { return [] }
-    return ids.filter { id in
-        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
-                                           mScope: kAudioDevicePropertyScopeInput,
-                                           mElement: kAudioObjectPropertyElementMain)
-        var sz: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(id, &a, 0, nil, &sz) == noErr, sz > 0 else { return false }
-        let list = UnsafeMutableRawPointer.allocate(byteCount: Int(sz), alignment: 16)
-        defer { list.deallocate() }
-        guard AudioObjectGetPropertyData(id, &a, 0, nil, &sz, list) == noErr else { return false }
-        let buffers = UnsafeMutableAudioBufferListPointer(list.assumingMemoryBound(to: AudioBufferList.self))
-        return buffers.contains { $0.mNumberChannels > 0 }
-    }
+    return ids.filter { inputChannels($0) > 0 }
 }
 
 func defaultInput() -> AudioObjectID {
@@ -110,68 +112,197 @@ func listDevices() {
     fflush(stdout)
 }
 
-/// Points the engine's input at the chosen device, if it is there.
-func useDevice(_ input: AVAudioInputNode) {
-    guard !deviceUID.isEmpty else { return }
-    guard var id = inputDevices().first(where: { stringProperty($0, kAudioDevicePropertyDeviceUID) == deviceUID }),
-          let unit = input.audioUnit else {
-        emit("stage", "the chosen microphone is not connected: using the system's")
-        return
-    }
-    let err = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                   &id, UInt32(MemoryLayout<AudioObjectID>.size))
-    emit("stage", err == noErr ? "microphone: \(stringProperty(id, kAudioObjectPropertyName))"
-                               : "the chosen microphone could not be used (\(err)): using the system's")
+func sampleRate(_ id: AudioObjectID) -> Double {
+    var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate,
+                                          mScope: kAudioObjectPropertyScopeGlobal,
+                                          mElement: kAudioObjectPropertyElementMain)
+    var rate: Double = 0
+    var size = UInt32(MemoryLayout<Double>.size)
+    return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &rate) == noErr ? rate : 0
 }
 
-/// The microphone through AVAudioEngine. macOS stops the engine when the audio setup changes
-/// (AirPods switching to their microphone mode as it opens, headphones in or out, sleep, another
-/// app taking the input), and no buffer comes again. Starting the same engine again gave no audio
-/// with AirPods (2026-12-20): a new engine is made each time.
+/// The microphone, read straight from its CoreAudio device. Not through AVAudioEngine: its input
+/// node opens the system's default input first and only then moves to the chosen one, and that
+/// move counts as a configuration change. With another device as the default (BlackHole after the
+/// headphones came out, 2026-12-22) every restart caused the next, six a second, and no sound
+/// came. Here nothing depends on the default input unless it is the one in use, nor on the output.
+///
+/// Changes are listened to, but they only make it look again: it reopens when the device it would
+/// open now is not the one it has open (another device, rate or channel count), or when no sound
+/// has come for STALLED. So a change it causes itself cannot start a loop.
 final class Mic {
-    struct NoInput: LocalizedError {
-        var errorDescription: String? { "no microphone" }
+    struct Failure: LocalizedError {
+        var errorDescription: String?
     }
 
-    private var engine = AVAudioEngine()
-    private var observer: NSObjectProtocol?
-    private let lock = NSLock()
+    /// What is open: a difference here is the only change that matters.
+    private struct Source: Equatable {
+        var id: AudioObjectID
+        var rate: Double
+        var channels: Int
+    }
 
-    func start() throws -> AVAudioFormat {
-        let input = engine.inputNode
-        useDevice(input)
-        let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { throw NoInput() }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buf, _ in feeder.feed(buf) }
-        engine.prepare()
-        try engine.start()
-        observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in self?.restart() }
-        return format
+    /// Bluetooth microphones take a second or two to send their first buffer.
+    private static let STALLED: TimeInterval = 3
+    /// Devices come and go in bursts of notifications.
+    private static let SETTLE: TimeInterval = 0.3
+    /// Frames handed on at a time, about 85 ms at 48 kHz.
+    private static let CHUNK = 4096
+
+    /// Opening, closing and looking again, one at a time.
+    private let control = DispatchQueue(label: "mydive.mic.control")
+    /// The device's buffers.
+    private let audio = DispatchQueue(label: "mydive.mic.audio", qos: .userInteractive)
+    private var open: Source?
+    private var proc: AudioDeviceIOProcID?
+    private var timer: DispatchSourceTimer?
+    private var pending = false
+    private var closed = false
+    private let clock = NSLock()
+    private var lastSound = Date()
+
+    private static let systemEvents = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice]
+    private static let deviceEvents = [kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyDeviceIsAlive,
+                                       kAudioDevicePropertyStreamConfiguration]
+    /// A C function, not a block: Swift wraps a block anew at each call, so removing it fails.
+    private static let changed: AudioObjectPropertyListenerProc = { _, _, _, me in
+        if let me { Unmanaged<Mic>.fromOpaque(me).takeUnretainedValue().lookSoon() }
+        return noErr
+    }
+
+    private func listen(_ on: Bool, _ id: AudioObjectID, _ selectors: [AudioObjectPropertySelector]) {
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        for selector in selectors {
+            var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeWildcard,
+                                                  mElement: kAudioObjectPropertyElementWildcard)
+            if on {
+                AudioObjectAddPropertyListener(id, &addr, Mic.changed, me)
+            } else {
+                AudioObjectRemovePropertyListener(id, &addr, Mic.changed, me)
+            }
+        }
+    }
+
+    /// The chosen microphone if it is connected, else the system's.
+    private func wanted() -> Source? {
+        let inputs = inputDevices()
+        let chosen = deviceUID.isEmpty ? nil
+            : inputs.first { stringProperty($0, kAudioDevicePropertyDeviceUID) == deviceUID }
+        let id = chosen ?? defaultInput()
+        guard inputs.contains(id) else { return nil }
+        return Source(id: id, rate: sampleRate(id), channels: inputChannels(id))
+    }
+
+    func start() throws -> String {
+        try control.sync {
+            listen(true, AudioObjectID(kAudioObjectSystemObject), Mic.systemEvents)
+            try openWanted()
+            let t = DispatchSource.makeTimerSource(queue: control)
+            t.schedule(deadline: .now() + 1, repeating: 1)
+            t.setEventHandler { [weak self] in self?.look() }
+            t.resume()
+            timer = t
+            return open.map(describe) ?? ""
+        }
     }
 
     func stop() {
-        lock.lock()
-        defer { lock.unlock() }
-        if let observer { NotificationCenter.default.removeObserver(observer) }
-        observer = nil
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        control.sync {
+            closed = true
+            timer?.cancel()
+            listen(false, AudioObjectID(kAudioObjectSystemObject), Mic.systemEvents)
+            close()
+        }
     }
 
-    /// If it fails, the app hears no level lines and tells the user.
-    private func restart() {
-        emit("stage", "the audio setup changed: starting the microphone again")
-        stop()
-        lock.lock()
-        defer { lock.unlock() }
-        engine = AVAudioEngine()
-        do {
-            let format = try start()
-            emit("stage", "microphone started again: \(format.description)")
-        } catch {
-            emit("stage", "the microphone did not start again: \(error.localizedDescription)")
+    private func describe(_ s: Source) -> String {
+        "\(stringProperty(s.id, kAudioObjectPropertyName)), \(s.channels) ch, \(Int(s.rate)) Hz"
+    }
+
+    private func openWanted() throws {
+        guard let source = wanted() else { throw Failure(errorDescription: "no microphone") }
+        if !deviceUID.isEmpty, stringProperty(source.id, kAudioDevicePropertyDeviceUID) != deviceUID {
+            emit("stage", "the chosen microphone is not connected: using the system's")
+        }
+        guard source.channels > 0, let mono = AVAudioFormat(standardFormatWithSampleRate: source.rate, channels: 1) else {
+            throw Failure(errorDescription: "the microphone has no usable format")
+        }
+        // Kept from here, also if opening fails: the same device is tried again after STALLED, not
+        // at each notification.
+        open = source
+        clock.withLock { lastSound = Date() }
+        listen(true, source.id, Mic.deviceEvents)
+        var chunk: AVAudioPCMBuffer?
+        let err = AudioDeviceCreateIOProcIDWithBlock(&proc, source.id, audio) { [weak self] _, input, _, _, _ in
+            self?.take(input, into: &chunk, format: mono)
+        }
+        guard err == noErr, let proc else { throw Failure(errorDescription: "CoreAudio error \(err)") }
+        let started = AudioDeviceStart(source.id, proc)
+        guard started == noErr else { throw Failure(errorDescription: "CoreAudio error \(started)") }
+        emit("stage", "microphone: \(describe(source))")
+    }
+
+    private func close() {
+        guard let source = open else { return }
+        listen(false, source.id, Mic.deviceEvents)
+        if let proc {
+            AudioDeviceStop(source.id, proc)
+            AudioDeviceDestroyIOProcID(source.id, proc)
+        }
+        proc = nil
+        open = nil
+    }
+
+    /// Adds the device's buffers up to one channel: an interface may carry the microphone on any of
+    /// its channels, and the recognizer wants one.
+    private func take(_ input: UnsafePointer<AudioBufferList>, into chunk: inout AVAudioPCMBuffer?, format: AVAudioFormat) {
+        let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let frames = buffers.compactMap { b -> Int? in
+            guard b.mData != nil, b.mNumberChannels > 0 else { return nil }
+            return Int(b.mDataByteSize) / (MemoryLayout<Float>.size * Int(b.mNumberChannels))
+        }.min() ?? 0
+        guard frames > 0 else { return }
+        clock.withLock { lastSound = Date() }
+        for i in 0..<frames {
+            if chunk == nil { chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(Mic.CHUNK)) }
+            guard let c = chunk, let out = c.floatChannelData?[0] else { return }
+            var sum: Float = 0
+            for b in buffers {
+                guard let data = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                let n = Int(b.mNumberChannels)
+                for ch in 0..<n { sum += data[i * n + ch] }
+            }
+            out[Int(c.frameLength)] = min(max(sum, -1), 1)
+            c.frameLength += 1
+            if c.frameLength == c.frameCapacity {
+                feeder.feed(c)
+                chunk = nil
+            }
+        }
+    }
+
+    private func lookSoon() {
+        control.async {
+            guard !self.pending else { return }
+            self.pending = true
+            self.control.asyncAfter(deadline: .now() + Mic.SETTLE) {
+                self.pending = false
+                self.look()
+            }
+        }
+    }
+
+    /// If it fails, the next look tries again; the app hears no level lines and tells the user.
+    private func look() {
+        guard !closed else { return }
+        let stalled = Date().timeIntervalSince(clock.withLock { lastSound }) >= Mic.STALLED
+        guard stalled || (wanted().map { $0 != open } ?? false) else { return }
+        emit("stage", stalled ? "no sound for \(Int(Mic.STALLED)) s: opening the microphone again"
+                              : "the microphone changed: opening it again")
+        close()
+        do { try openWanted() } catch {
+            clock.withLock { lastSound = Date() }
+            emit("stage", "the microphone did not open: \(error.localizedDescription)")
         }
     }
 }
@@ -448,12 +579,12 @@ if let file {
     // Allowed: if the microphone still does not open, the app knows it is not the permission.
     emit("stage", "microphone allowed")
     let mic = Mic()
-    let inFormat: AVAudioFormat
-    do { inFormat = try mic.start() } catch {
+    let opened: String
+    do { opened = try mic.start() } catch {
         fail("The microphone did not start: \(error.localizedDescription)")
     }
     commands.opened()
-    emit("ready", inFormat.description)
+    emit("ready", opened)
     await commands.waitForStop()
     mic.stop()
 }
