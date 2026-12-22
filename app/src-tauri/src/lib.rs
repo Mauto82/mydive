@@ -319,6 +319,27 @@ fn escape() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
 
+impl voice::Host for AppHandle {
+    fn tell(&self, heard: voice::Heard) {
+        let _ = self.emit("voice", heard);
+    }
+
+    fn log(&self) -> voice::Log {
+        voice::Log::open(self.path().app_log_dir().ok())
+    }
+
+    fn heard(&self, text: String, purpose: voice::Purpose) {
+        on_heard(self, text, purpose);
+    }
+}
+
+/// The voice settings as they are now.
+fn voice_settings(app: &AppHandle) -> (Voice, voice::Setup) {
+    let state = app.state::<AppState>();
+    let s = state.store.lock().unwrap().settings().unwrap_or_default();
+    (s.voice, voice::Setup::from(&s))
+}
+
 /// What listening ends with: words to run, or (always mode, nothing for myDive) nothing.
 fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
     let state = app.state::<AppState>();
@@ -346,7 +367,7 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
     }
     let _ = app.emit("voice", voice::Heard::Run { text: text.clone() });
     let guide = state.guide_mode.load(Ordering::SeqCst);
-    // Said in a conversation: the run follows the one before (voice.rs FOLLOW_UP).
+    // Said in a conversation: the run follows the one before (voice/wake.rs FOLLOW_UP).
     let previous = {
         let mut conversation = state.conversation.lock().unwrap();
         if purpose == voice::Purpose::Always && state.ears.conversing() {
@@ -369,12 +390,10 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
 /// In always mode, opens the microphone whenever no task runs and it is not open already.
 fn listen_always(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let (mode, locale) = voice::mode(app);
+    let (mode, setup) = voice_settings(app);
     if mode == Voice::Always {
         let may = || !state.running.load(Ordering::SeqCst) && !state.mic_test.running();
-        state
-            .ears
-            .listen(app, voice::Purpose::Always, &locale, may, on_heard);
+        state.ears.listen(app, &setup, voice::Purpose::Always, may);
     }
 }
 
@@ -387,12 +406,10 @@ fn hold_to_talk(app: &AppHandle, down: bool) {
         }
         return;
     }
-    let (mode, locale) = voice::mode(app);
+    let (mode, setup) = voice_settings(app);
     if mode == Voice::Hold {
         let may = || !state.running.load(Ordering::SeqCst) && !state.mic_test.running();
-        state
-            .ears
-            .listen(app, voice::Purpose::Hold, &locale, may, on_heard);
+        state.ears.listen(app, &setup, voice::Purpose::Hold, may);
     }
 }
 
@@ -457,7 +474,7 @@ fn voice_drop(app: AppHandle) {
 /// Async, so off the main thread: CoreAudio can hang, and a sync command would freeze the app.
 #[tauri::command]
 async fn list_mics(app: AppHandle) -> CmdResult<Vec<voice::Mic>> {
-    tauri::async_runtime::spawn_blocking(move || voice::list_mics(&app))
+    tauri::async_runtime::spawn_blocking(move || voice::list_mics(voice::Host::log(&app)))
         .await
         .map_err(err)?
 }
@@ -479,13 +496,19 @@ fn mic_test_start(
     state.mic_test.opening();
     state.ears.cancel();
     let _ = app.emit("voice", voice::Heard::Off);
-    let started = state.mic_test.start(
-        &app,
-        &mic,
-        gain.clamp(25, 400),
-        &locale,
+    let setup = voice::Setup {
+        locale,
+        mic,
+        gain: gain.clamp(25, 400),
         word,
-        listen_always,
+    };
+    let (told, ended) = (app.clone(), app.clone());
+    let started = state.mic_test.start(
+        &setup,
+        move |t: voice::Tested| {
+            let _ = told.emit("mic-test", t);
+        },
+        move || listen_always(&ended),
     );
     if started.is_err() {
         listen_always(&app);

@@ -2,7 +2,7 @@ purpose: "Lists the microphones for the settings, from CoreAudio, in the app's o
 
 tensions:
   - "Raw CoreAudio calls and not the mydive-listen helper, which used to list them: a new process has to connect to the audio service each time (0.1 s, and 2.5 to 3 s in the app while a microphone was opening), this one is connected already (0 to 1 ms once the app is up). At the app's start both wait for the service, which answers late while the first microphone opens (2026-12-22, experiments section 59)"
-  - "It can block for as long as coreaudiod is stuck: the app calls it on a thread of its own with a limit (voice.rs LIST_LIMIT), never on the main thread"
+  - "It can block for as long as coreaudiod is stuck: the app calls it on a thread of its own with a limit (voice/mics.rs LIST_LIMIT), never on the main thread"
   - "A device counts as a microphone when it has an input stream; virtual ones (BlackHole) and the iPhone's are listed too, as in System Settings"
 
 conceptualTests:
