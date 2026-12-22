@@ -1863,3 +1863,65 @@ fn windows_on_another_desktop_come_with_the_screenshot_even_without_controls() {
     );
     assert!(shot(vec![]).contains("preventivo.txt"));
 }
+
+#[test]
+fn a_click_waits_when_its_target_moved_while_the_model_was_thinking() {
+    let click = |x, y| Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(Point { x, y }),
+        hold: None,
+    };
+    let clicks = |f: &Fake| f.calls().iter().filter(|c| c.starts_with("click")).count();
+    let setup = |changes_at| {
+        let fake = Arc::new(Fake {
+            front: Mutex::new(Some("/Applications/Safari.app".into())),
+            changes_at,
+            ..Fake::default()
+        });
+        let screen = Screen::new(fake.clone(), 1280).unwrap();
+        let opts = ExecutorOptions {
+            settle: Duration::ZERO,
+            ..ExecutorOptions::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let ex = Executor::new(fake.clone(), screen, opts, Arc::new(Yes(true)), stop).unwrap();
+        (fake, ex)
+    };
+    let run = |ex: &mut Executor, a: Action| {
+        ex.execute(&PlannedAction {
+            id: "a".into(),
+            action: a,
+        })
+        .unwrap()
+    };
+
+    // An advert fills the top left corner after the screenshot.
+    let (fake, mut ex) = setup(Some(2));
+    ex.screen.capture().unwrap();
+    let r = run(&mut ex, click(80, 80));
+    assert!(!r.ok && r.text.starts_with("Not clicked"), "{}", r.text);
+    assert_eq!(clicks(&fake), 0);
+    // The next one goes through, screenshot or not: something that always moves must not block.
+    assert!(run(&mut ex, click(80, 80)).ok);
+    assert_eq!(clicks(&fake), 1);
+
+    // Elsewhere on the same screen nothing moved.
+    let (fake, mut ex) = setup(Some(2));
+    ex.screen.capture().unwrap();
+    assert!(run(&mut ex, click(600, 400)).ok);
+    assert_eq!(clicks(&fake), 1);
+
+    // After an action of its own the screen is meant to change.
+    let (fake, mut ex) = setup(Some(2));
+    ex.screen.capture().unwrap();
+    run(
+        &mut ex,
+        Action::Key {
+            combo: "escape".into(),
+            repeat: 1,
+        },
+    );
+    assert!(run(&mut ex, click(80, 80)).ok);
+    assert_eq!(clicks(&fake), 1);
+}

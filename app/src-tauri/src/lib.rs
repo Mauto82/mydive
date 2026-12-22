@@ -451,8 +451,8 @@ fn voice_drop(app: AppHandle) {
 /// The system's microphones, for the settings.
 /// Async, so off the main thread: CoreAudio can hang, and a sync command would freeze the app.
 #[tauri::command]
-async fn list_mics() -> CmdResult<Vec<voice::Mic>> {
-    tauri::async_runtime::spawn_blocking(voice::list_mics)
+async fn list_mics(app: AppHandle) -> CmdResult<Vec<voice::Mic>> {
+    tauri::async_runtime::spawn_blocking(move || voice::list_mics(&app))
         .await
         .map_err(err)?
 }

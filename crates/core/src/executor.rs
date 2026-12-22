@@ -203,6 +203,11 @@ impl Default for ExecutorOptions {
     }
 }
 
+/// What the model is told when a click's target moved before the click.
+const MOVED: &str = "Not clicked: the page changed at that point after your screenshot (something \
+    loaded and moved it, often an advert), so the click would have hit something else. Take a new \
+    look and click your target where it is now.";
+
 /// Ends the whole run, as opposed to a failed action, which the model gets to see.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Abort {
@@ -222,6 +227,8 @@ pub struct Executor {
     grace_until: Option<Instant>,
     /// A button the user allowed that was gone after the answer: (app, label, when). See GRANT.
     granted: Option<(Option<String>, String, Instant)>,
+    /// The last action was a click not made because its target had moved.
+    held_back: bool,
     stop: Arc<AtomicBool>,
 }
 
@@ -251,6 +258,7 @@ impl Executor {
             expected,
             grace_until: None,
             granted: None,
+            held_back: false,
             stop,
         })
     }
@@ -311,6 +319,15 @@ impl Executor {
         if let Err(blocked) = self.guard_host(&pa.action) {
             return Ok(ActionResult::error(&pa.id, blocked));
         }
+        // Once in a row: where something always moves (a video), the second click goes through.
+        let held_back = std::mem::take(&mut self.held_back);
+        if let Action::Click { at: Some(p), .. } = &pa.action
+            && !held_back
+            && self.screen.moved_at(*p)
+        {
+            self.held_back = true;
+            return Ok(ActionResult::error(&pa.id, MOVED));
+        }
         let button = self.risky_button(&pa.action);
         if self.needs_confirmation(&pa.action, button.as_ref()) {
             let what = match &button {
@@ -348,6 +365,9 @@ impl Executor {
                     return Ok(ActionResult::error(&pa.id, error));
                 }
             }
+        }
+        if !pa.action.is_passive() {
+            self.screen.acted();
         }
         if let Action::Type { text } = &pa.action {
             return self.type_checked(&pa.id, text, button);
