@@ -1898,6 +1898,86 @@ each, 20 steps at most):
 - The other desktops come from private window server functions, looked up at run time. Not tested
   with several displays.
 
+### 58. "Computer" lost right after other talk
+
+**Why.** After the restart with 0.2.1 the developer reported that the microphone no longer worked.
+What they saw was a false alarm in the settings (section 59); this defect was found on the way
+there. The log showed levels, and ten phrases settled in three minutes, some of more than
+150 characters, all ignored for having no wake word at the start. The log keeps no words, so what
+was said is not known; people or a video were talking near the Mac. The same had started before the
+restart.
+
+**Cause, reproduced.** Synthetic voice through BlackHole, so nothing is heard in the room. After
+1.4 s without new words the app asked the helper to settle the phrase, and the helper settled
+everything up to that instant. A "Computer" being spoken just then had no result yet and was
+lost: the next phrase was "apri le note", which nothing takes. The code is older than 0.2.1.
+
+**What changed** (branch fix/wake-word-after-talk). The helper settles only when nobody is
+speaking, waiting a second at most. If the phrase goes on instead, the wake word also counts after
+a pause of 0.5 s inside it. The pause is measured on the sound: the recognizer's word times leave
+no gaps.
+
+| "Ieri siamo andati al mare con tutta la famiglia", then "Computer, apri le note" | Before | After |
+|---|---|---|
+| 7 gaps, 0 to 0.9 s added to the time the voice takes to start | 2/7 | 7/7 |
+| The same on file with 0.7 s between them, 3 voices | not run | 3/3 |
+| Talk with "computer" or "my dive" in it and no pause, 5 phrases | not run | 0 taken |
+
+An earlier run of the old helper, with the gaps 0 to 1.5 s, gave 5/7: the loss depends on the
+instant. Still open: talk that never pauses, a television for example, keeps the phrase going, and
+a command said over it is not found.
+
+### 59. "The Mac's audio service does not answer", with a microphone that worked
+
+**Why.** The settings showed that message in red after every restart, with the right microphone
+chosen and sound coming in.
+
+**Cause.** The app gave the list of microphones 3 s. While the first microphone opens at the app's
+start, coreaudiod answers late: a sample of the app shows the listing waiting for its reply. The
+message then stayed until the next successful microphone test.
+
+| Listing the microphones | Time |
+|---|---|
+| At the app's start, 4 starts | 2.2 s once, over 3 s three times |
+| Opening the microphone at the last 3 of them | 2.7, 4.7 and 5.7 s (usually 0.3 to 1 s) |
+| App already up, settings brought to the front, 4 times | 0 to 1 ms |
+
+**What changed.** The limit is 10 s (the first start with it took 5.6 s and gave the list), the message goes away when the list arrives, each listing is
+in the voice log with its time, and the app asks CoreAudio itself instead of starting the helper.
+That last change was my first guess at the cause and was wrong: the times at the start stayed the
+same. It stays because it is faster once the app is up. Why coreaudiod is that slow at the start is
+not known.
+
+### 60. The advert that opened in a loop
+
+**Why.** Asked for a video on YouTube, the app reached the results and then kept opening an advert,
+until the developer stopped it (16 steps, 91 s). The run logs were off, so what it clicked is not
+known.
+
+**Cause, reproduced on a local page.** Results load, the model gets the screenshot and thinks for
+about a second, and meanwhile an advert slides in on top and pushes the videos down. The click lands
+where the video was. The advert opens in a new tab; back on the results it loads again, and so on.
+With positions only (`--no-controls`): whether the app got Chrome's controls was not checked. On the
+real YouTube in Safari the old version opened a video in 3 of 3 runs, no such advert showing.
+
+**What changed.** Before a click by position, if no action ran since the screenshot, the executor
+takes a new frame and compares 80x28 pixels around the target. If more than 8% of them changed the
+click is not made, and the model is told why and gets a new screenshot. Once in a row only, so a
+playing video can still be clicked.
+
+| Local results page with a late advert, glm-5.4, 5 runs each | Before | After |
+|---|---|---|
+| Video opened | 5/5 | 5/5 |
+| Steps | 11, 16, 14, 13, 12 | 4, 4, 8, 4, 4 |
+| Median time | 35 s | 9 s |
+| Advert tabs open at the end | 0, 4, 4, 4, 5 | 0, 0, 1, 0, 0 |
+
+- **Held-out suite:** 15/15, median 13.0 s (14/15 and 14.7 s in section 57).
+- A first series was thrown away: the pages were in a folder called `ads`, and the model, reading
+  the address, took the video it had opened for an advert.
+- Not covered: an advert that is there from the start and looks like a result (0 of 3 runs of the
+  old version fell for one), and one that covers the page.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
