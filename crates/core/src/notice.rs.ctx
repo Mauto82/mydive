@@ -1,0 +1,19 @@
+purpose: "What myDive itself tells the user: a code, its values and the English text, so pages can translate it and code can compare it without reading the words"
+
+tensions:
+  - "Each crate declares its own kinds with notices! (core, store, mcp, the app, the voice helper's in the app): core never lists the app's codes. The macro builds the constants and ALL together, so a kind cannot be declared and left out of the translation test (app/src-tauri/src/notices.rs)"
+  - "The English lives here and in the other notices! lists, not in en.json: the CLI, the logs and the MCP server need it and have no language files"
+  - "Words that are not myDive's (the model's, macOS's, a vendor's error, an action's description) are Notice::raw: no code, shown as they are. An internal error the user should never meet stays raw too"
+  - "Notice::of finds a notice anywhere in an anyhow chain and drops the rest of the chain: a kind whose cause matters to the user takes it as a value ({detail})"
+  - "What the model reads (action results, prompts, the MCP tools' answers) is not translated: a kind used there (DENIED, DESKTOP_BUSY) goes as its English text, so changing that text changes what the model reads"
+  - "RunResult.notice is not serialized: run logs and --json keep only message, as before notices existed"
+
+conceptualTests:
+  - name: "A value is shown as it is"
+    steps:
+      - action: "the step limit question with the model's last words 'typed {used}'"
+        expect: "the words appear as written; only the text's own {used} becomes the number"
+  - name: "A notice survives as an error"
+    steps:
+      - action: "a missing key's notice is given as anyhow context, and the caller turns the error back into a notice"
+        expect: "the same code and values; an error with no notice in it becomes raw text with its whole chain"
