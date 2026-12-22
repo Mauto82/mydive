@@ -9,9 +9,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::action::{Action, ActionResult, Direction, PlannedAction, SETTINGS_PANES, truncate};
+use crate::action::{
+    Action, ActionResult, Button, Direction, PlannedAction, SETTINGS_PANES, truncate,
+};
 use crate::keys::{self, has, parse_combo};
-use crate::platform::{Platform, WindowSig, bundle_name};
+use crate::platform::{Platform, UiTarget, WindowSig, bundle_name};
 use crate::screen::Screen;
 use crate::ui;
 
@@ -36,6 +38,11 @@ const REFOCUS_SETTLE: Duration = Duration::from_millis(300);
 const ANSWER_GRACE: Duration = Duration::from_secs(3);
 /// Between repeats of a cmd shortcut: lets the keys move if the press closed or quit something.
 const REPEAT_SETTLE: Duration = Duration::from_millis(120);
+/// After a yes to a button that was gone by then (a menu closes when myDive's question takes the
+/// keys), the same button pressed again within this time is not asked about twice.
+const GRANT: Duration = Duration::from_secs(120);
+/// Its Delete and Cancella keys clear a digit: nothing to lose, and one question per key press.
+const CALCULATOR: &str = "calculator.app";
 /// myDive's own app, guarded from every interface: the CLI and the MCP server must not drive its
 /// HUD and settings (a model there could point the provider at another server).
 pub const MYDIVE_APP: &str = "mydive.app";
@@ -74,7 +81,8 @@ with the apps it names, through their own windows and menus.";
 pub enum ConfirmMode {
     /// Never ask (disposable VMs, evals).
     None,
-    /// Ask before risky key combos (quit, force quit, move to Trash).
+    /// Ask before risky key combos (quit, force quit, move to Trash), and before a button or a
+    /// menu item that deletes, sends or pays (ui::risky_label).
     Risky,
     /// Ask before every action that changes something.
     All,
@@ -154,6 +162,8 @@ pub struct Executor {
     expected: (f64, f64),
     /// Until then a move re-anchors instead of stopping (ANSWER_GRACE).
     grace_until: Option<Instant>,
+    /// A button the user allowed that was gone after the answer: (app, label, when). See GRANT.
+    granted: Option<(Option<String>, String, Instant)>,
     stop: Arc<AtomicBool>,
 }
 
@@ -182,6 +192,7 @@ impl Executor {
             hosts,
             expected,
             grace_until: None,
+            granted: None,
             stop,
         })
     }
@@ -242,8 +253,12 @@ impl Executor {
         if let Err(blocked) = self.guard_host(&pa.action) {
             return Ok(ActionResult::error(&pa.id, blocked));
         }
-        if self.needs_confirmation(&pa.action) {
-            let what = pa.action.describe();
+        let button = self.risky_button(&pa.action);
+        if self.needs_confirmation(&pa.action, button.as_ref()) {
+            let what = match &button {
+                Some(b) => describe_press(&pa.action, b),
+                None => pa.action.describe(),
+            };
             let before = self.keys_owner();
             let allowed = self.confirmer.confirm(&what);
             // The kill switch while the question is up: the run stops, whatever the answer.
@@ -260,9 +275,24 @@ impl Executor {
             if let Err(blocked) = self.guard_host(&pa.action) {
                 return Ok(ActionResult::error(&pa.id, blocked));
             }
+            // The yes was for that button. Answering takes the keys away from the app, which
+            // closes an open menu: the same click would land on whatever is under it.
+            if let Some(b) = &button {
+                let now = self.risky_button(&pa.action);
+                if !now.is_some_and(|n| same_button(&n, b)) {
+                    let error = format!(
+                        "The user allowed {:?}, but it is no longer there (a menu closes while the \
+                         user answers). Take a screenshot, open it again and choose it: the user \
+                         is not asked twice.",
+                        b.label
+                    );
+                    self.granted = Some((b.app.clone(), b.label.clone(), Instant::now()));
+                    return Ok(ActionResult::error(&pa.id, error));
+                }
+            }
         }
         if let Action::Type { text } = &pa.action {
-            return self.type_checked(&pa.id, text);
+            return self.type_checked(&pa.id, text, button);
         }
         // Asked before the click: the menu is gone after it.
         let on_menu_item = match &pa.action {
@@ -339,8 +369,14 @@ impl Executor {
 
     /// Type in pieces, each Return on its own, and repeat the stop, takeover and host checks
     /// before every piece: a Return can bring another app to the front (Spotlight launching
-    /// Terminal), and a long text must not outlast the user's move or the kill switch.
-    fn type_checked(&mut self, id: &str, text: &str) -> Result<ActionResult, Abort> {
+    /// Terminal), and a long text must not outlast the user's move or the kill switch. `allowed` is
+    /// the risky button the user said yes to: one Return may press it.
+    fn type_checked(
+        &mut self,
+        id: &str,
+        text: &str,
+        mut allowed: Option<UiTarget>,
+    ) -> Result<ActionResult, Abort> {
         let total = text.chars().count();
         if total > MAX_TYPE_CHARS {
             return Ok(ActionResult::error(
@@ -376,9 +412,26 @@ impl Executor {
                         format!("{blocked} (stopped after {typed} of {total} characters)"),
                     ));
                 }
+                // A dialog the Return before opened: nobody was asked about its button.
+                if let Some(b) = self.risky_button(&Action::Type {
+                    text: piece.to_string(),
+                }) && !allowed.take().is_some_and(|a| same_button(&a, &b))
+                {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!(
+                            "Stopped after {typed} of {total} characters: Return would now press \
+                             {:?}. Take a screenshot, and press it on its own if the task needs it.",
+                            b.label
+                        ),
+                    ));
+                }
             }
             if let Err(e) = self.platform.type_text(piece) {
                 return Ok(ActionResult::error(id, format!("{e:#}")));
+            }
+            if piece == "\n" {
+                allowed = None;
             }
             typed += piece.chars().count();
         }
@@ -476,7 +529,53 @@ impl Executor {
         }
     }
 
-    fn needs_confirmation(&self, a: &Action) -> bool {
+    /// The button this action would press, when its label says it deletes, sends or pays: a control
+    /// by number, a click on it, or a Return that presses a dialog's default button.
+    fn risky_button(&self, a: &Action) -> Option<UiTarget> {
+        if self.opts.confirm == ConfirmMode::None {
+            return None;
+        }
+        let button = match a {
+            Action::Press { element } => self
+                .platform
+                .ui_target(*element)
+                .filter(|t| ["button", "menu button", "menu item", "link"].contains(&&*t.role)),
+            Action::Click {
+                button: Button::Left,
+                at,
+                ..
+            } => {
+                let (x, y) = match at {
+                    Some(p) => self.screen.to_logical(*p),
+                    None => self.platform.mouse_position().ok()?,
+                };
+                self.platform.button_at(x, y)
+            }
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. }
+                if parse_combo(combo).is_ok_and(|k| has(&k, "enter")) =>
+            {
+                self.platform.default_button()
+            }
+            Action::Type { text } if text.contains('\n') => self.platform.default_button(),
+            _ => None,
+        }?;
+        let calculator = button
+            .app
+            .as_deref()
+            .is_some_and(|a| bundle_name(a) == CALCULATOR);
+        (!calculator && ui::risky_label(&button.label)).then_some(button)
+    }
+
+    /// Whether to ask the user first. `button` is the risky button the action would press.
+    fn needs_confirmation(&mut self, a: &Action, button: Option<&UiTarget>) -> bool {
+        if let Some(b) = button
+            && let Some((_, _, at)) = self
+                .granted
+                .take_if(|(app, label, _)| *app == b.app && *label == b.label)
+            && at.elapsed() < GRANT
+        {
+            return false;
+        }
         match self.opts.confirm {
             ConfirmMode::None => false,
             ConfirmMode::All => !matches!(
@@ -484,17 +583,20 @@ impl Executor {
                 Action::Screenshot | Action::Zoom { .. } | Action::Wait { .. }
             ),
             ConfirmMode::Risky => match a {
-                Action::Key { combo, .. } | Action::HoldKey { combo, .. } => parse_combo(combo)
-                    .map(|k| keys::is_risky(&k))
-                    .unwrap_or(true),
+                Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                    parse_combo(combo)
+                        .map(|k| keys::is_risky(&k))
+                        .unwrap_or(true)
+                        || button.is_some()
+                }
                 Action::Menu { path } => self.risky_menu(path),
-                _ => false,
+                _ => button.is_some(),
             },
         }
     }
 
     /// A menu item that quits, closes, deletes or moves to the Trash, told by the command behind
-    /// it (the same in every language) or by its shortcut. An item that cannot be resolved is not
+    /// it (the same in every language), by its shortcut, or by its title (Message > Send). An item that cannot be resolved is not
     /// asked about: choosing it fails anyway.
     fn risky_menu(&self, path: &[String]) -> bool {
         let Ok(item) = self.platform.ui_menu_item(path) else {
@@ -508,6 +610,7 @@ impl Executor {
                 .as_deref()
                 .and_then(|s| parse_combo(s).ok())
                 .is_some_and(|k| keys::is_risky(&k))
+            || item.path.last().is_some_and(|t| ui::risky_label(t))
     }
 
     /// Press and set_value go to the control's own app, whatever is in front: it must not be the
@@ -853,6 +956,16 @@ impl Executor {
                     ));
                 }
                 let now = self.keys_owner();
+                if let Some(b) = self.risky_button(action) {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!(
+                            "Stopped after {i} of {n} presses: the next would press {:?}. Take a \
+                             screenshot, and press it on its own if the task needs it.",
+                            b.label
+                        ),
+                    ));
+                }
                 if now != owner {
                     return Ok(ActionResult::error(
                         id,
@@ -1044,6 +1157,27 @@ fn hold_keys(hold: &Option<String>) -> Result<Vec<String>> {
 
 fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+}
+
+/// The same button before and after a question. Not by position: a window may have moved.
+fn same_button(a: &UiTarget, b: &UiTarget) -> bool {
+    a.app == b.app && a.label == b.label
+}
+
+/// What the user is asked: the button by its label, which says more than a number or a point.
+fn describe_press(a: &Action, b: &UiTarget) -> String {
+    let button = format!("{:?}", truncate(&b.label, ui::TEXT_MAX));
+    let app = b
+        .app
+        .as_deref()
+        .and_then(|p| p.trim_end_matches('/').rsplit('/').next())
+        .map(|n| format!(" in {}", n.strip_suffix(".app").unwrap_or(n)))
+        .unwrap_or_default();
+    match a {
+        Action::Press { .. } => format!("press {button}{app}"),
+        Action::Click { .. } => format!("click {button}{app}"),
+        _ => format!("{}, which presses {button}{app}", a.describe()),
+    }
 }
 
 /// Text split for typing: every newline is a piece of its own, the rest in pieces of at most

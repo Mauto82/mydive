@@ -131,9 +131,144 @@ pub const RISKY_COMMANDS: [&str; 10] = [
     "revertDocumentToSaved:",
 ];
 
+/// How a button that deletes, sends or pays starts, in the two languages of myDive's interface.
+/// Whole words, compared after [`label_words`]. A list and not a model: it holds whoever drives
+/// the Mac, costs nothing, and only ever adds a question.
+const RISKY_LABELS: [&str; 45] = [
+    // Deletes, or loses unsaved work.
+    "delete",
+    "erase",
+    "discard",
+    "don't save",
+    "move to trash",
+    "move to the trash",
+    "move to bin",
+    "empty trash",
+    "empty the trash",
+    "empty bin",
+    "elimina",
+    "cancella",
+    "svuota",
+    "sposta nel cestino",
+    "non salvare",
+    // Sends or makes public.
+    "send",
+    "submit",
+    "publish",
+    "invia",
+    "spedisci",
+    "pubblica",
+    // Pays.
+    "pay",
+    "buy",
+    "purchase",
+    "subscribe",
+    "order now",
+    "place order",
+    "place your order",
+    "confirm order",
+    "confirm payment",
+    "confirm purchase",
+    "confirm and pay",
+    "review and pay",
+    "paga",
+    "acquista",
+    "compra",
+    "abbonati",
+    "ordina ora",
+    "effettua ordine",
+    "effettua l'ordine",
+    "conferma ordine",
+    "conferma l'ordine",
+    "conferma pagamento",
+    "conferma acquisto",
+    "conferma e paga",
+];
+
+/// Labels that start like a risky one and are not: the order of shapes, clearing a field.
+const HARMLESS_LABELS: [&str; 8] = [
+    "send to back",
+    "send back",
+    "send backward",
+    "send backwards",
+    "cancella ricerca",
+    "cancella testo",
+    "cancella formattazione",
+    "cancella filtri",
+];
+
+/// Lowercase words, punctuation and apostrophes as breaks: "Don’t Save…" is don, t, save.
+fn label_words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether a button with this label deletes, sends or pays, as far as its first words tell. A
+/// sentence that has the word further on ("How to delete a file") does not.
+pub fn risky_label(label: &str) -> bool {
+    let words = label_words(label);
+    // Alone it posts; "Post office" does not.
+    if words == ["post"] {
+        return true;
+    }
+    let starts = |list: &[&str]| list.iter().any(|p| words.starts_with(&label_words(p)));
+    starts(&RISKY_LABELS) && !starts(&HARMLESS_LABELS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_that_deletes_sends_or_pays_is_risky_in_both_languages() {
+        for l in [
+            "Delete",
+            "Delete…",
+            "Don’t Save",
+            "Don't Save",
+            "Move to Trash",
+            "Send",
+            "Send Message",
+            "Post",
+            "Buy now",
+            "Place your order",
+            "Pay €12.00",
+            "Elimina",
+            "ELIMINA TUTTO",
+            "Sposta nel Cestino",
+            "Non salvare",
+            "Invia",
+            "🗑 Cancella evento",
+            "Paga con carta",
+            "Effettua l’ordine",
+            "Conferma e paga",
+        ] {
+            assert!(risky_label(l), "{l}");
+        }
+        for l in [
+            "",
+            "Cancel",
+            "Annulla",
+            "Save",
+            "Salva",
+            "OK",
+            "Sender",
+            "Payments",
+            "Buyer",
+            "Post office",
+            "Ordina",
+            "Send to Back",
+            "Send Backward",
+            "Cancella ricerca",
+            "How to delete a file",
+            "Eliminati di recente",
+        ] {
+            assert!(!risky_label(l), "{l}");
+        }
+    }
 
     fn control(id: u32, role: &str, label: &str) -> Control {
         Control {

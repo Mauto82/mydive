@@ -1412,6 +1412,35 @@ impl Platform for MacPlatform {
             .is_some_and(|(el, _)| role(el.as_CFTypeRef()).as_deref() == Some("AXMenuItem"))
     }
 
+    fn button_at(&self, x: f64, y: f64) -> Option<UiTarget> {
+        let (mut el, pid) = self.element_at(x, y)?;
+        // The hit test can give the text or the image inside a button (web pages, SwiftUI).
+        for _ in 0..4 {
+            if let Some((role, label, center)) = ax::button(&el) {
+                return Some(UiTarget {
+                    app: app_path_of_pid(pid),
+                    center,
+                    role,
+                    label,
+                });
+            }
+            el = ax_attr(el.as_CFTypeRef(), "AXParent")?;
+        }
+        None
+    }
+
+    fn default_button(&self) -> Option<UiTarget> {
+        // The app that gets the keys, not ui_app: that one skips the hosts.
+        let pid = frontmost_application()?.processIdentifier();
+        let (role, label, center) = ax::default_button(pid)?;
+        Some(UiTarget {
+            app: app_path_of_pid(pid),
+            center,
+            role,
+            label,
+        })
+    }
+
     fn selection_opens(&self) -> Vec<String> {
         let Some((pid, _)) = self.front_window_owner() else {
             return Vec::new();

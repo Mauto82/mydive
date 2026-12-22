@@ -69,7 +69,7 @@ pub enum AtLimit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Confirm {
-    /// Ask before risky key combos (quit, move to Trash).
+    /// Ask before risky actions (quit, move to Trash, a button that deletes, sends or pays).
     Risky,
     /// Ask before every action.
     All,

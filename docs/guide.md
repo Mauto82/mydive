@@ -66,8 +66,10 @@ show what it is doing.
 - **Stop:** press `⌘⇧⎋` at any time.
 - **Take over:** move the mouse. myDive pauses and asks before going on. A small nudge (under about
   40 points, a hand resting on the trackpad) does not count.
-- **Risky actions:** before quitting an app or moving something to the Trash, myDive asks in the
-  orb's bubble. Under **Settings › General › Ask before** you can make it ask before every action.
+- **Risky actions:** before quitting an app, moving something to the Trash, or pressing a button
+  that deletes, sends or pays (in English or Italian), myDive asks in the orb's bubble. It goes by
+  the button's name: a message sent with Return from a chat, or a button on a page the browser
+  does not describe to macOS, is not asked about. Under **Settings › General › Ask before** you can make it ask before every action.
 - **Checking the result:** before saying it is done, myDive looks at a fresh screenshot and checks
   the result: twice by default (**Check the result before finishing**).
 - **The step limit:** after the number of steps in **Step limit** (30 by default), myDive asks

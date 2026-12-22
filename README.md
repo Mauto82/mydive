@@ -46,7 +46,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 **Safety rules.** myDive's own code enforces these, not the prompt:
 
 - **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
-- **Confirmation for risky shortcuts.** It asks before quit, force quit or move to Trash.
+- **Confirmation for risky actions.** It asks before quit, force quit or move to Trash, and before a button that deletes, sends or pays (by its name, in English and Italian).
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.
 - **Screen text is data.** Text it reads on screen is never treated as instructions.
 
@@ -158,8 +158,8 @@ listed there, and **Use this app** removes its local entry.
 The same safety rules apply:
 
 - **Guards:** no clicks or keystrokes into the client app, a terminal or a script runner. A Dock icon or a file counts as the app it opens, so no click on Terminal's icon, no file dropped on it, and no double click on a `.command` in Finder.
-- **Risky shortcuts:** a dialog on that machine asks before them.
-- **Mouse takeover:** moving the mouse between two actions stops the agent, and the server stays paused until you allow it to go on. A no to that question, or to a risky shortcut, is final until you restart the server.
+- **Risky shortcuts and buttons:** a dialog on that machine asks before them.
+- **Mouse takeover:** moving the mouse between two actions stops the agent, and the server stays paused until you allow it to go on. A no to that question, or to a risky action, is final until you restart the server.
 
 Known limits:
 
