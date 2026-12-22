@@ -1,0 +1,18 @@
+purpose: "The front app's controls as the model reads them next to each screenshot, and the types press, set_value and menu share with the platform"
+
+tensions:
+  - "The list comes with every screenshot (Screen::with_controls), read right after the image, so its numbers and positions match the picture the model acts on; a new list replaces the old numbers. The open-source agents that act reliably read the controls instead of guessing them from pixels, and in Freeform the steps a pixel model failed were a menu item and a text field (experiments section 52)"
+  - "Numbers start at 101 (e101): models counted lines and pressed one control off when numbers started at 1 (axline)"
+  - "At most 150 controls, labels and values one line of at most 60 characters: a window can hold thousands of rows, and the list costs tokens every step. Only the latest list stays in the model's history (json_protocol), like the latest image"
+  - "Fewer than 5 labelled controls adds a line that the screenshot is the better guide: canvases, documents and web pages show little to accessibility, and the model must not take an empty list for an empty screen"
+  - "The screenshot stays the source of truth: the list adds what pixels cannot say (exact targets, values, states), it does not replace the image. Drawing on a canvas is still clicks and drags"
+  - "No list for an app that stays out of the screenshots (myDive, its hosts, the apps the user hides): its controls would tell what its windows show"
+  - "A menu item is risky by the command behind it (a Cocoa selector such as terminate: or moveToTrash:, the same in every language) or by its shortcut matching a risky combo: the executor asks before it, as for cmd+q. Titles alone would need every language"
+
+conceptualTests:
+  - name: "One line per control"
+    steps:
+      - action: "render a colour well labelled Fill, value rgb 0.2 0.78 0.35 1, centre (200,100) logical, screenshot at half scale"
+        expect: "e102 color well \"Fill\" = \"rgb 0.2 0.78 0.35 1\" @ (100,50)"
+      - action: "render a view with one labelled control and 40 more found"
+        expect: "the list ends with (+40 more controls not listed) and the line to use the screenshot"

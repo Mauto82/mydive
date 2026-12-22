@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -27,8 +27,11 @@ use core_graphics::window::{
 use image::RgbaImage;
 use mydive_core::action::Button;
 use mydive_core::executor::Confirmer;
-use mydive_core::platform::{Display, Platform, WindowSig, bundle_name};
+use mydive_core::platform::{Display, Platform, UiTarget, WindowSig, bundle_name};
+use mydive_core::ui::{MenuItem, UiView};
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSWorkspace};
+
+mod ax;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -480,6 +483,8 @@ pub struct MacPlatform {
     hosts: OnceLock<Vec<String>>,
     /// Apps the user keeps out of every screenshot (bundle names, lowercase, with .app).
     hidden: Vec<String>,
+    /// The controls of the last ui_view, by number.
+    controls: Mutex<HashMap<u32, ax::Held>>,
 }
 
 impl MacPlatform {
@@ -487,6 +492,7 @@ impl MacPlatform {
         Self {
             hosts: OnceLock::new(),
             hidden: Vec::new(),
+            controls: Mutex::new(HashMap::new()),
         }
     }
 
@@ -788,6 +794,29 @@ impl MacPlatform {
         let pid = front_window_pid(-1)?;
         Some((pid, app_path_of_pid(pid)))
     }
+
+    /// The app whose controls and menus the model works with: the active app, the one whose menu
+    /// bar is shown (Freeform's welcome window is not a normal window, so the front window was
+    /// TextEdit's behind it); the front window's app when the active one stays out of view.
+    fn ui_app(&self) -> Option<(i32, Option<String>)> {
+        if let Some(app) = frontmost_application() {
+            let pid = app.processIdentifier();
+            let path = app_path_of_pid(pid);
+            if !self.kept_out(pid, path.as_deref()) {
+                return Some((pid, path));
+            }
+        }
+        self.front_window_owner()
+    }
+
+    /// An app whose windows stay out of the screenshots: myDive, its hosts, the hidden apps.
+    fn kept_out(&self, pid: i32, path: Option<&str>) -> bool {
+        pid == std::process::id() as i32
+            || path.is_some_and(|p| {
+                self.hosts().iter().any(|h| h.trim_end_matches('/') == p)
+                    || self.hidden.contains(&bundle_name(p))
+            })
+    }
 }
 
 impl MacPlatform {
@@ -851,6 +880,39 @@ impl MacPlatform {
         }
         None
     }
+}
+
+/// NSWorkspace's active app. It learns of a change from a notification its run loop delivers: a
+/// process that never runs one (the CLI) kept the app that was active at the first call, Terminal,
+/// for the whole run, and every keystroke into Freeform was refused (VM, 2026-12-22). One pass of
+/// the main run loop, when called there, brings it up to date. The app runs its run loop anyway.
+/// Keeps the main run loop turning until `done`, for a process whose work runs on other threads
+/// (the CLI's MCP server): NSWorkspace's active app is updated only through it. Main thread only.
+pub fn run_main_loop_until(done: impl Fn() -> bool) {
+    while !done() {
+        unsafe {
+            core_foundation::runloop::CFRunLoopRunInMode(
+                core_foundation::runloop::kCFRunLoopDefaultMode,
+                0.1,
+                0,
+            )
+        };
+        // With no source attached the call returns at once.
+        sleep(Duration::from_millis(50));
+    }
+}
+
+fn frontmost_application() -> Option<objc2::rc::Retained<NSRunningApplication>> {
+    if objc2::MainThreadMarker::new().is_some() {
+        unsafe {
+            core_foundation::runloop::CFRunLoopRunInMode(
+                core_foundation::runloop::kCFRunLoopDefaultMode,
+                0.0,
+                0,
+            )
+        };
+    }
+    NSWorkspace::sharedWorkspace().frontmostApplication()
 }
 
 fn app_path_of_pid(pid: i32) -> Option<String> {
@@ -973,6 +1035,60 @@ fn ax_attr(element: CFTypeRef, name: &'static str) -> Option<CFType> {
 }
 
 impl Platform for MacPlatform {
+    fn ui_view(&self) -> Option<UiView> {
+        let mut held = self.controls.lock().unwrap();
+        held.clear();
+        let (pid, path) = self.ui_app()?;
+        // Its controls would show what its windows do: the screenshot leaves those out.
+        if self.kept_out(pid, path.as_deref()) {
+            return None;
+        }
+        let name = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|a| a.localizedName())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "the front app".into());
+        let (view, controls) = ax::read_view(pid, &name)?;
+        *held = controls;
+        Some(view)
+    }
+
+    fn ui_target(&self, id: u32) -> Option<UiTarget> {
+        let held = self.controls.lock().unwrap();
+        let h = held.get(&id)?;
+        Some(UiTarget {
+            app: app_path_of_pid(h.pid),
+            center: h.center,
+            role: h.role.clone(),
+            label: h.label.clone(),
+        })
+    }
+
+    fn ui_press(&self, id: u32) -> Result<String> {
+        let held = self.controls.lock().unwrap();
+        let Some(h) = held.get(&id) else {
+            bail!("e{id} is not in the latest controls list: take a screenshot first");
+        };
+        ax::press(h, id)
+    }
+
+    fn ui_set_value(&self, id: u32, text: &str) -> Result<String> {
+        let held = self.controls.lock().unwrap();
+        let Some(h) = held.get(&id) else {
+            bail!("e{id} is not in the latest controls list: take a screenshot first");
+        };
+        ax::set_value(h, id, text)
+    }
+
+    fn ui_menu_item(&self, path: &[String]) -> Result<MenuItem> {
+        let (pid, _) = self.ui_app().ok_or_else(|| anyhow!("no app is in front"))?;
+        ax::menu_item(pid, path)
+    }
+
+    fn ui_press_menu(&self, path: &[String]) -> Result<String> {
+        let (pid, _) = self.ui_app().ok_or_else(|| anyhow!("no app is in front"))?;
+        ax::press_menu(pid, path)
+    }
+
     fn screen_size(&self) -> Result<(f64, f64)> {
         let b = CGDisplay::main().bounds();
         Ok((b.size.width, b.size.height))
@@ -1357,7 +1473,7 @@ impl Platform for MacPlatform {
     }
 
     fn active_app(&self) -> Option<String> {
-        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        let app = frontmost_application()?;
         let url = app.bundleURL().or_else(|| app.executableURL())?;
         url.path().map(|p| p.to_string())
     }

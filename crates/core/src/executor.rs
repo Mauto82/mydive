@@ -13,6 +13,7 @@ use crate::action::{Action, ActionResult, Direction, PlannedAction, SETTINGS_PAN
 use crate::keys::{self, has, parse_combo};
 use crate::platform::{Platform, WindowSig, bundle_name};
 use crate::screen::Screen;
+use crate::ui;
 
 pub const MAX_WAIT_S: f64 = 10.0;
 pub const SCROLL_LINES_PER_STEP: i32 = 3;
@@ -269,6 +270,7 @@ impl Executor {
                 let (x, y) = self.screen.to_logical(*p);
                 self.platform.menu_item_at(x, y)
             }
+            Action::Menu { .. } => true,
             _ => false,
         };
         let res = self
@@ -485,8 +487,91 @@ impl Executor {
                 Action::Key { combo, .. } | Action::HoldKey { combo, .. } => parse_combo(combo)
                     .map(|k| keys::is_risky(&k))
                     .unwrap_or(true),
+                Action::Menu { path } => self.risky_menu(path),
                 _ => false,
             },
+        }
+    }
+
+    /// A menu item that quits, closes, deletes or moves to the Trash, told by the command behind
+    /// it (the same in every language) or by its shortcut. An item that cannot be resolved is not
+    /// asked about: choosing it fails anyway.
+    fn risky_menu(&self, path: &[String]) -> bool {
+        let Ok(item) = self.platform.ui_menu_item(path) else {
+            return false;
+        };
+        item.command
+            .as_deref()
+            .is_some_and(|c| ui::RISKY_COMMANDS.contains(&c))
+            || item
+                .shortcut
+                .as_deref()
+                .and_then(|s| parse_combo(s).ok())
+                .is_some_and(|k| keys::is_risky(&k))
+    }
+
+    /// Press and set_value go to the control's own app, whatever is in front: it must not be the
+    /// app running myDive or a terminal, nor an item that opens in one (a Finder row of a
+    /// .command), and nothing may open the selection while it holds such an item.
+    fn guard_control(&self, element: u32) -> Result<(), String> {
+        let Some(target) = self.platform.ui_target(element) else {
+            return Err(format!(
+                "e{element} is not in the latest controls list: take a screenshot and use a number \
+                 from the new list"
+            ));
+        };
+        let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
+        match target.app.as_deref() {
+            Some(app) if protected(app) => {
+                return Err(format!(
+                    "Blocked: e{element} belongs to {}, the app running myDive or a terminal. Use \
+                     open_app to bring the target app to the front, then take a screenshot.",
+                    bundle_name(app)
+                ));
+            }
+            Some(_) => {}
+            None => {
+                return Err(format!(
+                    "Blocked: myDive cannot tell which app e{element} belongs to. Take a \
+                     screenshot and try again."
+                ));
+            }
+        }
+        if let Some((x, y)) = target.center
+            && let Some(app) = self.platform.opens_at(x, y).filter(|a| protected(a))
+        {
+            return Err(format!(
+                "Blocked: e{element} opens in {}, the app running myDive or a terminal. Leave it \
+                 alone and do the task with other apps.",
+                bundle_name(&app)
+            ));
+        }
+        self.guard_selection()
+    }
+
+    /// Menus go to the app whose menu bar is shown (the active app; the front window's when the
+    /// active one is myDive): neither may be the app running myDive or a terminal, as for keys.
+    fn guard_menu(&self) -> Result<(), String> {
+        let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
+        let front = self.platform.front_app();
+        if front.is_none() {
+            return Err(
+                "Blocked: myDive cannot tell which app is in front. Use open_app to \
+                        bring the target app to the front."
+                    .into(),
+            );
+        }
+        match [front, self.platform.active_app()]
+            .into_iter()
+            .flatten()
+            .find(|a| protected(a))
+        {
+            Some(app) => Err(format!(
+                "Blocked: the frontmost app is {}, the app running myDive or a terminal. Use \
+                 open_app to bring the target app to the front, then take a screenshot.",
+                bundle_name(&app)
+            )),
+            None => self.guard_selection(),
         }
     }
 
@@ -547,6 +632,10 @@ impl Executor {
                     Ok(())
                 };
             }
+            Action::Press { element } | Action::SetValue { element, .. } => {
+                return self.guard_control(*element);
+            }
+            Action::Menu { .. } => return self.guard_menu(),
             Action::Type { .. } => Vec::new(),
             Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
                 parse_combo(combo).map_err(|e| e.to_string())?
@@ -692,6 +781,27 @@ impl Executor {
             }
             Action::OpenApp { app } => self.open_app(id, app),
             Action::OpenSettings { pane } => self.open_settings(id, pane),
+            Action::Press { element } => Ok(ActionResult::text(id, p.ui_press(*element)?)),
+            Action::SetValue { element, text } => {
+                let total = text.chars().count();
+                if total > MAX_TYPE_CHARS {
+                    bail!(
+                        "set_value takes at most {MAX_TYPE_CHARS} characters ({total} given): split \
+                         the text"
+                    );
+                }
+                Ok(ActionResult::text(id, p.ui_set_value(*element, text)?))
+            }
+            Action::Menu { path } => {
+                let item = p.ui_menu_item(path)?;
+                if !item.enabled {
+                    bail!(
+                        "{} is disabled now: take a screenshot to see why",
+                        item.path.join(" > ")
+                    );
+                }
+                Ok(ActionResult::text(id, p.ui_press_menu(path)?))
+            }
             Action::Invalid { reason } => bail!("{reason}"),
         }
     }

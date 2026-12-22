@@ -1713,6 +1713,56 @@ and menu paths, and accessibility actions (press, set value, menu); re-read afte
 say what changed; keep pixels for canvases. Measure on the held-out suite and on app tasks like
 this one, same model, before and after.
 
+### 53. Accessibility actions in myDive: the controls list, press, set_value, menu
+
+**What changed** (branch feat/ax-actions). Every screenshot now comes with the front app's
+controls, read through accessibility right after the image, one line each:
+`e102 button "Continue" @ (512,638)`, numbers from 101, positions in screenshot pixels, at most
+150, plus the menu bar's titles. Three new actions: `press` (a control by number), `set_value`
+(a field or slider, then confirm), `menu` (a menu path such as Insert > Shape > Oval). The
+executor guards them like clicks and keys (not in myDive, its hosts or a terminal; a menu item
+that quits, closes or deletes asks first in risky mode). Only the latest list stays in the
+model's history. The MCP server gets `controls`, `press`, `set_value` and `menu` tools.
+
+**Reading cost** (VM, macOS 26): TextEdit 40 to 90 ms, Freeform's welcome window 14 ms.
+
+**A bug the first run found.** The CLI asks NSWorkspace which app is active before every key.
+NSWorkspace learns of a change only through a run loop, and the CLI never ran one: it kept the
+app that was active at its first question for the whole run. Before this change that first
+question came after open_app, by luck. Now the controls list asks at the first screenshot, while
+Terminal is in front, and every keystroke into Freeform was refused as typing into a terminal
+(26 refused steps, the 40-step limit in 283 s: a green circle, an empty text box and the
+Insert menu left open). Checked with a 15-line Swift probe in the VM: the
+active app stayed Terminal after `open -a TextEdit`, and one run-loop pass gave TextEdit. Fix:
+one pass of the main run loop before reading it; the CLI's MCP server now serves on another
+thread and keeps the main run loop turning.
+
+**Freeform, "Apri Freeform, disegna un cerchio, fallo verde e scrivici dentro ciao"**, glm-5.4
+through Ollama cloud, a fresh clone of mydive-golden per run, 40 steps at most, judged on the
+last screenshot:
+
+| Run | Result | Steps | Time | Clicks | press | menu |
+|---|---|---|---|---|---|---|
+| list 1 | green circle, "ciao" inside | 15 | 56 s | 5 | 1 | 3 |
+| list 2 | green (mint) circle, "ciao" inside | 15 | 52 s | 6 | 4 | 2 |
+| list 3 | green circle, "ciao" inside | 16 | 56 s | 2 | 5 | 6 |
+| no list 1 | green circle, "ciao" inside | 21 | 80 s | 17 | 0 | 1 |
+| no list 2 | green circle, "ciao" inside | 13 | 32 s | 5 | 0 | 4 |
+| no list 3 | blue circle, no text: invalid JSON from the model at step 10 | 10 | 33 s | 7 | 0 | 2 |
+
+- With the list: 3 of 3, 15 to 16 steps. Without it (`--no-controls`): 2 of 3, 13 to 21 steps.
+  Three runs each: a direction, not a measurement.
+- The "no list" runs are not the old myDive: the prompt still offers `menu`, which needs no
+  number, and they used it (Insert > Shape > Oval). The circle is a menu item either way.
+- `press` went to the welcome window's Continue button and to the shape and colour controls.
+  `set_value` was never used: the model picked colours from the palette by click.
+- Two runs (list 1, no list 2) left a colour panel open; nothing was left on the board.
+- The model sometimes wrote a menu path of one title ("menu needs path" in the result), then
+  corrected it the next step.
+
+**Next.** The held-out suite with and without the list, to see the cost on tasks that do not
+need it (tokens per step, steps). Then the read-back of what changed after each action.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

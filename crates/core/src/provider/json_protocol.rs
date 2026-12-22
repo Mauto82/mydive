@@ -25,7 +25,10 @@ pub const JSON_RETRIES: u32 = 2;
 const JSON_FIX: &str = "Your last reply was not valid JSON ({error}). Reply again with exactly one \
 JSON object that matches the schema. Inside strings, escape double quotes as \\\" or use single quotes.";
 
-const ACTION_NAMES: [&str; 13] = [
+const ACTION_NAMES: [&str; 16] = [
+    "press",
+    "set_value",
+    "menu",
     "open_app",
     "open_settings",
     "left_click",
@@ -56,6 +59,8 @@ pub fn schema() -> Value {
                         "start_coordinate": {"type": "array", "items": {"type": "integer"}},
                         "region": {"type": "array", "items": {"type": "integer"}},
                         "text": {"type": "string"},
+                        "element": {"type": "string"},
+                        "path": {"type": "array", "items": {"type": "string"}},
                         "app": {"type": "string"},
                         "pane": {"type": "string", "enum": SETTINGS_PANES},
                         "scroll_direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
@@ -81,6 +86,9 @@ You see one screenshot per turn and answer ONLY with JSON:
   "message": "<when done: the answer or a one-sentence summary; else empty>"}}
 
 Actions (only these fields):
+- {{"name": "press", "element": "e101"}} (presses a control of the Controls list: a button, checkbox, tab, row)
+- {{"name": "set_value", "element": "e105", "text": "new value"}} (fills a text field or moves a slider of the list and confirms it, as Return would)
+- {{"name": "menu", "path": ["Format", "Font", "Bold"]}} (chooses an item of the front app's menu bar; the Menus line names the menus)
 - {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
 - {{"name": "open_settings", "pane": "displays"}} (opens that System Settings pane; panes: {panes})
 - {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
@@ -93,6 +101,9 @@ Actions (only these fields):
 - {{"name": "zoom", "region": [x0, y0, x1, y1]}} (returns a close-up of that area next turn)
 Coordinates are pixels of the screenshot: x from 0 to {}, y from 0 to {}.
 After your actions run you get a new screenshot. Click the center of the element you target.
+When the screenshot comes with a Controls list, prefer press, set_value and menu to clicking and
+typing: they cannot miss. Its numbers hold for that screenshot only. Click for what the list lacks
+(drawings on a canvas, web pages), using the positions it gives where they help.
 "#,
         width - 1,
         height - 1,
@@ -112,6 +123,9 @@ pub struct Msg {
     pub role: Role,
     pub text: String,
     pub image: Option<Shot>,
+    /// Where the controls list starts in `text`: it goes with the image, so it is cut when the
+    /// image is dropped (150 lines a step would fill a small context window).
+    pub controls_at: Option<usize>,
 }
 
 /// One HTTP request/response with a vendor.
@@ -158,6 +172,7 @@ impl<T: Transport> JsonAgent<T> {
             role: Role::System,
             text: system_prompt(shot.width, shot.height),
             image: None,
+            controls_at: None,
         }];
         self.add_user(
             format!(
@@ -190,18 +205,29 @@ impl<T: Transport> JsonAgent<T> {
 
     /// Small context windows: keep only the latest image.
     /// A screenshot's note (the displays, where the mouse is) goes with it.
+    /// So is the front app's controls list, until the next screenshot.
     fn add_user(&mut self, text: String, shot: Option<&Shot>) {
-        let text = match shot.and_then(|s| s.note.as_deref()) {
+        let mut text = match shot.and_then(|s| s.note.as_deref()) {
             Some(note) => format!("{text}\n{note}"),
             None => text,
         };
+        let controls_at = shot.and_then(|s| s.controls.as_deref()).map(|c| {
+            let at = text.len();
+            text.push('\n');
+            text.push_str(c);
+            at
+        });
         for m in &mut self.messages {
             m.image = None;
+            if let Some(at) = m.controls_at.take() {
+                m.text.truncate(at);
+            }
         }
         self.messages.push(Msg {
             role: Role::User,
             text,
             image: shot.cloned(),
+            controls_at,
         });
     }
 
@@ -216,6 +242,7 @@ impl<T: Transport> JsonAgent<T> {
             role: Role::Assistant,
             text: reply.content.clone(),
             image: None,
+            controls_at: None,
         });
 
         if let Some(why) = reply.refusal {
@@ -242,6 +269,7 @@ impl<T: Transport> JsonAgent<T> {
                         role: Role::User,
                         text: JSON_FIX.replace("{error}", &error),
                         image: None,
+                        controls_at: None,
                     });
                 } else {
                     // Second retry: drop both bad replies and the correction, sample again.
@@ -352,6 +380,15 @@ pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Pars
     })
 }
 
+/// A control's number as models write it: "e101", "101" or 101.
+fn element(raw: &Value) -> Option<u32> {
+    match raw.get("element")? {
+        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Value::String(s) => crate::ui::parse_id(s),
+        _ => None,
+    }
+}
+
 fn to_action(raw: &Value) -> Action {
     let s = |k: &str| {
         raw.get(k)
@@ -447,6 +484,41 @@ fn to_action(raw: &Value) -> Action {
             })
             .ok_or("zoom needs region: [x0, y0, x1, y1]".to_string()),
         "screenshot" => Ok(Action::Screenshot),
+        "press" => element(raw)
+            .map(|element| Action::Press { element })
+            .ok_or("press needs element: the e-number of a control in the list".to_string()),
+        "set_value" => match (element(raw), raw.get("text").and_then(Value::as_str)) {
+            (Some(element), Some(text)) => Ok(Action::SetValue {
+                element,
+                text: text.to_string(),
+            }),
+            _ => Err("set_value needs element (e-number) and text".to_string()),
+        },
+        "menu" => {
+            let path: Vec<String> = match raw.get("path") {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect(),
+                // "File > Save" as one string.
+                Some(Value::String(p)) => p
+                    .split(['>', '›'])
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if path.len() < 2 {
+                Err(
+                    "menu needs path: the menu title, then the item, like [\"File\", \"Save\"]"
+                        .to_string(),
+                )
+            } else {
+                Ok(Action::Menu { path })
+            }
+        }
         other => Err(format!("unknown action {other:?}")),
     };
     r.unwrap_or_else(invalid)
@@ -582,6 +654,7 @@ mod tests {
             height: 50,
             capture_ms: 0.0,
             note: None,
+            controls: None,
         }
     }
 
@@ -636,6 +709,80 @@ mod tests {
     }
 
     #[test]
+    fn the_controls_list_goes_with_the_latest_screenshot_only() {
+        let mut agent = JsonAgent::new(Scripted {
+            replies: vec![
+                r#"{"observation":"","actions":[{"name":"press","element":"e101"}],"done":false,"message":""}"#,
+                GOOD,
+            ],
+            temps: vec![],
+        });
+        let listed = |n: u32| Shot {
+            controls: Some(format!(
+                "Controls of TextEdit — notes\ne{n} button \"Bold\""
+            )),
+            ..shot()
+        };
+        agent.start("task", None, &listed(101)).unwrap();
+        agent
+            .step(&[ActionResult::ok("a1")], Some(&listed(201)))
+            .unwrap();
+        let texts: Vec<&str> = agent.messages().iter().map(|m| m.text.as_str()).collect();
+        let first = texts[1];
+        assert!(first.ends_with("Current screen:"), "{first}");
+        assert!(
+            !texts.iter().any(|t| t.contains("e101 button")),
+            "{texts:?}"
+        );
+        assert!(texts[3].ends_with("e201 button \"Bold\""), "{}", texts[3]);
+    }
+
+    #[test]
+    fn press_set_value_and_menu_parse_as_models_write_them() {
+        let p = parse(
+            r#"{"observation":"","actions":[{"name":"press","element":"e101"},
+            {"name":"press","element":102},{"name":"set_value","element":"E103","text":"34C759"},
+            {"name":"menu","path":["Insert","Shape","Oval"]},{"name":"menu","path":"File > Save"}],
+            "done":false,"message":""}"#,
+        );
+        let a: Vec<&Action> = p.actions.iter().map(|a| &a.action).collect();
+        assert_eq!(*a[0], Action::Press { element: 101 });
+        assert_eq!(*a[1], Action::Press { element: 102 });
+        assert_eq!(
+            *a[2],
+            Action::SetValue {
+                element: 103,
+                text: "34C759".into()
+            }
+        );
+        assert_eq!(
+            *a[3],
+            Action::Menu {
+                path: vec!["Insert".into(), "Shape".into(), "Oval".into()]
+            }
+        );
+        assert_eq!(
+            *a[4],
+            Action::Menu {
+                path: vec!["File".into(), "Save".into()]
+            }
+        );
+        let p = parse(
+            r#"{"observation":"","actions":[{"name":"press","element":"Bold"},
+            {"name":"set_value","element":"e1"},{"name":"menu","path":["File"]}],
+            "done":false,"message":""}"#,
+        );
+        assert!(
+            p.actions
+                .iter()
+                .all(|a| matches!(a.action, Action::Invalid { .. })),
+            "{:?}",
+            p.actions
+        );
+        assert!(system_prompt(1280, 800).contains("prefer press, set_value and menu"));
+    }
+
+    #[test]
     fn zoom_image_is_sent_when_no_fresh_screen() {
         let zoomed = Shot {
             data: std::sync::Arc::new(vec![9]),
@@ -644,6 +791,7 @@ mod tests {
             height: 10,
             capture_ms: 0.0,
             note: None,
+            controls: None,
         };
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];
         let (text, image) = results_text(&results, None);
