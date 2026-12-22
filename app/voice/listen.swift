@@ -18,7 +18,7 @@
 // part of the Rust app (experiments section 33).
 //
 //   mydive-listen [--locale it_IT] [--word myDive]... [--file clip.wav]
-//                 [--device <CoreAudio UID>] [--gain 1.5]
+//                 [--device <CoreAudio UID>] [--gain 1.5] [--engine speech|dictation]
 //   mydive-listen --list-devices        one {"kind":"device","uid","name","default"} per input
 //
 // --device picks an input instead of the system's (gone: the system's, said in a stage line);
@@ -181,6 +181,8 @@ var words: [String] = []
 var file: String?
 var deviceUID = ""
 var gain: Float = 1
+/// "speech", "dictation" or "" (speech where the Mac has it).
+var engine = ""
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
     switch a {
@@ -188,6 +190,7 @@ while let a = args.next() {
     case "--word": if let w = args.next() { words.append(w) }
     case "--file": file = args.next()
     case "--device": deviceUID = args.next() ?? ""
+    case "--engine": engine = args.next() ?? ""
     case "--gain": gain = min(max(Float(args.next() ?? "") ?? 1, 0.1), 8)
     case "--list-devices": listDevices(); exit(0)
     default: fail("unknown argument \(a)")
@@ -344,10 +347,12 @@ let wanted = Locale(identifier: localeId.isEmpty
 
 /// The recognizer: SpeechTranscriber where the Mac has it (the newer model, measured in
 /// experiments section 33), else DictationTranscriber, the dictation model, which also runs where
-/// SpeechTranscriber does not (virtual machines, some older Macs).
+/// SpeechTranscriber does not (virtual machines, some older Macs). --engine dictation asks for the
+/// dictation model: on macOS 27.4 SpeechTranscriber gave no result until the input ended, so
+/// always mode never saw a phrase settle (experiments section 51).
 let module: any SpeechModule
 let locale: Locale
-if SpeechTranscriber.isAvailable,
+if engine != "dictation", SpeechTranscriber.isAvailable,
    let l = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) {
     locale = l
     module = SpeechTranscriber(
