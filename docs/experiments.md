@@ -1627,6 +1627,92 @@ listening, in the synthetic Italian voice Alice: "myDive, apri la calcolatrice e
 
   One run, as above. It also left an empty text box above the circle, selected.
 
+## 2026-12-22: the microphone after macOS 27.4, and how other agents act
+
+### 51. Always mode heard nothing on macOS 27.4: the speech engine
+
+**Question.** After the developer's Mac restarted on macOS 27.4 (a beta, 26D5036g), always mode
+opened the microphone (levels up to 0.69) but never took a command. Is it the input or the
+recognizer?
+
+**Setup.** The voice log, then the helper on its own with a clip (`--file`, played at its own
+pace, as if spoken). Then 15 clips of the commands myDive gets (Alice and Luca, Italian), each
+through SpeechTranscriber and through the dictation model (`--engine dictation`, new), timing
+the first words after the microphone opened.
+
+**Findings.**
+- The log: the microphone opened, a few characters of a partial came, then nothing settled for
+  minutes. Always mode settles a phrase after a pause in the words being spoken and sends
+  "flush"; with no words while speaking there is nothing to settle.
+- The helper on its own: SpeechTranscriber gave every word at once when the input ended, never
+  while the clip played, also on a 9-second sentence. The dictation model gave words as they
+  were spoken.
+
+| 15 clips | SpeechTranscriber | Dictation |
+|---|---|---|
+| First words after the microphone opened | 5.4–9.0 s, only when the input ended | 1.0–1.4 s, while speaking |
+| Command right, wake word aside | 14 | 14 |
+| "myDive" heard as a form the wake word takes | 2 of 8 | 3 of 8 |
+
+- Both missed TextEdit once ("apritex edit", "text Credit"). Luca's "myDive" came out of dictation
+  as "Ma dai" in 4 of 4: a common Italian exclamation, not added to the wake word's forms, since
+  it would start tasks from ordinary talk.
+- Restarting the app does not change it: every listening already starts a new helper.
+
+**Change.** Always mode and the microphone test use the dictation model. Hold mode keeps
+SpeechTranscriber: its words come on release either way, and it misheard fewer words in
+section 33. Not yet checked: the same on a real microphone, and whether a later 27.4 build streams
+again.
+
+### 52. How the open-source agents act, and Freeform through accessibility
+
+**Question.** On the developer's Mac "draw a circle in Freeform, make it green, write ciao in it"
+failed several times, with glm-5.4 and with Claude through MCP, and left a square, a blue circle
+and stray text on the board. How do the open-source agents do it?
+
+**Read** (their source, not run): vercel-labs/agent-desktop (Rust, Apache-2.0), kadaliao/axline
+(MIT), max1874/open-computer-use (MIT), browser-use/macOS-use and Jeomon/MacOS-Use (MIT),
+simular-ai/Agent-S (Apache-2.0), bytedance/UI-TARS-desktop (Apache-2.0).
+
+- **The Mac agents read the accessibility tree, not pixels.** One line per control: a number,
+  its role and label, its value ("e107 PopUpButton Typeface = Helvetica"), menu-bar commands as
+  paths ("Format > Show Colors"). The model picks a number; the action is an accessibility one
+  (press, set value, pick a menu item), without aiming the mouse.
+- **They check that an action did something.** axline reads the window again until it stops
+  changing and answers with only what changed, or "did not change", so the model does not
+  repeat the action. agent-desktop and open-computer-use read the value back and report
+  delivered and verified, delivered but unverified, or not delivered, and retry only the last.
+  axline against agent-desktop on 4 tasks with Sonnet 5.5: both 100%, 29 against 73 tool calls,
+  270k against 2,145k input tokens (axline's own benchmark).
+- **Refs that cannot point at the wrong control:** numbers start at e101 (models counted lines
+  and pressed one off), and a stale or ambiguous ref is refused, never guessed.
+- **Canvases are the exception.** No project handles shapes on a board through accessibility:
+  axline switches to screenshots when fewer than 5 controls have a label, open-computer-use stops.
+- **The best vision agents split the work.** Agent S3 (OSWorld 62.6%, 69.9% with best-of-10)
+  has the planner describe the target in words and a separate grounding model (UI-TARS) return
+  the point; a reflection step only says on track, off track or done.
+- **None of them undoes what a failed attempt left.**
+
+**Freeform through accessibility, in a disposable VM** (a 60-line Swift tool reading the tree,
+pressing by name and setting values; no click at coordinates):
+
+| Step | How | Result |
+|---|---|---|
+| Circle | Insert > Shape > Oval, a menu item | a circle in the middle of the board, selected |
+| Green | Format > Show Colors, RGB Sliders, the "hex" field set to 34C759 | the circle green; the fill colour well read back rgb 0.20 0.78 0.35 |
+| Text | Return, type "ciao", Esc | "ciao" in the circle |
+
+- The board itself shows nothing to accessibility: the circle is not in the tree. Its colour is,
+  in the Color Fill panel's colour well, which is how a run can check that the colour changed.
+- The pixel agent's trouble was exactly the parts the menu and the panel do by name: finding the
+  shape in a grid of icons and applying a colour.
+- The first dialogs (Welcome, iCloud) were buttons by name too ("Continue", "Not Now").
+
+**Next.** Give the model the accessibility tree next to the screenshot, with numbered controls
+and menu paths, and accessibility actions (press, set value, menu); re-read after each action and
+say what changed; keep pixels for canvases. Measure on the held-out suite and on app tasks like
+this one, same model, before and after.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

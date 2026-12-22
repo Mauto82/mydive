@@ -534,6 +534,7 @@ impl Ears {
         };
         let mut cmd = Command::new(path);
         cmd.args(["--word", WAKE_WORD]);
+        cmd.args(engine_args(purpose));
         if !locale.is_empty() {
             cmd.args(["--locale", locale]);
         }
@@ -1042,6 +1043,18 @@ pub fn mic(app: &AppHandle) -> (String, u32) {
     (s.mic, s.mic_gain)
 }
 
+/// The recognizer for each purpose. Always mode needs words while they are spoken: it settles a
+/// phrase after a pause in them, and on macOS 27.4 SpeechTranscriber gave nothing until the input
+/// ended (first words after 5.4–9 s against 1.0–1.4 s for dictation, experiments section 51), so
+/// no phrase ever settled. Hold mode gets its words on release either way and keeps
+/// SpeechTranscriber, which misheard fewer words (section 33).
+fn engine_args(purpose: Purpose) -> &'static [&'static str] {
+    match purpose {
+        Purpose::Always => &["--engine", "dictation"],
+        Purpose::Hold => &[],
+    }
+}
+
 fn mic_args(mic: &str, gain: u32) -> Vec<String> {
     let mut args = Vec::new();
     if !mic.is_empty() {
@@ -1182,6 +1195,8 @@ impl MicTest {
             helper_path().ok_or("the voice helper (mydive-listen) is missing from the app")?;
         let mut cmd = Command::new(path);
         cmd.args(["--word", WAKE_WORD]);
+        // The test checks what always mode hears, with always mode's engine.
+        cmd.args(engine_args(Purpose::Always));
         if !locale.is_empty() {
             cmd.args(["--locale", locale]);
         }
@@ -1449,6 +1464,12 @@ mod tests {
             ["--device", "BuiltInMicrophoneDevice", "--gain", "2.55"]
         );
         assert_eq!(mic_args("", 50), ["--gain", "0.50"]);
+    }
+
+    #[test]
+    fn always_mode_listens_with_dictation_and_hold_mode_with_speech() {
+        assert_eq!(engine_args(Purpose::Always), ["--engine", "dictation"]);
+        assert!(engine_args(Purpose::Hold).is_empty());
     }
 
     #[test]
