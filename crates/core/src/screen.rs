@@ -135,6 +135,8 @@ pub struct Screen {
     /// Read the front app's controls with every screenshot.
     controls: bool,
     geo: Mutex<Geometry>,
+    /// The last screenshot, until an action changes the screen ([`Screen::acted`]).
+    seen: Mutex<Option<RgbImage>>,
 }
 
 impl Screen {
@@ -148,6 +150,7 @@ impl Screen {
             format: ImageFormat::Png,
             controls: false,
             geo: Mutex::new(geo),
+            seen: Mutex::new(None),
         })
     }
 
@@ -283,6 +286,7 @@ impl Screen {
             (c, e) => c.or(e),
         };
         *self.geo.lock().unwrap() = geo;
+        *self.seen.lock().unwrap() = Some(img);
         Ok(Shot {
             data,
             format: self.format,
@@ -292,6 +296,26 @@ impl Screen {
             note,
             controls,
         })
+    }
+
+    /// An action ran: the last screenshot no longer says what the screen should look like.
+    pub fn acted(&self) {
+        *self.seen.lock().unwrap() = None;
+    }
+
+    /// Whether the screen around this point is no longer what the last screenshot shows, though
+    /// no action ran since: a page moved while the model was thinking. False when it cannot be
+    /// told.
+    pub fn moved_at(&self, p: Point) -> bool {
+        let Some(seen) = self.seen.lock().unwrap().take() else {
+            return false;
+        };
+        let moved = self.frame().is_ok_and(|(_, now)| {
+            now.dimensions() != seen.dimensions()
+                || changed_share(&target(&seen, p), &target(&now, p)) > TARGET_SHARE
+        });
+        *self.seen.lock().unwrap() = Some(seen);
+        moved
     }
 
     /// The screen around a logical point, to tell whether a scroll there moved anything. `None`
@@ -554,6 +578,21 @@ pub enum Waited {
 const PATCH_REACH: f64 = 120.0;
 /// A list that scrolls changes several per cent of the square; a caret 0.1%.
 const PATCH_SHARE: f64 = 0.005;
+
+/// What is compared around a click's target, in the screenshot's pixels to each side: about a
+/// line of text and a few words.
+const TARGET_REACH: (i32, i32) = (40, 14);
+/// A line of text that moved away changes 15% of it or more; a caret about 1%.
+const TARGET_SHARE: f64 = 0.08;
+
+fn target(img: &RgbImage, p: Point) -> RgbImage {
+    let (rx, ry) = TARGET_REACH;
+    let left = (p.x - rx).clamp(0, img.width() as i32) as u32;
+    let top = (p.y - ry).clamp(0, img.height() as i32) as u32;
+    let right = (p.x + rx).clamp(0, img.width() as i32) as u32;
+    let bottom = (p.y + ry).clamp(0, img.height() as i32) as u32;
+    image::imageops::crop_imm(img, left, top, right - left, bottom - top).to_image()
+}
 
 pub struct Patch(RgbImage);
 
