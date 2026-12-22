@@ -48,6 +48,7 @@ export type Heard =
   | { kind: "status"; text: string }
   | { kind: "level"; level: number }
   | { kind: "muted"; on: boolean; text: string }
+  | { kind: "follow"; on: boolean; ms: number }
   | { kind: "off" }
   | { kind: "error"; text: string };
 

@@ -1578,6 +1578,55 @@ Mac that does not trust the certificate.
 So the disk image stays unsigned and only the app is signed, and the README and the guide
 describe Open Anyway. Notarization (a paid Developer ID) would remove every one of these dialogs.
 
+## 2026-12-22: a voice conversation, after Skydive's video
+
+### 50. One wake word, then one command after another
+
+**Question.** In a video of OpenAI's Skydive on a Mac, the user says "Skydive" once and then gives
+commands one at a time ("make it bigger", "red background", "close everything"). myDive needed
+the wake word before every command. With a conversation (after a spoken command has run, the
+next phrase within 15 s needs no wake word; "grazie" or "basta" ends it), does a follow-up work
+end to end?
+
+**Setup.** A disposable clone of `mydive-golden`, glm-5.4 through Ollama, always listening in
+Italian. The VM has no microphone: `MYDIVE_VOICE_FILE` now takes several clips, one per
+listening, in the synthetic Italian voice Alice: "myDive, apri la calcolatrice e calcola 12 per
+7"; "Moltiplica il risultato per 3"; "Grazie"; "Apri le note".
+
+| Clip | First build | With the previous request passed on |
+|---|---|---|
+| myDive, … calcola 12 per 7 | command, 84 (4 steps, 10 s) | command, 84 (17 steps, 129 s; it also opened Photos on the way) |
+| Moltiplica il risultato per 3, no wake word | taken as a command; **21 × 3 = 63**, wrong (10 steps, 48 s) | taken as a command; **84 × 3 = 252** (3 steps, 9 s) |
+| Grazie | conversation ended, nothing ran | conversation ended, nothing ran |
+| Apri le note, no wake word | ignored | ignored |
+
+- The voice side worked as designed both times: the second phrase was taken without myDive, the
+  "Grazie" ended the conversation, and the last phrase needed the wake word again.
+- The first build gave the wrong answer because every task starts from the screen alone: "the
+  result" meant nothing to the model, which typed 3 × 7 and multiplied that. A command said in a
+  conversation now carries the previous request and its outcome (RunOptions previous, after the
+  task, quoted), for the whole run including the verification.
+- While a conversation waits, the answer bubble says "say the next command, no myDive needed ·
+  thanks to finish"; after 15 s of silence it goes and the orb shows the red microphone again.
+- One run per clip, synthetic voice, dictation model, no real microphone: a check that the pieces
+  connect, not a measure of how often follow-ups succeed. The 17-step first run is the model's
+  variance on the same task (4 steps the time before).
+
+- **Several commands back.** The model then got only the last request, and "scrivici dentro ciao"
+  after "disegna un cerchio" and "fallo verde" has to reach the circle two commands back. A
+  conversation now carries all its earlier requests, oldest first (the latest `FOLLOWS_MAX`, 6),
+  and a command with the wake word starts it afresh. Same VM setup, Freeform, clips "myDive, apri
+  Freeform e disegna un cerchio" / "Fallo verde" / "Scrivici dentro ciao" / "Grazie":
+
+  | Command | Result |
+  |---|---|
+  | myDive, apri Freeform e disegna un cerchio | circle drawn (17 steps, 70 s) |
+  | Fallo verde, no wake word | the circle turned green (21 steps, 56 s) |
+  | Scrivici dentro ciao, no wake word | "ciao" inside the green circle (16 steps, 45 s) |
+  | Grazie | conversation ended |
+
+  One run, as above. It also left an empty text box above the circle, selected.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

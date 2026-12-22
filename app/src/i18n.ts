@@ -50,6 +50,7 @@ const en = {
   "voice.countdownState": "{text} (runs in {s} s, click or Esc to cancel)",
   "voice.status": "voice",
   "voice.run": "on it",
+  "voice.follow": "say the next command, no {word} needed · \u201cthanks\u201d to finish",
   // HUD: the run
   "run.look": "Let me look at the screen",
   "run.doneThink": "I think it's done",
@@ -275,6 +276,7 @@ const it: Record<Key, string> = {
   "voice.countdownState": "{text} (parte tra {s} s, clic o Esc per annullare)",
   "voice.status": "voce",
   "voice.run": "ci penso io",
+  "voice.follow": "dimmi il prossimo comando, senza {word} · \u00abgrazie\u00bb per finire",
   "run.look": "Guardo lo schermo",
   "run.doneThink": "Credo di aver finito",
   "run.checking": "controllo",
