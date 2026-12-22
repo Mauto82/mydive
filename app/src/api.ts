@@ -40,7 +40,7 @@ export interface Settings {
   profile: string | null;
 }
 
-/** What the HUD hears from voice.rs. */
+/** What the HUD hears from the voice (voice/session.rs Heard). */
 export type Heard =
   | { kind: "listening"; purpose: "hold" | "always" }
   | { kind: "words"; text: string }

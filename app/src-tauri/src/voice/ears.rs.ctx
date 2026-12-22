@@ -1,0 +1,8 @@
+purpose: "Listening for real: the helper's process, the thread that reads it and the one that keeps the time; session.rs decides, this does"
+
+tensions:
+  - "What a line or a tick asks is done while the session is still locked: the reader and the clock would otherwise tell the HUD things in another order than they happened (a bubble opened by one after the other had closed it). So a Host must not call back into the ears from tell"
+  - "The ears do not know the app: settings come as a Setup, news goes to a Host (AppHandle in lib.rs, a channel in the tests), and the tests put a shell script in the helper's place"
+  - "The kill switch also cancels voice: what is being heard and a command counting down. Without it a command said just before the switch still ran, because begin_task clears the stop flag. A cancelled listening drops what it heard: every listening has an id, and a reader whose id is no longer the current one returns without running anything"
+  - "The microphone closes while a task runs (begin_task cancels listening) and always mode reopens it when the run ends: myDive must not hear its own run. Listening opens only if the caller's check (no run going on) passes while the listening lock is held, so a task starting at the same moment wins. A run from the CLI or the MCP server holds the cross-process run lock, so a spoken command during it is refused"
+  - "MYDIVE_VOICE_FILE plays audio files instead of the microphone, for VM tests (the VMs have no microphone), also in release builds, which is what the VMs run. Several files, separated by ':', play one per listening, so a conversation can be tested; each plays once, then nothing more, or always mode would repeat a command forever"

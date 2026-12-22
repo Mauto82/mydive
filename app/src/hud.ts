@@ -327,7 +327,7 @@ let voiceStatus = false;
  * any level above 0 takes it back, whichever listening it comes from (a cancelled one, after a
  * test or a settings change, never says Muted off). */
 let mutedShown = false;
-/** A conversation (voice.rs FOLLOW_UP): after a spoken command ran, the next one needs no wake
+/** A conversation (voice/wake.rs FOLLOW_UP): after a spoken command ran, the next one needs no wake
  * word for a while. Said under the answer, or in a listening bubble when nothing shows. */
 let following = false;
 let subBeforeFollow = "";

@@ -1,0 +1,4 @@
+purpose: "The Mac's inputs, listed for the settings without ever freezing the app"
+
+tensions:
+  - "CoreAudio can hang when the system's audio service (coreaudiod) is stuck (seen at 120% CPU, 2026-12-20): listing the inputs never returned and the app, waiting on its main thread, froze. Listing runs off the main thread with LIST_LIMIT, and a microphone that does not open after the helper said it is allowed is reported as the audio service, not as the permission; always mode keeps trying after any failure once the microphone was allowed (lost input, stuck service, recognizer error, helper crash), slower each time; a listening that worked for a minute starts the count again, so it listens again once the service is restarted"

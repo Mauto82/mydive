@@ -1,0 +1,4 @@
+purpose: "The microphone test in the settings: level, words and notes shown, nothing run"
+
+tensions:
+  - "The microphone and its gain are chosen in the settings (mic by CoreAudio UID, mic_gain in percent). The gain multiplies myDive's copy of the samples, never the system's input volume, which other apps share. An unplugged choice falls back to the system's input, said in the log and in the test. The settings' microphone test closes voice while it runs (a test 'myDive, apri le note' would otherwise run) and reopens it after; it shows the level and the words, marks them when they start with the wake word, and ends after TEST_LIMIT. It counts as running from the click (MicTest opening), so nothing reopens voice before its helper starts; hold mode checks it too, and a typed task stops it"
