@@ -61,7 +61,7 @@ jobs:
           python -c "from mydive_spike.cli import main; main()" eval --tasks tasks-windows-heldout.toml --dry-run --reset-apps
           exit ($dev + $LASTEXITCODE)
       - run: cargo test --locked --no-run -p mydive-windows -p mydive-cli
-        if: always()
+        if: ${{ !cancelled() }}
       - name: Check the machine
         run: |
           mkdir desktop-test
@@ -72,6 +72,7 @@ jobs:
           Start-Process cmd -ArgumentList "/c", $doctor -Wait
           Get-Content desktop-test\own-terminal.txt
       - name: Open an app and type, through the MCP server
+        if: ${{ !cancelled() }}
         shell: python
         run: |
           import json, subprocess
@@ -94,6 +95,7 @@ jobs:
           assert "notepad.exe" in opened.lower() and "[picture]" in opened, opened
           assert "*" in typed and "[picture]" in typed, typed
       - name: Drive the desktop
+        if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
       - name: Keep the pictures
         if: always()

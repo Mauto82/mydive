@@ -448,7 +448,7 @@ def dry_run(args) -> int:
         if r and (r.returncode or r.stderr.strip()):
             said.append(f"setup {r.returncode}: {r.stderr.strip()[:300]}")
         success, how = judge(t, SimpleNamespace(message=""), env_prefix, True)
-        if success or how.startswith("manual"):
+        if success or how.startswith("manual") or "command not found" in how:
             said.append(f"the check cannot tell ({how})")
         if t.get("teardown"):
             r = sh(env_prefix + t["teardown"])

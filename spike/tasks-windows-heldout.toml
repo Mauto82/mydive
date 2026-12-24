@@ -22,7 +22,7 @@ check = '! test -e "$SANDBOX/old-draft.txt" && powershell -NoProfile -Command "(
 id = "explorer-compress"
 setup = 'rm -rf "$SANDBOX"/photos*; mkdir -p "$SANDBOX/photos"; echo a > "$SANDBOX/photos/beach.txt"; echo b > "$SANDBOX/photos/hills.txt"'
 prompt = "In File Explorer, compress the folder photos in $SANDBOX into a zip archive named photos.zip, next to the folder."
-check = 'unzip -l "$SANDBOX/photos.zip" | grep -q beach.txt'
+check = 'python -m zipfile -l "$SANDBOX/photos.zip" | grep -q beach.txt'
 
 [[task]]
 id = "notepad-insert-line"

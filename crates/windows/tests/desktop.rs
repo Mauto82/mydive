@@ -698,3 +698,21 @@ fn l_back_with_alt_tab_the_address_bar_takes_the_keys() {
     assert!(d.key("Escape").ok);
     close_apps();
 }
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn m_an_app_opens_over_the_start_menu() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.key("ctrl+escape").ok);
+    sleep(Duration::from_secs(1));
+    println!("in front: {}", d.front());
+    save("start-menu", &d.platform.capture().unwrap());
+    let r = d.open("Notepad");
+    save("over-start-menu", &d.platform.capture().unwrap());
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(d.front(), "notepad.exe");
+    d.type_text("over the menu");
+    assert_eq!(d.document(), "over the menu");
+    close_apps();
+}

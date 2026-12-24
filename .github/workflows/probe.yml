@@ -1,0 +1,14 @@
+name: probe
+on:
+  push:
+    branches: ["try/**"]
+jobs:
+  probe:
+    runs-on: windows-11-arm
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github\scripts\probe.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: {name: probe, path: probe, retention-days: 3}
