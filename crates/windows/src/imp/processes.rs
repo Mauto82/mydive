@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor};
 use windows::core::PWSTR;
 
-use super::window_list::pid_of;
+use super::window_list::app_of;
 
 /// The system's own processes above every program: the desktop, not an app that runs myDive.
 const SYSTEM: [&str; 11] = [
@@ -126,7 +126,7 @@ pub fn own_hosts() -> Vec<String> {
         let owner = unsafe { GetAncestor(console, GA_ROOTOWNER) };
         for h in [console, owner] {
             if !h.is_invalid() {
-                hosts.extend(exe_of(pid_of(h)));
+                hosts.extend(app_of(h));
             }
         }
     }

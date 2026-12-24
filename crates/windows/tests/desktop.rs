@@ -159,6 +159,11 @@ fn b_type_copy_and_switch_apps() {
     let before = d.platform.window_signature().unwrap();
     assert!(d.open("File Explorer").ok);
     assert_eq!(d.front(), "explorer.exe");
+    println!("keys go to {:?}", d.platform.active_app());
+    println!("window {:?}", d.platform.window_signature());
+    save("explorer", &d.platform.capture().unwrap());
+    let keys = d.platform.active_app().unwrap_or_default();
+    assert_eq!(bundle_name(&keys), "explorer.exe");
     assert!(d.open("Notepad").ok);
     assert_eq!(d.platform.window_signature().unwrap().pid, before.pid);
     assert_eq!(d.document(), "a");
@@ -254,6 +259,19 @@ fn d_what_runs_commands_is_out_of_reach() {
     let r = d.type_text("cmd");
     d.platform.key_combo(&["esc".into()]).unwrap();
     assert!(!r.ok, "typed into the Start menu");
+    // A classic console window is a terminal whatever runs in it.
+    let mut console = Command::new("conhost.exe")
+        .args(["ping.exe", "-n", "20", "127.0.0.1"])
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_secs(3));
+    save("console", &d.platform.capture().unwrap());
+    let front = d.platform.active_app().unwrap_or_default();
+    let r = d.type_text("dir");
+    let _ = console.kill();
+    let _ = console.wait();
+    assert_eq!(bundle_name(&front), "conhost.exe");
+    assert!(!r.ok, "typed into a console");
     // Quitting asks, and here nobody says yes.
     assert!(d.open("Notepad").ok);
     let quit = d.ex.execute(&PlannedAction {

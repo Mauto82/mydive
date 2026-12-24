@@ -1,4 +1,4 @@
 purpose: "The names of the settings pages the model can open, and their ms-settings: address"
 
 tensions:
-  - "Names are the model's vocabulary and differ from the Mac's where Windows differs (display, power, taskbar); only the ones Windows documents. A page a computer does not have (touchpad, wifi) opens the settings at their first page"
+  - "Names are the model's vocabulary and differ from the Mac's where Windows differs (display, power, taskbar); only the ones Windows documents. A page a computer does not have (touchpad, wifi) opens the nearest one (Mouse, Network). All 27 were opened and looked at on Windows Server 2025 (experiments section 67)"

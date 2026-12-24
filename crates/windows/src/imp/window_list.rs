@@ -19,6 +19,8 @@ use crate::region::Rect;
 
 /// Holds the windows of packaged apps: the app itself is a window inside.
 const FRAME_HOST: &str = "applicationframehost.exe";
+/// What draws a classic console window.
+const CONSOLE: &str = r"C:\Windows\System32\conhost.exe";
 /// The box of the Run dialog where the command goes.
 const RUN_BOX: i32 = 12298;
 
@@ -151,9 +153,13 @@ pub fn window_at(x: f64, y: f64) -> Option<HWND> {
 }
 
 /// The path of the program a window belongs to: for a packaged app the app's own, not that of the
-/// frame around it, and for the Run dialog a name of its own, since Explorer runs what is typed
+/// frame around it; for a console the console's, since Windows names the program running in it,
+/// whichever that is; for the Run dialog a name of its own, since Explorer runs what is typed
 /// there.
 pub fn app_of(hwnd: HWND) -> Option<String> {
+    if class(hwnd) == "ConsoleWindowClass" {
+        return Some(CONSOLE.into());
+    }
     let pid = pid_of(hwnd);
     let exe = exe_of(pid)?;
     match bundle_name(&exe).as_str() {

@@ -201,11 +201,14 @@ fn similar(apps: &[App], name: &str) -> Vec<String> {
             .collect()
     };
     let want = words(name);
-    apps.iter()
-        .filter(|a| words(&a.name).iter().any(|w| want.contains(w)))
-        .map(|a| a.name.clone())
-        .take(8)
-        .collect()
+    let shared = |a: &App| words(&a.name).iter().filter(|w| want.contains(w)).count();
+    let mut near: Vec<(usize, String)> = apps
+        .iter()
+        .map(|a| (shared(a), a.name.clone()))
+        .filter(|(n, _)| *n > 0)
+        .collect();
+    near.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    near.into_iter().map(|(_, name)| name).take(8).collect()
 }
 
 /// Brings the app's window to the front, or starts the app when it has none.
@@ -220,21 +223,52 @@ pub fn open(name: &str) -> Result<()> {
         anyhow!("no app is called {name:?} on this computer{near}")
     })?;
     let theirs = bundle_name(&app.exe);
-    let window = window_list::titled()
-        .into_iter()
-        .find(|h| window_list::app_of(*h).is_some_and(|e| bundle_name(&e) == theirs));
-    match window {
+    match window_of(&theirs) {
         Some(h) => {
             to_front(h);
             Ok(())
         }
-        None => start(&app.open),
+        None => {
+            start(&app.open)?;
+            settle(&theirs);
+            Ok(())
+        }
     }
 }
 
 pub fn open_settings(pane: &str) -> Result<()> {
     let address = panes::address(pane).ok_or_else(|| anyhow!("no settings page {pane:?}"))?;
-    start(&address)
+    start(&address)?;
+    settle("systemsettings.exe");
+    Ok(())
+}
+
+/// The topmost window of a program, minimised ones too.
+fn window_of(program: &str) -> Option<HWND> {
+    window_list::titled()
+        .into_iter()
+        .find(|h| window_list::app_of(*h).is_some_and(|e| bundle_name(&e) == program))
+}
+
+/// Waits for the window of an app just started, and brings it to the front when Windows left it
+/// behind: one that a running process opens (File Explorer's) only blinks in the taskbar.
+fn settle(program: &str) {
+    let front = || {
+        window_list::foreground()
+            .and_then(window_list::app_of)
+            .is_some_and(|e| bundle_name(&e) == program)
+    };
+    for _ in 0..50 {
+        sleep(Duration::from_millis(100));
+        if let Some(h) = window_of(program) {
+            // Most come to the front by themselves, a moment after they appear.
+            sleep(Duration::from_millis(400));
+            if !front() {
+                to_front(h);
+            }
+            return;
+        }
+    }
 }
 
 /// Only for what [`find`] or [`panes::address`] gave: Windows would open a document or a web

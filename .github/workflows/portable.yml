@@ -52,6 +52,28 @@ jobs:
           $doctor = "target\debug\mydive.exe doctor --save desktop-test\own-terminal.png > desktop-test\own-terminal.txt"
           Start-Process cmd -ArgumentList "/c", $doctor -Wait
           Get-Content desktop-test\own-terminal.txt
+      - name: Open an app and type, through the MCP server
+        shell: python
+        run: |
+          import json, subprocess
+          p = subprocess.Popen(["target/debug/mydive.exe", "mcp", "--no-delegate", "--confirm", "none"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+          def ask(n, method, params):
+              p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n")
+              p.stdin.flush()
+              reply = json.loads(p.stdout.readline())
+              text = " ".join(c.get("text", "[picture]") for c in reply.get("result", {}).get("content", []))
+              print(method, params.get("name", ""), "->", text[:400] or str(reply)[:200])
+              return text
+          ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "ci", "version": "0"}})
+          call = lambda n, tool, **a: ask(n, "tools/call", {"name": tool, "arguments": a})
+          opened = call(2, "open_app", app="Notepad")
+          typed = call(3, "type_text", text="from the MCP server")
+          p.stdin.close()
+          p.wait(20)
+          assert "notepad.exe" in opened.lower() and "[picture]" in opened, opened
+          assert "*" in typed and "[picture]" in typed, typed
       - name: Drive the desktop
         run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
       - name: Keep the pictures
