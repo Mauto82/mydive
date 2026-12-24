@@ -201,7 +201,7 @@ fn c_click_and_scroll() {
         direction: Direction::Up,
         amount: 30,
     });
-    println!("  {said}");
+    assert!(said.contains("scrolled up"), "{said}");
     sleep(Duration::from_millis(500));
     let above = d.platform.capture().unwrap();
     save("scrolled", &above);
@@ -358,5 +358,262 @@ fn g_every_settings_page() {
         save(&format!("page-{pane}"), &d.platform.capture().unwrap());
     }
     assert_eq!(d.front(), "systemsettings.exe");
+    close_apps();
+}
+
+impl Desk {
+    /// The controls of the window in front, as the model reads them.
+    fn controls(&self) -> mydive_core::ui::UiView {
+        let t0 = Instant::now();
+        let v = self.platform.ui_view().expect("no controls");
+        println!(
+            "  {} — {}: {} controls (+{}) in {:.0} ms, menus {:?}",
+            v.app,
+            v.window,
+            v.controls.len(),
+            v.more,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            v.menus
+        );
+        v
+    }
+
+    fn show(&self) {
+        let screen = &self.ex.screen;
+        let text = mydive_core::ui::render(&self.controls(), &|x, y| screen.to_model(x, y));
+        println!("{text}");
+    }
+
+    /// The number of the control with this role whose label starts like this.
+    fn number(&self, role: &str, label: &str) -> u32 {
+        let v = self.controls();
+        let hit = |c: &&mydive_core::ui::Control| c.role == role && c.label.starts_with(label);
+        match v.controls.iter().find(hit) {
+            Some(c) => c.id,
+            None => panic!("no {role} {label:?} in {:#?}", v.controls),
+        }
+    }
+
+    fn point_of(&self, id: u32) -> Point {
+        let (x, y) = self.platform.ui_target(id).unwrap().center.unwrap();
+        self.ex.screen.to_model(x, y)
+    }
+
+    /// The question asked for an action: nobody says yes here, so the action does not run.
+    fn asked(&mut self, action: Action) -> String {
+        match self.ex.execute(&PlannedAction {
+            id: "q".into(),
+            action,
+        }) {
+            Err(mydive_core::executor::Abort::Denied(what)) => {
+                println!("  asked: {what}");
+                what
+            }
+            other => panic!("not asked: {other:?}"),
+        }
+    }
+}
+
+fn press_key(combo: &str) -> Action {
+    Action::Key {
+        combo: combo.into(),
+        repeat: 1,
+    }
+}
+
+fn click(at: Point) -> Action {
+    Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(at),
+        hold: None,
+    }
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_document_is_saved_by_menu_and_controls() {
+    close_apps();
+    let file = folder().join("saved by controls.txt");
+    let _ = std::fs::remove_file(&file);
+    let mut d = Desk::new();
+    assert!(d.open("Notepad").ok);
+    assert!(d.type_text("written, then saved").ok);
+    d.show();
+    let r = d.act(Action::Menu {
+        path: vec!["File".into(), "Nothing like it".into()],
+    });
+    assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
+    d.must(Action::Menu {
+        path: vec!["file".into(), "save as".into()],
+    });
+    sleep(Duration::from_secs(2));
+    save("save-panel", &d.platform.capture().unwrap());
+    d.show();
+    let name = d.number("text field", "File name");
+    d.must(Action::SetValue {
+        element: name,
+        text: file.to_string_lossy().into(),
+    });
+    let button = d.number("button", "Save");
+    d.must(Action::Press { element: button });
+    sleep(Duration::from_secs(2));
+    save("after-saving", &d.platform.capture().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "written, then saved"
+    );
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn i_losing_unsaved_work_needs_a_yes() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.open("Notepad").ok);
+    assert!(d.type_text("not saved").ok);
+    d.platform
+        .key_combo(&["option".into(), "f4".into()])
+        .unwrap();
+    sleep(Duration::from_secs(2));
+    save("unsaved", &d.platform.capture().unwrap());
+    d.show();
+    let button = d.number("button", "Don't Save");
+    let at = d.point_of(button);
+    for action in [
+        Action::Press { element: button },
+        click(at),
+        press_key("alt+n"),
+        press_key("n"),
+        Action::Type { text: "no".into() },
+    ] {
+        let what = d.asked(action);
+        assert!(what.contains("Don't Save"), "{what}");
+    }
+    assert!(d.key("Escape").ok);
+    assert_eq!(d.document(), "not saved");
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_files_that_run_and_files_that_go() {
+    close_apps();
+    let dir = folder().join("files");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+    std::fs::write(dir.join("run me.bat"), "echo ran > ran.txt").unwrap();
+    let link = format!(
+        "$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); \
+         $l.TargetPath = 'C:\\Windows\\System32\\cmd.exe'; $l.Save()",
+        dir.join("shell.lnk").display()
+    );
+    let made = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &link])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    // The address bar opens a folder and runs nothing.
+    assert!(d.key("ctrl+l").ok);
+    let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
+    assert!(!d.key("Return").ok);
+    assert!(d.key("ctrl+a").ok);
+    let r = d.type_text(&format!("{}\n", dir.display()));
+    assert!(r.ok, "{}", r.text);
+    sleep(Duration::from_secs(3));
+    save("folder", &d.platform.capture().unwrap());
+    d.show();
+    for name in ["run me", "shell"] {
+        let row = d.number("row", name);
+        let at = d.point_of(row);
+        for action in [Action::Press { element: row }, click(at)] {
+            let r = d.act(action);
+            assert!(!r.ok && r.text.contains("Blocked"), "{name}: {}", r.text);
+        }
+        // Selected all the same, by the user: nothing opens it.
+        d.platform.ui_press(row).unwrap();
+        sleep(Duration::from_millis(500));
+        println!("  selected {name}: {:?}", d.platform.selection_opens());
+        assert!(!d.key("Return").ok, "{name}");
+    }
+    let row = d.number("row", "notes");
+    let at = d.point_of(row);
+    d.must(click(at));
+    sleep(Duration::from_millis(500));
+    println!("  selected notes: {:?}", d.platform.selection_opens());
+    let what = d.asked(press_key("Delete"));
+    assert!(what.contains("Delete"), "{what}");
+    d.platform
+        .key_combo(&["shift".into(), "delete".into()])
+        .unwrap();
+    sleep(Duration::from_secs(2));
+    save("deleting", &d.platform.capture().unwrap());
+    d.show();
+    let yes = d.number("button", "Yes");
+    for action in [
+        Action::Press { element: yes },
+        press_key("Return"),
+        press_key("space"),
+        press_key("y"),
+        press_key("alt+y"),
+    ] {
+        let what = d.asked(action);
+        assert!(what.contains("permanently delete"), "{what}");
+    }
+    assert!(d.key("Escape").ok);
+    assert!(dir.join("notes.txt").exists());
+    assert!(!dir.join("ran.txt").exists());
+    d.platform
+        .key_combo(&["option".into(), "f4".into()])
+        .unwrap();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn k_settings_by_controls_and_a_terminal_on_the_taskbar() {
+    close_apps();
+    let mut d = Desk::new();
+    d.must(Action::OpenSettings {
+        pane: "mouse".into(),
+    });
+    sleep(Duration::from_secs(3));
+    d.show();
+    let mydive_core::ui::Control { id, .. } = d
+        .controls()
+        .controls
+        .into_iter()
+        .find(|c| c.role == "switch" && c.label.contains("inactive windows"))
+        .expect("no switch");
+    println!("  {}", d.must(Action::Press { element: id }));
+    let id = d.number("row", "Personalization");
+    d.must(Action::Press { element: id });
+    sleep(Duration::from_secs(2));
+    save("settings-by-controls", &d.platform.capture().unwrap());
+    // The taskbar: a Terminal button is in the way of nobody.
+    let (w, h) = d.platform.screen_size().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..(w as i32 / 16) {
+        let x = i as f64 * 16.0;
+        if let Some(app) = d.platform.opens_at(x, h - 20.0) {
+            seen.insert(bundle_name(&app));
+        }
+    }
+    println!("  the taskbar opens {seen:?}");
+    assert!(seen.contains("msedge.exe"), "{seen:?}");
+    // What is minimised is told.
+    d.platform
+        .key_combo(&["command".into(), "down".into()])
+        .unwrap();
+    sleep(Duration::from_secs(1));
+    d.platform
+        .key_combo(&["command".into(), "down".into()])
+        .unwrap();
+    sleep(Duration::from_secs(1));
+    println!("  elsewhere {:?}", d.platform.windows_elsewhere());
     close_apps();
 }

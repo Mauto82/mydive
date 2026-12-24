@@ -2,24 +2,30 @@
 //! it. Coordinates are physical pixels: the process declares itself aware of every display's
 //! scale, so Windows neither moves nor stretches anything for it.
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use image::RgbaImage;
 use mydive_core::Os;
 use mydive_core::action::Button;
-use mydive_core::platform::{Display, Platform, WindowSig};
+use mydive_core::platform::{Display, Platform, UiTarget, WindowSig, bundle_name};
+use mydive_core::ui::{MenuItem, OtherWindow, UiView};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 
 mod apps;
 mod clipboard;
+mod controls;
 mod dialog;
+mod elements;
 mod kept_out;
 mod keyboard;
+mod menus;
 mod mouse;
 mod permissions;
 mod processes;
 mod screen;
+mod shell_items;
+mod uia;
 mod window_list;
 
 pub use dialog::DialogConfirmer;
@@ -53,6 +59,10 @@ impl WindowsPlatform {
         self.kept_out.hide(apps);
         self
     }
+}
+
+fn front_window() -> Result<windows::Win32::Foundation::HWND> {
+    window_list::front_window().ok_or_else(|| anyhow!("no window is in front"))
 }
 
 /// Windows needs no run loop to know the active app: only waits.
@@ -142,6 +152,81 @@ impl Platform for WindowsPlatform {
 
     fn app_at(&self, x: f64, y: f64) -> Option<String> {
         window_list::window_at(x, y).and_then(window_list::app_of)
+    }
+
+    fn opens_at(&self, x: f64, y: f64) -> Option<String> {
+        elements::opens_at(x, y)
+    }
+
+    fn menu_item_at(&self, x: f64, y: f64) -> bool {
+        elements::menu_item_at(x, y)
+    }
+
+    fn button_at(&self, x: f64, y: f64) -> Option<UiTarget> {
+        elements::button_at(x, y)
+    }
+
+    fn default_button(&self) -> Option<UiTarget> {
+        elements::default_button()
+    }
+
+    fn key_button(&self, keys: &[String]) -> Option<UiTarget> {
+        elements::key_button(keys)
+    }
+
+    fn return_runs(&self) -> Option<String> {
+        elements::return_runs()
+    }
+
+    fn selection_opens(&self) -> Vec<String> {
+        shell_items::selection_opens()
+    }
+
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        elements::focused_text()
+    }
+
+    fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
+        elements::scroll_position(x, y, horizontal)
+    }
+
+    fn ui_view(&self) -> Option<UiView> {
+        let front = window_list::front_window()?;
+        let app = window_list::app_of(front).filter(|a| !self.kept_out.covers(a))?;
+        controls::view(front, self.os().apps.name(&app).to_string())
+    }
+
+    fn windows_elsewhere(&self) -> Vec<OtherWindow> {
+        let named = |(h, place)| {
+            let app = window_list::app_of(h).filter(|a| !self.kept_out.covers(a))?;
+            Some(OtherWindow {
+                app: self.os().apps.name(&bundle_name(&app)).to_string(),
+                title: window_list::title(h),
+                place,
+            })
+        };
+        let all = window_list::elsewhere();
+        all.into_iter().filter_map(named).collect()
+    }
+
+    fn ui_target(&self, id: u32) -> Option<UiTarget> {
+        controls::target(id)
+    }
+
+    fn ui_press(&self, id: u32) -> Result<String> {
+        controls::press(id)
+    }
+
+    fn ui_set_value(&self, id: u32, text: &str) -> Result<String> {
+        controls::set_value(id, text)
+    }
+
+    fn ui_menu_item(&self, path: &[String]) -> Result<MenuItem> {
+        menus::item(front_window()?, path)
+    }
+
+    fn ui_press_menu(&self, path: &[String]) -> Result<String> {
+        menus::choose(front_window()?, path)
     }
 
     fn window_signature(&self) -> Option<WindowSig> {

@@ -27,6 +27,7 @@ a click. Typing a whole date into one part does not work.",
         closing_keys: "alt+f4, ctrl+w and ctrl+f4",
         keyboard: "a PC keyboard (Ctrl, Alt, Enter)",
         launcher: "taskbar",
+        other_window: "open_app its app, then alt+tab if another window comes up",
     },
     keys: Shortcuts {
         main: "ctrl",

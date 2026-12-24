@@ -467,6 +467,14 @@ impl Executor {
                     ));
                 }
             }
+            if piece == "\n"
+                && let Err(blocked) = self.guard_return()
+            {
+                return Ok(ActionResult::error(
+                    id,
+                    format!("{blocked} (stopped after {typed} of {total} characters)"),
+                ));
+            }
             if let Err(e) = self.platform.type_text(piece) {
                 return Ok(ActionResult::error(id, format!("{e:#}")));
             }
@@ -551,6 +559,18 @@ impl Executor {
         ))
     }
 
+    /// Refuse a Return that would run what is in the field as a command.
+    fn guard_return(&self) -> Result<(), String> {
+        match self.platform.return_runs() {
+            Some(text) if !self.opts.allow_terminal => Err(format!(
+                "Blocked: this field runs what is typed into it, and {:?} is not a folder. Type the \
+                 full path of an existing folder, or press Escape.",
+                truncate(&text, ui::TEXT_MAX)
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Refuse what could open the selection while it holds an item that opens in a terminal: a
     /// .command selected in Finder runs on cmd+o, on Return in an Open panel or from a menu.
     fn guard_selection(&self) -> Result<(), String> {
@@ -601,19 +621,30 @@ impl Executor {
                 };
                 self.platform.button_at(x, y)
             }
-            Action::Key { combo, .. } | Action::HoldKey { combo, .. }
-                if parse_combo(combo).is_ok_and(|k| has(&k, "enter")) =>
-            {
-                self.platform.default_button()
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                self.platform.key_button(&parse_combo(combo).ok()?)
             }
             Action::Type { text } if text.contains('\n') => self.platform.default_button(),
+            // The first character: what the others would meet is not there yet.
+            Action::Type { text } => {
+                let key = match text.chars().next()? {
+                    ' ' => "space".to_string(),
+                    c => c.to_lowercase().to_string(),
+                };
+                self.platform.key_button(&[key])
+            }
             _ => None,
         }?;
         let calculator = button
             .app
             .as_deref()
             .is_some_and(|a| bundle_name(a) == self.os().apps.calculator);
-        (!calculator && ui::risky_label(&button.label)).then_some(button)
+        let risky = ui::risky_label(&button.label)
+            || button
+                .question
+                .as_deref()
+                .is_some_and(|q| ui::risky_answer(&button.label, q));
+        (!calculator && risky).then_some(button)
     }
 
     /// Whether to ask the user first. `button` is the risky button the action would press.
@@ -809,6 +840,9 @@ impl Executor {
                  escape to close it, then use open_app.",
                 bundle_name(&panel)
             ));
+        }
+        if has(&keys, "enter") {
+            self.guard_return()?;
         }
         // Moving the selection is fine; anything else may open it.
         let navigation = !keys.is_empty()
@@ -1252,6 +1286,9 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
+/// The longest part of a dialog's text shown when asking about its Yes.
+const QUESTION_MAX: usize = 200;
+
 /// The same button before and after a question. Not by position: a window may have moved.
 fn same_button(a: &UiTarget, b: &UiTarget) -> bool {
     a.app == b.app && a.label == b.label
@@ -1259,7 +1296,10 @@ fn same_button(a: &UiTarget, b: &UiTarget) -> bool {
 
 /// What the user is asked: the button by its label, which says more than a number or a point.
 fn describe_press(os: &Os, a: &Action, b: &UiTarget) -> String {
-    let button = format!("{:?}", truncate(&b.label, ui::TEXT_MAX));
+    let mut button = format!("{:?}", truncate(&b.label, ui::TEXT_MAX));
+    if let Some(q) = b.question.as_deref().filter(|_| !ui::risky_label(&b.label)) {
+        button += &format!(" to {:?}", truncate(q, QUESTION_MAX));
+    }
     let app = b
         .app
         .as_deref()

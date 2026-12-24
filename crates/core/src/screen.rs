@@ -281,7 +281,9 @@ impl Screen {
             .map(|view| crate::ui::render(&view, &|x, y| to_model(&geo, x, y)));
         let elsewhere = self
             .controls
-            .then(|| crate::ui::render_elsewhere(&self.platform.windows_elsewhere()))
+            .then(|| {
+                crate::ui::render_elsewhere(&self.platform.windows_elsewhere(), self.platform.os())
+            })
             .flatten();
         let controls = match (controls, elsewhere) {
             (Some(c), Some(e)) => Some(format!("{c}\n{e}")),

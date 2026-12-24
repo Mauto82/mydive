@@ -500,9 +500,12 @@ impl MydiveServer {
         let this = self.clone();
         self.locked(ct, move |d| {
             let view = this.platform.ui_view();
-            let elsewhere = mydive_core::ui::render_elsewhere(&this.platform.windows_elsewhere())
-                .map(|e| format!("\n{e}"))
-                .unwrap_or_default();
+            let elsewhere = mydive_core::ui::render_elsewhere(
+                &this.platform.windows_elsewhere(),
+                this.platform.os(),
+            )
+            .map(|e| format!("\n{e}"))
+            .unwrap_or_default();
             match view {
                 Some(v) => {
                     let screen = &d.executor.screen;

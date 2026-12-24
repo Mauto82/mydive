@@ -272,18 +272,18 @@ fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
     })
 }
 
-/// What the executor cannot check yet where the platform does not read the controls.
-fn warn_unguarded() {
+/// Where no model's work has been measured yet.
+fn warn_early() {
     if cfg!(windows) {
         eprintln!(
-            "warning: on Windows myDive cannot yet read what a button says, so it does not ask \
-             before one that deletes, sends or pays: use it in a virtual machine"
+            "warning: myDive on Windows is an early test, tried only on spare machines: use it in a \
+             virtual machine"
         );
     }
 }
 
 fn run(a: RunArgs) -> Result<bool> {
-    warn_unguarded();
+    warn_early();
     let perms = permissions();
     if !perms.accessibility || !perms.screen_recording {
         eprintln!(
@@ -481,7 +481,7 @@ fn model_label(s: &Settings) -> String {
 
 fn mcp(a: McpArgs) -> Result<()> {
     // stdout carries the protocol: every message of ours goes to stderr.
-    warn_unguarded();
+    warn_early();
     let perms = permissions();
     if !perms.accessibility || !perms.screen_recording {
         eprintln!(

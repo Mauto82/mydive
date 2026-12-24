@@ -8,6 +8,7 @@
 //! The screenshot stays: canvases and web pages show little to accessibility.
 
 use crate::action::Point;
+use crate::os::Os;
 
 /// The first control's number: models counted lines and pressed one control off when numbers
 /// started at 1 (axline, experiments section 52).
@@ -78,15 +79,14 @@ pub struct OtherWindow {
 pub const MAX_ELSEWHERE: usize = 20;
 
 /// The open windows the model cannot see, after the controls. `None` when there are none.
-pub fn render_elsewhere(windows: &[OtherWindow]) -> Option<String> {
+pub fn render_elsewhere(windows: &[OtherWindow], os: &Os) -> Option<String> {
     if windows.is_empty() {
         return None;
     }
-    let mut out = vec![
-        "Open windows not on screen (to reach one: open_app its app, then menu Window > its title \
-         if another window comes up):"
-            .to_string(),
-    ];
+    let mut out = vec![format!(
+        "Open windows not on screen (to reach one: {}):",
+        os.words.other_window
+    )];
     for w in windows.iter().take(MAX_ELSEWHERE) {
         let place = match w.place {
             Elsewhere::OtherDesktop => "on another desktop",
@@ -165,7 +165,7 @@ pub fn parse_id(s: &str) -> Option<u32> {
 /// How a button that deletes, sends or pays starts, in the two languages of myDive's interface.
 /// Whole words, compared after [`label_words`]. A list and not a model: it holds whoever drives
 /// the Mac, costs nothing, and only ever adds a question.
-const RISKY_LABELS: [&str; 45] = [
+const RISKY_LABELS: [&str; 47] = [
     // Deletes, or loses unsaved work.
     "delete",
     "erase",
@@ -177,6 +177,8 @@ const RISKY_LABELS: [&str; 45] = [
     "empty trash",
     "empty the trash",
     "empty bin",
+    "empty recycle bin",
+    "move to recycle bin",
     "elimina",
     "cancella",
     "svuota",
@@ -249,9 +251,60 @@ pub fn risky_label(label: &str) -> bool {
     starts(&RISKY_LABELS) && !starts(&HARMLESS_LABELS)
 }
 
+/// Labels that say yes to whatever the dialog asks.
+const AGREEING_LABELS: [&str; 12] = [
+    "yes",
+    "yes to all",
+    "ok",
+    "continue",
+    "confirm",
+    "proceed",
+    "sì",
+    "sì tutti",
+    "sì a tutti",
+    "continua",
+    "conferma",
+    "procedi",
+];
+
+/// Words of a question whose yes deletes, sends or pays.
+const RISKY_WORDS: [&str; 20] = [
+    "delete",
+    "erase",
+    "discard",
+    "permanently",
+    "uninstall",
+    "format",
+    "send",
+    "publish",
+    "pay",
+    "purchase",
+    "eliminare",
+    "elimina",
+    "cancellare",
+    "definitivamente",
+    "disinstallare",
+    "formattare",
+    "inviare",
+    "pubblicare",
+    "pagare",
+    "acquistare",
+];
+
+/// Whether this button says yes to a question about deleting, sending or paying ("Are you sure you
+/// want to permanently delete this file?" Yes): there the label alone is harmless.
+pub fn risky_answer(label: &str, question: &str) -> bool {
+    let label = label_words(label);
+    AGREEING_LABELS.iter().any(|a| label == label_words(a))
+        && label_words(question)
+            .iter()
+            .any(|w| RISKY_WORDS.contains(&w.as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::os::TEST_OS;
 
     #[test]
     fn a_label_that_deletes_sends_or_pays_is_risky_in_both_languages() {
@@ -361,17 +414,35 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_is_risky_when_the_question_is() {
+        let q = "Delete File. Are you sure you want to permanently delete this file?";
+        assert!(risky_answer("Yes", q));
+        assert!(!risky_answer("No", q));
+        assert!(!risky_answer("Cancel", q));
+        let it = "Elimina file. Eliminare definitivamente il file?";
+        assert!(risky_answer("Sì", it));
+        assert!(!risky_answer(
+            "Yes",
+            "Notes.txt already exists. Replace it?"
+        ));
+        assert!(!risky_answer("OK", "The file was deleted by another app."));
+    }
+
+    #[test]
     fn windows_not_on_screen_say_where_they_are() {
-        assert_eq!(render_elsewhere(&[]), None);
+        assert_eq!(render_elsewhere(&[], &TEST_OS), None);
         let w = |title: &str, place| OtherWindow {
             app: "TextEdit".into(),
             title: title.into(),
             place,
         };
-        let text = render_elsewhere(&[
-            w("preventivo.txt", Elsewhere::OtherDesktop),
-            w("a\nb", Elsewhere::Minimised),
-        ])
+        let text = render_elsewhere(
+            &[
+                w("preventivo.txt", Elsewhere::OtherDesktop),
+                w("a\nb", Elsewhere::Minimised),
+            ],
+            &TEST_OS,
+        )
         .unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert!(lines[0].contains("not on screen"));
@@ -381,7 +452,11 @@ mod tests {
         );
         assert_eq!(lines[2], "- TextEdit — \"a b\", minimised or hidden");
         let many = vec![w("x", Elsewhere::OtherDesktop); MAX_ELSEWHERE + 3];
-        assert!(render_elsewhere(&many).unwrap().ends_with("(+3 more)"));
+        assert!(
+            render_elsewhere(&many, &TEST_OS)
+                .unwrap()
+                .ends_with("(+3 more)")
+        );
     }
 
     #[test]

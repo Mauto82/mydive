@@ -263,6 +263,7 @@ impl Platform for MacPlatform {
             center: h.center,
             role: h.role.clone(),
             label: h.label.clone(),
+            question: None,
         })
     }
 

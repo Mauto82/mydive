@@ -44,10 +44,10 @@ pub struct App {
 }
 
 /// COM for the current thread, for as long as it is held.
-struct Com(bool);
+pub struct Com(bool);
 
 impl Com {
-    fn start() -> Self {
+    pub fn start() -> Self {
         // An error means the thread already has it, in another mode: it works, and is not ours to
         // close.
         Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
@@ -62,7 +62,7 @@ impl Drop for Com {
     }
 }
 
-fn owned(s: windows::core::Result<PWSTR>) -> Option<String> {
+pub fn owned(s: windows::core::Result<PWSTR>) -> Option<String> {
     let s = s.ok()?;
     let out = unsafe { s.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(s.0.cast())) };
@@ -160,6 +160,14 @@ pub fn find(name: &str) -> Option<App> {
         });
     }
     choose(&installed().ok()?, name).cloned()
+}
+
+/// The app of an item of the apps folder, as a taskbar button names it.
+pub fn by_id(id: &str) -> Option<App> {
+    let open = format!("shell:AppsFolder\\{id}");
+    let apps = installed().ok()?;
+    apps.into_iter()
+        .find(|a| a.open.eq_ignore_ascii_case(&open))
 }
 
 fn choose<'a>(apps: &'a [App], name: &str) -> Option<&'a App> {
