@@ -4,11 +4,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL,
-};
+use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
 use super::window_list::foreground;
 
@@ -170,38 +167,19 @@ struct Pace {
     gap: u64,
     /// While Shift is still down.
     shifted: u64,
-    /// Also until the window answers.
-    answer: bool,
 }
 
 const PACE: Pace = Pace {
     keys: true,
     gap: 15,
     shifted: 15,
-    answer: false,
 };
 
 fn type_with(text: &str, pace: &Pace) -> Result<()> {
-    let front = foreground();
-    let layout = front
+    let layout = foreground()
         .map(|h| unsafe { GetKeyboardLayout(GetWindowThreadProcessId(h, None)) })
         .unwrap_or_default();
-    let wait = |ms: u64| {
-        sleep(Duration::from_millis(ms));
-        if let Some(h) = front.filter(|_| pace.answer) {
-            let _ = unsafe {
-                SendMessageTimeoutW(
-                    h,
-                    WM_NULL,
-                    WPARAM(0),
-                    LPARAM(0),
-                    SMTO_ABORTIFHUNG,
-                    200,
-                    None,
-                )
-            };
-        }
-    };
+    let wait = |ms: u64| sleep(Duration::from_millis(ms));
     for c in text.chars().filter(|c| *c != '\r') {
         let tap = |vk| send(&[event(vk, false), event(vk, true)]);
         match c {
@@ -293,7 +271,7 @@ mod tests {
         last.unwrap_or_default()
     }
 
-    /// Which way of typing an app gets right: only measured.
+    /// The pace in use gets every text right; the others are printed, to choose again one day.
     #[test]
     #[ignore = "takes over the desktop"]
     fn ways_to_type() {
@@ -301,16 +279,24 @@ mod tests {
         apps::open("Notepad").unwrap();
         sleep(Duration::from_secs(3));
         let ways = [
-            ("itself 5", false, 5, 0, false, false, 4),
-            ("keys 10, shift 10", true, 10, 10, false, false, 10),
-            ("keys 15, shift 15", true, 15, 15, false, false, 30),
+            ("itself 5", false, 5, 0, false, 2),
+            ("keys 10, shift 10", true, 10, 10, false, 3),
+            ("as set", PACE.keys, PACE.gap, PACE.shifted, false, 8),
+            (
+                "as set, caps lock on",
+                PACE.keys,
+                PACE.gap,
+                PACE.shifted,
+                true,
+                3,
+            ),
         ];
-        for (what, own, gap, shifted, answer, caps, times) in ways {
+        let mut failed = Vec::new();
+        for (what, own, gap, shifted, caps, times) in ways {
             let pace = Pace {
                 keys: own,
                 gap,
                 shifted,
-                answer,
             };
             let (mut wrong, mut late, mut interrupted) = (0, 0, 0);
             let mut example = String::new();
@@ -367,9 +353,13 @@ mod tests {
                 "TYPED {what}: wrong {wrong}, late {late}, interrupted {interrupted} of {times}, {:?} each {example:?}",
                 took / times
             );
+            if wrong > 0 && what.starts_with("as set") {
+                failed.push(what);
+            }
         }
         let _ = Command::new("taskkill")
             .args(["/f", "/im", "notepad.exe"])
             .output();
+        assert!(failed.is_empty(), "{failed:?}");
     }
 }
