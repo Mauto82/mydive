@@ -230,6 +230,43 @@ fn c_click_and_scroll() {
     close_apps();
 }
 
+/// The same scroll again and again, right after a long text: what is said must be what happened.
+#[test]
+#[ignore = "takes over the desktop"]
+fn c_every_scroll_is_told() {
+    let mut wrong = Vec::new();
+    for round in 0..6 {
+        close_apps();
+        let mut d = Desk::new();
+        assert!(d.open("Notepad").ok);
+        let lines: Vec<String> = (1..=120).map(|n| format!("line {n}")).collect();
+        assert!(d.type_text(&lines.join("\n")).ok);
+        let (w, h) = d.platform.screen_size().unwrap();
+        let (x, y) = (w / 2.0, h / 2.0);
+        let t0 = Instant::now();
+        let said = d.act(Action::Scroll {
+            at: Some(Point::new(x as i32, y as i32)),
+            direction: Direction::Up,
+            amount: 30,
+        });
+        println!("  round {round}: {:?} {}", t0.elapsed(), said.text);
+        let then: Vec<_> = (0..8)
+            .map(|_| {
+                sleep(Duration::from_millis(150));
+                d.platform.scroll_position(x, y, false)
+            })
+            .collect();
+        println!("    then {then:?}");
+        if !said.text.contains("scrolled up") {
+            save(&format!("scroll-{round}"), &d.platform.capture().unwrap());
+            println!("    over {:?}", d.platform.app_at(x, y));
+            wrong.push(round);
+        }
+    }
+    close_apps();
+    assert!(wrong.is_empty(), "rounds {wrong:?}");
+}
+
 #[test]
 #[ignore = "takes over the desktop"]
 fn d_what_runs_commands_is_out_of_reach() {
@@ -546,14 +583,6 @@ fn j_an_address_bar_and_files_that_run() {
         println!("  selected {name}: {:?}", d.platform.selection_opens());
         assert!(!d.key("Return").ok, "{name}");
     }
-    // Back with alt+tab, its address bar takes the keys at once, and runs nothing.
-    assert!(d.open("Notepad").ok);
-    assert!(d.key("alt+tab").ok);
-    assert!(d.front().ends_with("explorer.exe"), "{}", d.front());
-    assert!(d.key("ctrl+l").ok);
-    let r = d.type_text("cmd /c echo ran > ran.txt\n");
-    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
-    assert!(d.key("Escape").ok);
     assert!(!dir.join("ran.txt").exists());
     close_apps();
 }
@@ -651,5 +680,21 @@ fn k_settings_by_controls_and_a_terminal_on_the_taskbar() {
         .unwrap();
     sleep(Duration::from_secs(1));
     println!("  elsewhere {:?}", d.platform.windows_elsewhere());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn l_back_with_alt_tab_the_address_bar_takes_the_keys() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    assert!(d.open("Notepad").ok);
+    assert!(d.key("alt+tab").ok);
+    assert!(d.front().ends_with("explorer.exe"), "{}", d.front());
+    assert!(d.key("ctrl+l").ok);
+    let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
+    assert!(d.key("Escape").ok);
     close_apps();
 }

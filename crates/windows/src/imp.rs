@@ -115,7 +115,7 @@ impl Platform for WindowsPlatform {
         let across = dy == 0;
         let from = elements::scroll_position(x, y, across);
         mouse::scroll(dx, dy)?;
-        elements::scroll_settles(x, y, across, from);
+        elements::scroll_settles(x, y, across, dy < 0 || dx > 0, from);
         Ok(())
     }
 
