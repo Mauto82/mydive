@@ -120,6 +120,10 @@ fn opener_of(path: &str, depth: u8) -> Option<String> {
         "exe" | "com" | "scr" => return Some(path.into()),
         // Run by the command prompt, though Windows names the file itself as its program.
         "bat" | "cmd" => return Some(r"C:\Windows\System32\cmd.exe".into()),
+        // Opens in an editor, but its menu has Run with PowerShell one click away.
+        "ps1" => {
+            return Some(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe".into());
+        }
         "lnk" if depth < 3 => return opener_of(&target_of(path)?, depth + 1),
         _ => {}
     }
@@ -166,6 +170,7 @@ mod tests {
             opener(r"C:\Windows\System32\cmd.exe").as_deref(),
             Some("cmd.exe")
         );
+        assert_eq!(opener(r"C:\x\a.ps1").as_deref(), Some("powershell.exe"));
         assert_eq!(opener(r"C:\x\folder"), None);
     }
 }

@@ -289,6 +289,50 @@ mod tests {
         sleep(Duration::from_secs(1));
     }
 
+    fn kill_notepad() {
+        let _ = Command::new("taskkill")
+            .args(["/f", "/im", "notepad.exe"])
+            .output();
+        sleep(Duration::from_millis(500));
+    }
+
+    /// Just started, then brought back from behind another window.
+    #[test]
+    #[ignore = "takes over the desktop"]
+    fn an_app_just_opened_takes_the_first_shortcut() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+        use crate::imp::window_list;
+        for h in window_list::titled() {
+            if window_list::class(h) == "CabinetWClass" {
+                unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+            }
+        }
+        sleep(Duration::from_secs(1));
+        let mut seen = Vec::new();
+        for how in ["just started", "brought back"] {
+            let t0 = std::time::Instant::now();
+            apps::open("File Explorer").unwrap();
+            println!("  {how}: open after {:?}", t0.elapsed());
+            focus("before the shortcut");
+            keyboard::combo(&["ctrl".into(), "l".into()]).unwrap();
+            sleep(Duration::from_millis(200));
+            keyboard::type_text("cmd").unwrap();
+            sleep(Duration::from_millis(500));
+            focus("after the shortcut and a text");
+            seen.push((how, elements::return_runs()));
+            keys(&["esc"]);
+            keys(&["esc"]);
+            apps::open("Notepad").unwrap();
+            sleep(Duration::from_secs(1));
+        }
+        kill_notepad();
+        for (how, runs) in seen {
+            assert_eq!(runs.as_deref(), Some("cmd"), "{how}");
+        }
+    }
+
     #[test]
     #[ignore = "looks at the desktop"]
     fn what_the_taskbar_names() {
@@ -315,6 +359,7 @@ mod tests {
     #[test]
     #[ignore = "takes over the desktop"]
     fn where_the_focus_is_in_the_shells_windows() {
+        kill_notepad();
         apps::open("File Explorer").unwrap();
         sleep(Duration::from_secs(3));
         focus("File Explorer, just opened");
@@ -344,9 +389,7 @@ mod tests {
         let runs = elements::return_runs();
         keys(&["esc"]);
         keys(&["esc"]);
-        let _ = Command::new("taskkill")
-            .args(["/f", "/im", "notepad.exe"])
-            .output();
+        kill_notepad();
         assert_eq!(bar.as_deref(), Some("cmd /c echo"));
         assert_eq!(runs.as_deref(), Some("cmd"));
         assert_eq!((search, name), (None, None));

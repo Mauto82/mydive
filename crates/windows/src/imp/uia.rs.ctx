@@ -1,0 +1,7 @@
+purpose: "The one thread that talks to UI Automation, and an element read with all its properties in one call"
+
+tensions:
+  - "A thread of its own holds the elements, which cannot change thread, and callers wait at most 6 s: an app that hangs stops this thread, not the kill switch. A dead thread is started again at the next question"
+  - "Every property comes in one cached read: asked one by one, each is a round trip to the app, and a list of 100 controls would take seconds"
+  - "A property an element lacks must read as missing, not as its default (GetCachedPropertyValueEx with true): otherwise every button is an unchecked box with an empty value"
+  - "The value of a password field is dropped here, so nothing above can show it"

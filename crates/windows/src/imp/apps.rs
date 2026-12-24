@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LMENU,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LMENU,
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName,
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Interface, PWSTR, w};
 
+use super::elements;
 use super::keyboard::send;
 use super::window_list;
 use crate::{manifest, panes};
@@ -274,8 +275,20 @@ fn settle(program: &str) {
             if !front() {
                 to_front(h);
             }
+            wait_for_keys();
             return;
         }
+    }
+}
+
+/// Waits until something in the window has the focus: File Explorer draws its frame first, and a
+/// shortcut pressed before the rest is there is lost.
+fn wait_for_keys() {
+    for _ in 0..20 {
+        if elements::has_focus() {
+            return;
+        }
+        sleep(Duration::from_millis(100));
     }
 }
 
@@ -300,6 +313,9 @@ fn start(what: &str) -> Result<()> {
     Ok(())
 }
 
+/// Assigned to no key.
+const NO_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
 /// Windows lets only the program that got the last input change the window in front; a press of
 /// Alt, alone, makes it this one.
 fn to_front(hwnd: HWND) {
@@ -315,11 +331,11 @@ fn to_front(hwnd: HWND) {
         if there() {
             return;
         }
-        let alt = |up: bool| INPUT {
+        let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VK_LMENU,
+                    wVk: vk,
                     dwFlags: if up {
                         KEYEVENTF_KEYUP
                     } else {
@@ -329,9 +345,11 @@ fn to_front(hwnd: HWND) {
                 },
             },
         };
-        let _ = send(&[alt(false)]);
+        // Alt pressed and released alone opens the window's menus, and the next keys would go
+        // there: a key that means nothing, in between, prevents it.
+        let _ = send(&[key(VK_LMENU, false), key(NO_KEY, false), key(NO_KEY, true)]);
         let _ = unsafe { SetForegroundWindow(hwnd) };
-        let _ = send(&[alt(true)]);
+        let _ = send(&[key(VK_LMENU, true)]);
     }
 }
 

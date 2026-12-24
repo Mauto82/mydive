@@ -105,6 +105,11 @@ fn close_apps() {
     for app in ["notepad.exe", "SystemSettings.exe", "mspaint.exe"] {
         let _ = Command::new("taskkill").args(["/f", "/im", app]).output();
     }
+    // File Explorer's windows, not the program: it is the taskbar too.
+    let close = "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }";
+    let _ = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", close])
+        .output();
     sleep(Duration::from_millis(500));
 }
 
@@ -390,7 +395,7 @@ impl Desk {
         let hit = |c: &&mydive_core::ui::Control| c.role == role && c.label.starts_with(label);
         match v.controls.iter().find(hit) {
             Some(c) => c.id,
-            None => panic!("no {role} {label:?} in {:#?}", v.controls),
+            None => panic!("no {role} {label:?}"),
         }
     }
 
@@ -519,6 +524,7 @@ fn j_an_address_bar_and_files_that_run() {
     // The address bar opens a folder and runs nothing.
     assert!(d.key("ctrl+l").ok);
     let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    save("address-bar", &d.platform.capture().unwrap());
     assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
     assert!(!d.key("Return").ok);
     assert!(d.key("ctrl+a").ok);
@@ -541,9 +547,7 @@ fn j_an_address_bar_and_files_that_run() {
         assert!(!d.key("Return").ok, "{name}");
     }
     assert!(!dir.join("ran.txt").exists());
-    d.platform
-        .key_combo(&["option".into(), "f4".into()])
-        .unwrap();
+    close_apps();
 }
 
 #[test]
@@ -566,6 +570,7 @@ fn j_deleting_a_file_needs_a_yes() {
     d.platform.type_text(&dir.to_string_lossy()).unwrap();
     keys(&d, &["enter"]);
     sleep(Duration::from_secs(2));
+    save("deleting-folder", &d.platform.capture().unwrap());
     d.show();
     let row = d.number("row", "notes");
     let at = d.point_of(row);
@@ -593,9 +598,7 @@ fn j_deleting_a_file_needs_a_yes() {
     }
     assert!(d.key("Escape").ok);
     assert!(dir.join("notes.txt").exists());
-    d.platform
-        .key_combo(&["option".into(), "f4".into()])
-        .unwrap();
+    close_apps();
 }
 
 #[test]

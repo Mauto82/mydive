@@ -104,7 +104,7 @@ a click. Typing a whole date into one part does not work.",
         panes: &panes::NAMES,
         note: |_| None,
     },
-    // Menus by path are not read on Windows yet.
+    // A menu item's command is a number of the app's own: its title and shortcut decide.
     risky_commands: &[],
     main_display: "the main display, with the taskbar",
     // The clock is in the taskbar, at the bottom.

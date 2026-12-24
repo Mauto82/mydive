@@ -268,6 +268,12 @@ pub fn opens_at(x: f64, y: f64) -> Option<String> {
     shell_items::opener_of_shown(window, &names?)
 }
 
+/// Whether a control has the focus, and not the window as a whole.
+pub fn has_focus() -> bool {
+    let frame = [UIA_WindowControlTypeId, UIA_PaneControlTypeId];
+    ask(move |r| r.focused().is_some_and(|n| !frame.contains(&n.kind))).unwrap_or(false)
+}
+
 /// Waits for what an action changed to be readable.
 pub fn settle() {
     std::thread::sleep(Duration::from_millis(150));
