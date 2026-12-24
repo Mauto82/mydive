@@ -5,10 +5,10 @@ on:
 jobs:
   probe:
     runs-on: windows-11-arm
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: .github\scripts\probe.ps1
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: {name: probe, path: probe, retention-days: 3}
+      - run: rustup update stable --no-self-update
+      - run: cargo test --locked --no-run -p mydive-windows --lib
+      - run: .github\scripts\windows-desktop.ps1
+      - run: cargo test --locked -p mydive-windows --lib -- --ignored --nocapture ways_to_type

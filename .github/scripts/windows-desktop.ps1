@@ -1,18 +1,37 @@
-# Windows 11 runners start behind the first-run privacy page, which covers the desktop. Turn that
-# page off with its own policy, without answering it, and close it. Only for throwaway machines.
+# Gives a Windows runner a clear desktop. Windows 11 starts behind the first-run privacy page, with
+# the Start menu open under it, and a window that offers to update WSL comes a little later. The page
+# is turned off with its own policy, without answering it. Only for throwaway machines.
 $ErrorActionPreference = "Continue"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Front {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  public static uint Pid() { uint p; GetWindowThreadProcessId(GetForegroundWindow(), out p); return p; }
+}
+"@
+function InFront { (Get-Process -Id ([Front]::Pid()) -ErrorAction SilentlyContinue).ProcessName }
+
 $policy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
 New-Item -Path $policy -Force | Out-Null
 Set-ItemProperty -Path $policy -Name DisablePrivacyExperience -Value 1 -Type DWord
-foreach ($i in 1..10) {
-    $page = Get-Process WWAHost -ErrorAction SilentlyContinue
-    if ($page) { "closing the first-run page (try $i)"; $page | Stop-Process -Force }
-    Start-Sleep 2
-    if (-not (Get-Process WWAHost -ErrorAction SilentlyContinue) -and $i -ge 3) { break }
+$quiet = 0
+foreach ($i in 1..30) {
+    $before = InFront
+    $did = @()
+    Get-Process WWAHost -ErrorAction SilentlyContinue | ForEach-Object { $did += "first-run page"; $_ | Stop-Process -Force }
+    Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | Where-Object CommandLine -match "--update" |
+        ForEach-Object { $did += "WSL update"; Stop-Process -Id $_.ProcessId -Force }
+    if ($before -in "SearchHost", "StartMenuExperienceHost") { $did += "Start menu"; [Windows.Forms.SendKeys]::SendWait("{ESC}") }
+    if ($did) { "closed: $($did -join ', ')"; $quiet = 0 } else { $quiet++ }
+    # The WSL window comes some seconds after the shell.
+    if ($quiet -ge 10) { break }
+    Start-Sleep 1
 }
-if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { "starting the shell"; Start-Process explorer; Start-Sleep 5 }
-"windows on screen:"
-Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  $($_.ProcessName): $($_.MainWindowTitle)" }
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep 1
+"in front: $(InFront)"
 $v = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
 "$($v.EditionID) $($v.DisplayVersion) build $($v.CurrentBuild).$($v.UBR)"
 exit 0

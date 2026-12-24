@@ -581,6 +581,10 @@ def reset_apps() -> None:
     if WINDOWS:
         for exe in WINDOWS_APPS:
             subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
+        # Notepad keeps the texts nobody saved, and opens with them the next time.
+        time.sleep(0.5)
+        shutil.rmtree(Path(os.environ["LOCALAPPDATA"], "Packages", "Microsoft.WindowsNotepad_8wekyb3d8bbwe",
+                           "LocalState", "TabState"), ignore_errors=True)
         # File Explorer's windows, not the program: it is the taskbar too.
         subprocess.run(["powershell", "-NoProfile", "-Command",
                         "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }"],

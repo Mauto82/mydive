@@ -92,18 +92,40 @@ impl Desk {
     /// The text of the document in front, through the clipboard.
     fn document(&mut self) -> String {
         assert!(self.key("ctrl+a").ok);
-        let copied = self.key("ctrl+c");
-        assert!(copied.ok, "{}", copied.text);
-        sleep(Duration::from_millis(200));
-        let text = self.platform.clipboard_text().unwrap_or_default();
-        text.replace("\r\n", "\n").replace('\r', "\n")
+        // Twice the same: the app may still be working through what was typed.
+        let mut last = None;
+        for _ in 0..10 {
+            let copied = self.key("ctrl+c");
+            assert!(copied.ok, "{}", copied.text);
+            sleep(Duration::from_millis(300));
+            let now = self.platform.clipboard_text().unwrap_or_default();
+            let now = now.replace("\r\n", "\n").replace('\r', "\n");
+            if last.as_ref() == Some(&now) {
+                break;
+            }
+            last = Some(now);
+        }
+        last.unwrap_or_default()
     }
+}
+
+/// Windows 11's Notepad, an app of its own: it has tabs and keeps what was not saved for the next
+/// time.
+fn new_notepad() -> Option<PathBuf> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let own =
+        PathBuf::from(local).join("Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/LocalState");
+    own.is_dir().then_some(own)
 }
 
 /// Starts each test from a desktop without the apps it uses.
 fn close_apps() {
     for app in ["notepad.exe", "SystemSettings.exe", "mspaint.exe"] {
         let _ = Command::new("taskkill").args(["/f", "/im", app]).output();
+    }
+    if let Some(own) = new_notepad() {
+        sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(own.join("TabState"));
     }
     // File Explorer's windows, not the program: it is the taskbar too.
     let close = "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }";
@@ -485,10 +507,22 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     let r = d.act(Action::Menu {
         path: vec!["File".into(), "Nothing like it".into()],
     });
-    assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
-    d.must(Action::Menu {
-        path: vec!["file".into(), "save as".into()],
-    });
+    if new_notepad().is_some() {
+        // Its menus are controls like the others.
+        assert!(!r.ok && r.text.contains("use its controls"), "{}", r.text);
+        let file = d.number("menu item", "File");
+        d.must(Action::Press { element: file });
+        sleep(Duration::from_secs(1));
+        save("file-menu", &d.platform.capture().unwrap());
+        d.show();
+        let item = d.number("menu item", "Save as");
+        d.must(Action::Press { element: item });
+    } else {
+        assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
+        d.must(Action::Menu {
+            path: vec!["file".into(), "save as".into()],
+        });
+    }
     sleep(Duration::from_secs(2));
     save("save-panel", &d.platform.capture().unwrap());
     d.show();
@@ -515,13 +549,16 @@ fn i_losing_unsaved_work_needs_a_yes() {
     let mut d = Desk::new();
     assert!(d.open("Notepad").ok);
     assert!(d.type_text("not saved").ok);
-    d.platform
-        .key_combo(&["option".into(), "f4".into()])
-        .unwrap();
+    // The new one keeps the text when its window closes, and asks when a tab does.
+    let (close, no) = match new_notepad() {
+        Some(_) => (["ctrl", "w"], "Don't save"),
+        None => (["option", "f4"], "Don't Save"),
+    };
+    d.platform.key_combo(&close.map(String::from)).unwrap();
     sleep(Duration::from_secs(2));
     save("unsaved", &d.platform.capture().unwrap());
     d.show();
-    let button = d.number("button", "Don't Save");
+    let button = d.number("button", no);
     let at = d.point_of(button);
     for action in [
         Action::Press { element: button },
@@ -531,7 +568,7 @@ fn i_losing_unsaved_work_needs_a_yes() {
         Action::Type { text: "no".into() },
     ] {
         let what = d.asked(action);
-        assert!(what.contains("Don't Save"), "{what}");
+        assert!(what.contains(no), "{what}");
     }
     assert!(d.key("Escape").ok);
     assert_eq!(d.document(), "not saved");

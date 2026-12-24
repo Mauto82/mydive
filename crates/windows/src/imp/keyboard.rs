@@ -155,26 +155,149 @@ pub fn hold(keys: &[String], secs: f64) -> Result<()> {
     pressed
 }
 
-/// Each character as itself, whatever the layout. A line break and a tab are keys.
+/// Types each character with its key where the layout in front has one, else as itself.
 pub fn type_text(text: &str) -> Result<()> {
+    type_with(text, true, 5)
+}
+
+/// `keys`: with the characters' own keys where they have one. `gap`: milliseconds after each.
+fn type_with(text: &str, keys: bool, gap: u64) -> Result<()> {
+    let layout = foreground()
+        .map(|h| unsafe { GetKeyboardLayout(GetWindowThreadProcessId(h, None)) })
+        .unwrap_or_default();
     for c in text.chars().filter(|c| *c != '\r') {
-        match c {
-            '\n' => send(&[event(VK_RETURN, false), event(VK_RETURN, true)])?,
-            '\t' => send(&[event(VK_TAB, false), event(VK_TAB, true)])?,
-            c => {
-                let mut units = [0u16; 2];
-                let events: Vec<INPUT> = c
-                    .encode_utf16(&mut units)
-                    .iter()
-                    .flat_map(|u| {
-                        [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]
-                            .map(|f| key_event(VIRTUAL_KEY(0), *u, f))
-                    })
-                    .collect();
-                send(&events)?;
-            }
-        }
-        sleep(Duration::from_millis(5));
+        let events = match c {
+            '\n' => vec![event(VK_RETURN, false), event(VK_RETURN, true)],
+            '\t' => vec![event(VK_TAB, false), event(VK_TAB, true)],
+            c => match key_of(c, layout).filter(|_| keys) {
+                Some((vk, true)) => vec![
+                    event(VK_LSHIFT, false),
+                    event(vk, false),
+                    event(vk, true),
+                    event(VK_LSHIFT, true),
+                ],
+                Some((vk, false)) => vec![event(vk, false), event(vk, true)],
+                None => as_itself(c),
+            },
+        };
+        send(&events)?;
+        sleep(Duration::from_millis(gap));
     }
     Ok(())
+}
+
+/// A character without a key: what is sent is the character.
+fn as_itself(c: char) -> Vec<INPUT> {
+    let mut units = [0u16; 2];
+    c.encode_utf16(&mut units)
+        .iter()
+        .flat_map(|u| {
+            [KEYEVENTF_UNICODE, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP]
+                .map(|f| key_event(VIRTUAL_KEY(0), *u, f))
+        })
+        .collect()
+}
+
+/// The key that types exactly this character now, alone or with Shift (the bool). None for the
+/// ones behind AltGr, which is ctrl+alt and could be a shortcut, for accents that wait for the next
+/// letter, and for languages whose letters go through a composition window.
+fn key_of(c: char, layout: HKL) -> Option<(VIRTUAL_KEY, bool)> {
+    const COMPOSED: [usize; 4] = [0x04, 0x11, 0x12, 0x2a]; // Chinese, Japanese, Korean, Vietnamese
+    if COMPOSED.contains(&(layout.0 as usize & 0x3ff)) {
+        return None;
+    }
+    let unit = u16::try_from(c as u32).ok()?;
+    let found = unsafe { VkKeyScanExW(unit, layout) };
+    let [vk, held] = found.to_le_bytes();
+    if found == -1 || held > 1 {
+        return None;
+    }
+    let mut state = [0u8; 256];
+    if held == 1 {
+        state[VK_SHIFT.0 as usize] = 0x80;
+    }
+    state[VK_CAPITAL.0 as usize] = (unsafe { GetKeyState(VK_CAPITAL.0 as i32) } & 1) as u8;
+    let mut typed = [0u16; 8];
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) };
+    // Bit 2: only asks, without leaving an accent waiting.
+    let n = unsafe { ToUnicodeEx(vk as u32, scan, &state, &mut typed, 4, Some(layout)) };
+    (n == 1 && typed[0] == unit).then_some((VIRTUAL_KEY(vk as u16), held == 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::imp::{apps, clipboard};
+
+    fn keys(k: &[&str]) {
+        let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
+        combo(&k).unwrap();
+    }
+
+    /// What the document holds, once the app has caught up with the keys.
+    fn document() -> String {
+        let mut last = None;
+        for _ in 0..20 {
+            keys(&["ctrl", "a"]);
+            keys(&["ctrl", "c"]);
+            sleep(Duration::from_millis(400));
+            let now = clipboard::text().unwrap_or_default().replace("\r\n", "\n");
+            let now = now.replace('\r', "\n");
+            if last.as_ref() == Some(&now) {
+                return now;
+            }
+            last = Some(now);
+        }
+        last.unwrap_or_default()
+    }
+
+    /// Which way of typing an app gets right: only measured.
+    #[test]
+    #[ignore = "takes over the desktop"]
+    fn ways_to_type() {
+        let text = "not saved, bookkeeper; line 100\nTHE Quick (brown) fox: 12,50 è già [x] {y} @ # ~ \\ €\nMississippi 11223344";
+        apps::open("Notepad").unwrap();
+        sleep(Duration::from_secs(3));
+        for (what, with_keys, gap, caps) in [
+            ("itself, 5 ms", false, 5, false),
+            ("itself, 15 ms", false, 15, false),
+            ("itself, 30 ms", false, 30, false),
+            ("keys, 5 ms", true, 5, false),
+            ("keys, 15 ms", true, 15, false),
+            ("keys, 5 ms, caps lock on", true, 5, true),
+        ] {
+            let mut wrong = 0;
+            let mut example = String::new();
+            let mut took = Duration::ZERO;
+            for _ in 0..4 {
+                keys(&["ctrl", "a"]);
+                keys(&["delete"]);
+                sleep(Duration::from_millis(300));
+                if caps {
+                    keys(&["capslock"]);
+                }
+                let t0 = Instant::now();
+                type_with(text, with_keys, gap).unwrap();
+                took += t0.elapsed();
+                if caps {
+                    keys(&["capslock"]);
+                }
+                let got = document();
+                if got != text {
+                    wrong += 1;
+                    example = got;
+                }
+            }
+            println!(
+                "TYPED {what}: wrong {wrong} of 4, {:?} each {example:?}",
+                took / 4
+            );
+        }
+        let _ = Command::new("taskkill")
+            .args(["/f", "/im", "notepad.exe"])
+            .output();
+    }
 }
