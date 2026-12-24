@@ -2116,6 +2116,32 @@ time.
 - These runs use the command-line agent. The app's own parts (voice, orb, settings) were tried
   separately, sections 61 to 64.
 
+## 66. The core without the Mac in it (2026-12-24)
+
+First step towards Windows and Linux: what the rules need to know of a system (its shortcuts,
+terminals, settings panes, the words of the prompts) left the core and became data that each platform
+gives (`crates/core/src/os.rs`, the Mac's in `crates/macos/src/os.rs`).
+
+**Nothing changed on the Mac.** The system prompt, the reply schema, the guide, verification and
+step-limit texts (10,043 bytes) are the same byte for byte before and after. Held-out suite, one pass,
+glm-5.4 through Ollama cloud, `--verify 2`, a disposable VM:
+
+| | Succeeded | Median s/task | False "done" |
+|---|---|---|---|
+| Section 65 | 30/30 | 16.0 | 0 |
+| **Now** | 14/15 | 16.0 | 1 |
+
+- The first request has the same number of input tokens as in section 65 in 14 tasks of 15; the other
+  one is again the first task in a fresh VM.
+- The failure is `textedit-bold`, which had failed in 4 of 35 earlier runs: the model pressed Home,
+  which on a Mac does not move the cursor to the start of the line, made only "ly report" bold, and
+  the verification passed it. Six more runs of that task: 6/6.
+
+**Windows and Linux.** Core, store and MCP server, tests included, pass the compiler's checks for both
+(`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`), from the Mac, without linking. Their tests have
+not run there yet: `.github/workflows/portable.yml` does it. Nothing sees the screen or moves the
+mouse on those systems yet, and the MCP tool descriptions still speak of cmd and System Settings.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

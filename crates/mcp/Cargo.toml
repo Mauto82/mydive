@@ -17,5 +17,6 @@ rmcp.workspace = true
 schemars.workspace = true
 
 [dev-dependencies]
+mydive-macos.workspace = true
 image.workspace = true
 rmcp = { workspace = true, features = ["client"] }

@@ -1,0 +1,6 @@
+purpose: "macOS as the core sees it (MACOS): the shortcuts, apps, settings panes and prompt lines measured on the Mac"
+
+tensions:
+  - "Built on every system, unlike the rest of this crate: it is only data, and the core's and the MCP server's tests need it on Windows and Linux too"
+  - "The words are part of the measured prompt: a change here is a prompt change and goes through the held-out suite (project.ctx)"
+  - "The pane names are the model's vocabulary, not Apple's: imp/settings_panes.rs maps each one to a URL, and its test fails when one has none. crates/mcp repeats the list in a tool description; a test there compares them"

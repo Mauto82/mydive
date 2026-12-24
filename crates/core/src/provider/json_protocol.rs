@@ -13,11 +13,10 @@ use std::time::Instant;
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::action::{
-    Action, ActionResult, Button, Direction, PlannedAction, Point, SETTINGS_PANES,
-};
+use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
 use crate::notice::Notice;
-use crate::prompts::{COMMON_RULES, limit_text, opening, today, verify_text};
+use crate::os::Os;
+use crate::prompts::{common_rules, limit_text, opening, today, verify_text};
 use crate::provider::{Decision, Stop, Usage};
 use crate::screen::Shot;
 
@@ -45,7 +44,7 @@ const ACTION_NAMES: [&str; 16] = [
     "zoom",
 ];
 
-pub fn schema() -> Value {
+pub fn schema(os: &Os) -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -63,7 +62,7 @@ pub fn schema() -> Value {
                         "element": {"type": "string"},
                         "path": {"type": "array", "items": {"type": "string"}},
                         "app": {"type": "string"},
-                        "pane": {"type": "string", "enum": SETTINGS_PANES},
+                        "pane": {"type": "string", "enum": os.settings.panes},
                         "scroll_direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                         "scroll_amount": {"type": "integer"},
                         "duration": {"type": "number"}
@@ -78,9 +77,9 @@ pub fn schema() -> Value {
     })
 }
 
-pub fn system_prompt(width: u32, height: u32) -> String {
+pub fn system_prompt(os: &Os, width: u32, height: u32) -> String {
     format!(
-        r#"{COMMON_RULES}
+        r#"{rules}
 You see one screenshot per turn and answer ONLY with JSON:
 {{"observation": "<one sentence: what the screen shows and whether the last step worked>",
   "actions": [<0 to 5 actions>], "done": <true when the task is complete>,
@@ -91,13 +90,13 @@ Actions (only these fields):
 - {{"name": "set_value", "element": "e105", "text": "new value"}} (fills a text field or moves a slider of the list and confirms it, as Return would)
 - {{"name": "menu", "path": ["Format", "Font", "Bold"]}} (chooses an item of the front app's menu bar; the Menus line names the menus)
 - {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
-- {{"name": "open_settings", "pane": "displays"}} (opens that System Settings pane; panes: {panes})
+- {{"name": "open_settings", "pane": "displays"}} (opens that {settings} pane; panes: {panes})
 - {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
 - {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
 - {{"name": "mouse_move", "coordinate": [x, y]}}
 - {{"name": "scroll", "coordinate": [x, y], "scroll_direction": "up|down|left|right", "scroll_amount": 3}}
 - {{"name": "type", "text": "literal text"}}
-- {{"name": "key", "text": "Return" | "cmd+space" | "cmd+s" | "Escape" | "Tab" ...}}
+- {{"name": "key", "text": {keys} ...}}
 - {{"name": "wait", "duration": 1}}
 - {{"name": "zoom", "region": [x0, y0, x1, y1]}} (returns a close-up of that area next turn)
 Coordinates are pixels of the screenshot: x from 0 to {}, y from 0 to {}.
@@ -108,7 +107,10 @@ typing: they cannot miss. Its numbers hold for that screenshot only. Click for w
 "#,
         width - 1,
         height - 1,
-        panes = SETTINGS_PANES.join(", ")
+        rules = common_rules(os),
+        settings = os.settings.app,
+        panes = os.settings.panes.join(", "),
+        keys = os.words.key_examples
     )
 }
 
@@ -147,6 +149,8 @@ pub trait Transport: Send {
 pub struct JsonAgent<T: Transport> {
     pub transport: T,
     messages: Vec<Msg>,
+    /// The reply's schema, set by start: it lists the system's settings panes.
+    schema: Value,
     next_id: u32,
 }
 
@@ -155,6 +159,7 @@ impl<T: Transport> JsonAgent<T> {
         Self {
             transport,
             messages: Vec::new(),
+            schema: Value::Null,
             next_id: 0,
         }
     }
@@ -165,20 +170,22 @@ impl<T: Transport> JsonAgent<T> {
 
     pub fn start(
         &mut self,
+        os: &Os,
         task: &str,
         instructions: Option<&str>,
         shot: &Shot,
     ) -> Result<Decision> {
+        self.schema = schema(os);
         self.messages = vec![Msg {
             role: Role::System,
-            text: system_prompt(shot.width, shot.height),
+            text: system_prompt(os, shot.width, shot.height),
             image: None,
             controls_at: None,
         }];
         self.add_user(
             format!(
                 "{}\nCurrent screen:",
-                opening(task, instructions, today().as_deref())
+                opening(task, instructions, Some(&today()))
             ),
             Some(shot),
         );
@@ -237,7 +244,7 @@ impl<T: Transport> JsonAgent<T> {
         let temperature = if attempt >= 2 { 0.3 } else { 0.0 };
         let reply = self
             .transport
-            .send(&self.messages, &schema(), temperature)?;
+            .send(&self.messages, &self.schema, temperature)?;
         let model_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.messages.push(Msg {
             role: Role::Assistant,
@@ -530,6 +537,7 @@ fn to_action(raw: &Value) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::os::TEST_OS;
 
     fn parse(s: &str) -> Parsed {
         let mut id = 0;
@@ -549,10 +557,47 @@ mod tests {
             }
         );
         assert!(matches!(p.actions[1].action, Action::Invalid { .. }));
-        let prompt = system_prompt(1280, 800);
+        let prompt = system_prompt(&TEST_OS, 1280, 800);
         assert!(prompt.contains("open_settings"));
-        assert!(prompt.contains("displays, sound, bluetooth"));
-        assert!(prompt.contains("not the settings' search field"));
+        assert!(prompt.contains("opens that Settings pane; panes: display, sound)"));
+        let panes = &schema(&TEST_OS)["properties"]["actions"]["items"]["properties"]["pane"];
+        assert_eq!(panes["enum"], json!(["display", "sound"]));
+    }
+
+    #[test]
+    fn another_system_gets_no_word_of_the_mac() {
+        let texts = [
+            system_prompt(&TEST_OS, 1280, 800),
+            schema(&TEST_OS).to_string(),
+            crate::prompts::guide_task(&TEST_OS, "the task", "English"),
+        ];
+        for t in &texts {
+            for word in [
+                "Mac",
+                "mac",
+                "cmd",
+                "Command",
+                "Option",
+                "Finder",
+                "Spotlight",
+                "Dock",
+                "TextEdit",
+                "System Settings",
+                "{os}",
+                "{basics}",
+                "{new_document}",
+                "{date_fields}",
+                "{shortcut_example}",
+                "{launcher}",
+                "{keyboard}",
+                "{language}",
+            ] {
+                assert!(!t.contains(word), "{word}: {t}");
+            }
+        }
+        assert!(texts[0].contains("the user's real TestOS desktop"));
+        assert!(texts[0].contains("create one (ctrl+n)"));
+        assert!(texts[2].contains("click the app in the taskbar"));
     }
 
     #[test]
@@ -669,7 +714,7 @@ mod tests {
             replies: vec!["{bad", "{bad again", GOOD],
             temps: vec![],
         });
-        let d = agent.start("task", None, &shot()).unwrap();
+        let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         assert!(d.done);
         assert_eq!(d.retries, 2);
         assert_eq!(d.usage.input_tokens, 30);
@@ -684,7 +729,7 @@ mod tests {
             replies: vec!["x", "y", "z"],
             temps: vec![],
         });
-        let d = agent.start("task", None, &shot()).unwrap();
+        let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         assert_eq!(d.stop, Stop::ParseError);
         assert!(d.done);
     }
@@ -698,7 +743,7 @@ mod tests {
             ],
             temps: vec![],
         });
-        agent.start("task", None, &shot()).unwrap();
+        agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         agent
             .step(&[ActionResult::ok("a1")], Some(&shot()))
             .unwrap();
@@ -726,7 +771,7 @@ mod tests {
             )),
             ..shot()
         };
-        agent.start("task", None, &listed(101)).unwrap();
+        agent.start(&TEST_OS, "task", None, &listed(101)).unwrap();
         agent
             .step(&[ActionResult::ok("a1")], Some(&listed(201)))
             .unwrap();
@@ -782,7 +827,7 @@ mod tests {
             "{:?}",
             p.actions
         );
-        assert!(system_prompt(1280, 800).contains("prefer press, set_value and menu"));
+        assert!(system_prompt(&TEST_OS, 1280, 800).contains("prefer press, set_value and menu"));
     }
 
     #[test]

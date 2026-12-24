@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use anyhow::{Result, anyhow};
 use image::RgbaImage;
+use mydive_core::Os;
 use mydive_core::action::Button;
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::ui::{MenuItem, OtherWindow, UiView};
@@ -102,6 +103,10 @@ impl MacPlatform {
 }
 
 impl Platform for MacPlatform {
+    fn os(&self) -> &'static Os {
+        &crate::MACOS
+    }
+
     fn screen_size(&self) -> Result<(f64, f64)> {
         screen::size()
     }

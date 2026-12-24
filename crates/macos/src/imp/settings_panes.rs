@@ -15,7 +15,7 @@ pub fn open(pane: &str) -> Result<()> {
     Ok(())
 }
 
-/// The System Settings extension behind each name of [`mydive_core::action::SETTINGS_PANES`],
+/// The System Settings extension behind each name of [`crate::MACOS`]'s settings panes,
 /// checked one by one in the VM (macOS 26) and on macOS 27: the window title shows the pane.
 fn pane_id(pane: &str) -> Option<&'static str> {
     Some(match pane {
@@ -56,7 +56,7 @@ fn pane_id(pane: &str) -> Option<&'static str> {
 mod tests {
     #[test]
     fn every_pane_has_an_id() {
-        for pane in mydive_core::action::SETTINGS_PANES {
+        for pane in crate::MACOS.settings.panes {
             assert!(super::pane_id(pane).is_some(), "{pane}");
         }
     }

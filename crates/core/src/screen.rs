@@ -23,6 +23,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageEncoder, RgbImage};
 
 use crate::action::Point;
+use crate::os::Os;
 use crate::platform::{Display, Platform};
 
 /// Which displays the model sees: all of them as arranged, or only the main one (the one with
@@ -229,7 +230,8 @@ impl Screen {
         interrupted: &dyn Fn() -> bool,
     ) -> Result<Waited> {
         let t0 = Instant::now();
-        let base = without_menu_bars(self.frame()?);
+        let strip = self.platform.os().top_strip;
+        let base = without_top_strips(strip, self.frame()?);
         let mut last = base.clone();
         let mut moved: Option<Instant> = None;
         loop {
@@ -243,7 +245,7 @@ impl Screen {
                 return Ok(Waited::TimedOut);
             }
             sleep(WAIT_GAP);
-            let next = without_menu_bars(self.frame()?);
+            let next = without_top_strips(strip, self.frame()?);
             let changed = if next.dimensions() != last.dimensions() {
                 true
             } else if moved.is_none() {
@@ -344,7 +346,7 @@ impl Screen {
         if geo.displays.is_empty() {
             return None;
         }
-        let mut out = vec![describe(geo)];
+        let mut out = vec![describe(self.platform.os(), geo)];
         if let Ok((mx, my)) = self.platform.mouse_position() {
             let p = to_model(geo, mx, my);
             let on = geo
@@ -462,20 +464,21 @@ fn to_model(geo: &Geometry, lx: f64, ly: f64) -> Point {
 }
 
 /// The displays in the screenshot, in its coordinates, and where each sits next to the main one.
-fn describe(geo: &Geometry) -> String {
+fn describe(os: &Os, geo: &Geometry) -> String {
     let main = geo.displays.iter().find(|d| d.main);
     let mut lines = vec![format!(
         "This screenshot ({}x{}) shows {} displays as they are arranged; black is outside every \
-         display. Clicks work on any of them. This is the real arrangement, read from macOS:",
+         display. Clicks work on any of them. This is the real arrangement, read from {}:",
         geo.model.0,
         geo.model.1,
-        geo.displays.len()
+        geo.displays.len(),
+        os.name
     )];
     for d in &geo.displays {
         let a = to_model(geo, d.x, d.y);
         let b = to_model(geo, d.x + d.width, d.y + d.height);
         let place = match main {
-            _ if d.main => "the main display, with the menu bar".to_string(),
+            _ if d.main => os.main_display.to_string(),
             Some(m) => side(d, m).to_string(),
             None => "a display".to_string(),
         };
@@ -525,13 +528,10 @@ const STILL_SHARE: f64 = 0.001;
 const WAIT_GAP: Duration = Duration::from_millis(250);
 const CHANGE_SHARE: f64 = 0.0002;
 
-/// The menu bar's height in points: left out of guide mode's comparison. macOS shows its purple
-/// screen-recording indicator there when the capture starts, and the clock turns over; neither is
-/// the user acting, and a menu the user opens still shows below it.
-const MENU_BAR_PT: f64 = 30.0;
-
-/// The frame with the top MENU_BAR_PT of every display painted black.
-fn without_menu_bars((geo, mut img): (Geometry, RgbImage)) -> RgbImage {
+/// The frame with the strip at the top of every display that changes by itself painted black
+/// ([`Os::top_strip`]): neither a clock nor a recording indicator is the user acting, and a menu
+/// the user opens still shows below it.
+fn without_top_strips(strip: f64, (geo, mut img): (Geometry, RgbImage)) -> RgbImage {
     let (sx, sy) = (
         geo.model.0 as f64 / geo.logical.0,
         geo.model.1 as f64 / geo.logical.1,
@@ -553,7 +553,7 @@ fn without_menu_bars((geo, mut img): (Geometry, RgbImage)) -> RgbImage {
         let x0 = ((d.x - geo.origin.0) * sx).max(0.0) as u32;
         let x1 = (((d.x + d.width - geo.origin.0) * sx) as u32).min(img.width());
         let y0 = ((d.y - geo.origin.1) * sy).max(0.0) as u32;
-        let y1 = (((d.y - geo.origin.1 + MENU_BAR_PT) * sy) as u32).min(img.height());
+        let y1 = (((d.y - geo.origin.1 + strip) * sy) as u32).min(img.height());
         for y in y0..y1 {
             for x in x0..x1 {
                 img.put_pixel(x, y, image::Rgb([0, 0, 0]));
@@ -643,6 +643,7 @@ fn ms(t0: Instant) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::os::TEST_OS;
 
     #[test]
     fn a_caret_is_still_a_flying_icon_is_not() {
@@ -680,9 +681,9 @@ mod tests {
                     img.put_pixel(x, y, image::Rgb([150, 60, 230]));
                 }
             }
-            without_menu_bars((geo(), img))
+            without_top_strips(30.0, (geo(), img))
         };
-        let clean = without_menu_bars((geo(), base.clone()));
+        let clean = without_top_strips(30.0, (geo(), base.clone()));
         // The recording indicator, inside the 24 model rows of the menu bar.
         assert_eq!(changed_share(&clean, &paint(2..22)), 0.0);
         // The same just below it counts.
@@ -732,20 +733,20 @@ mod tests {
     #[test]
     fn the_model_is_told_where_each_display_sits() {
         let geo = desktop(mac_above_ipad(), 1280).unwrap();
-        let text = describe(&geo);
+        let text = describe(&TEST_OS, &geo);
         assert!(text.contains("shows 2 displays"), "{text}");
         assert!(
             text.contains("- built-in display (above the main display): x 0 to 1144, y 0 to 739"),
             "{text}"
         );
         assert!(
-            text.contains("- external display 1 (the main display, with the menu bar): x 196 to"),
+            text.contains("- external display 1 (the main display, with the taskbar): x 196 to"),
             "{text}"
         );
         let mut ds = mac_above_ipad();
         ds[0].y = 970.0;
         let geo = desktop(ds, 1280).unwrap();
-        assert!(describe(&geo).contains("built-in display (below the main display)"));
+        assert!(describe(&TEST_OS, &geo).contains("built-in display (below the main display)"));
     }
 
     #[test]

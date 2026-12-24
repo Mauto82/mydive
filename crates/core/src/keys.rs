@@ -85,40 +85,6 @@ pub fn has(keys: &[String], name: &str) -> bool {
     keys.iter().any(|k| k == name)
 }
 
-/// Shortcuts that may open or close a window, panel or sheet (open, save, new, close, print,
-/// go to folder, quit, settings). Open and Save panels run in another process and take a moment
-/// to appear: keys sent meanwhile land in the document.
-pub fn opens_window(keys: &[String]) -> bool {
-    has(keys, "command")
-        && keys
-            .iter()
-            .any(|k| ["o", "s", "n", "w", "p", "g", "q", ","].contains(&k.as_str()))
-}
-
-/// Combos that need a human yes in `ConfirmMode::Risky`: quitting, logging out, force quit,
-/// moving to Trash, emptying it. A combo is risky when it holds all the keys of one of these, so
-/// variants with extra modifiers (cmd+option+shift+backspace empties the Trash without asking,
-/// cmd+option+shift+q logs out at once) are caught too.
-pub fn is_risky(keys: &[String]) -> bool {
-    let mut set: Vec<&str> = keys.iter().map(String::as_str).collect();
-    set.sort_unstable();
-    set.dedup();
-    const RISKY: [&[&str]; 9] = [
-        &["command", "q"],
-        &["command", "q", "shift"],
-        &["command", "ctrl", "q"],
-        &["command", "esc", "option"],
-        &["backspace", "command"],
-        &["command", "delete"],
-        &["backspace", "command", "shift"],
-        &["command", "delete", "shift"],
-        &["backspace", "command", "option"],
-    ];
-    RISKY
-        .iter()
-        .any(|risky| risky.iter().all(|k| set.contains(k)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,21 +111,5 @@ mod tests {
     fn unknown_key_is_an_error() {
         assert!(parse_combo("cmd+banana").is_err());
         assert!(parse_combo("").is_err());
-    }
-
-    #[test]
-    fn risky_and_window_keys() {
-        assert!(is_risky(&p("cmd+q")));
-        assert!(is_risky(&p("shift+cmd+q")));
-        assert!(is_risky(&p("cmd+backspace")));
-        // Variants with more modifiers: empty the Trash without asking, log out at once.
-        assert!(is_risky(&p("cmd+option+shift+backspace")));
-        assert!(is_risky(&p("cmd+option+shift+q")));
-        assert!(!is_risky(&p("cmd+s")));
-        assert!(!is_risky(&p("cmd+option+s")));
-        assert!(opens_window(&p("cmd+s")));
-        assert!(opens_window(&p("cmd+shift+g")));
-        assert!(!opens_window(&p("cmd+c")));
-        assert!(!opens_window(&p("s")));
     }
 }

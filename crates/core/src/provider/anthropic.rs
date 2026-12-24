@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::action::ActionResult;
 use crate::notice::{self, Notice};
+use crate::os::Os;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
 use crate::provider::{Decision, Provider, Usage, send_retrying};
 use crate::screen::Shot;
@@ -207,8 +208,14 @@ impl Provider for AnthropicProvider {
         format!("anthropic:{}", self.cfg.model)
     }
 
-    fn start(&mut self, task: &str, instructions: Option<&str>, shot: &Shot) -> Result<Decision> {
-        self.agent.start(task, instructions, shot)
+    fn start(
+        &mut self,
+        os: &Os,
+        task: &str,
+        instructions: Option<&str>,
+        shot: &Shot,
+    ) -> Result<Decision> {
+        self.agent.start(os, task, instructions, shot)
     }
 
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
@@ -231,11 +238,12 @@ impl Provider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::os::TEST_OS;
     use crate::provider::json_protocol::schema;
 
     #[test]
     fn every_object_in_the_schema_is_closed() {
-        let s = closed(&schema());
+        let s = closed(&schema(&TEST_OS));
         assert_eq!(s["additionalProperties"], false);
         assert_eq!(
             s["properties"]["actions"]["items"]["additionalProperties"],
@@ -280,7 +288,7 @@ mod tests {
         let b = body(
             &AnthropicConfig::new(DEFAULT_MODEL, "k".into()),
             &msgs,
-            &schema(),
+            &schema(&TEST_OS),
         );
         assert_eq!(b["system"], "rules");
         let turns = b["messages"].as_array().unwrap();

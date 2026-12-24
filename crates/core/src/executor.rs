@@ -9,11 +9,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::action::{
-    Action, ActionResult, Button, Direction, PlannedAction, SETTINGS_PANES, truncate,
-};
-use crate::keys::{self, has, parse_combo};
+use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, truncate};
+use crate::keys::{MODIFIERS, has, parse_combo};
 use crate::notice::{self, Notice};
+use crate::os::Os;
 use crate::platform::{Platform, UiTarget, WindowSig, bundle_name};
 use crate::screen::Screen;
 use crate::ui;
@@ -42,39 +41,9 @@ const REPEAT_SETTLE: Duration = Duration::from_millis(120);
 /// After a yes to a button that was gone by then (a menu closes when myDive's question takes the
 /// keys), the same button pressed again within this time is not asked about twice.
 const GRANT: Duration = Duration::from_secs(120);
-/// Its Delete and Cancella keys clear a digit: nothing to lose, and one question per key press.
-const CALCULATOR: &str = "calculator.app";
-/// myDive's own app, guarded from every interface: the CLI and the MCP server must not drive its
-/// HUD and settings (a model there could point the provider at another server).
-pub const MYDIVE_APP: &str = "mydive.app";
-/// The app open_settings brings to the front.
-const SETTINGS_APP: &str = "System Settings";
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
-/// Apps that run what is typed into them or what is opened with them: terminals, and script
-/// runners (Script Editor runs `do shell script` on cmd+r; Spotlight has a Run Shell Script action
-/// on macOS 27; Python Launcher runs the .py files it opens). No GUI task needs them; in the spike
-/// the model escalated to `mv` in Terminal when Finder got hard. A deny list by bundle name, so it
-/// cannot be complete: an AppleScript applet or an Automator app runs code under any name.
-const TERMINAL_APPS: [&str; 16] = [
-    "spotlight.app",
-    "python launcher.app",
-    "script editor.app",
-    "automator.app",
-    "shortcuts.app",
-    "terminal.app",
-    "iterm.app",
-    "iterm2.app",
-    "warp.app",
-    "ghostty.app",
-    "kitty.app",
-    "alacritty.app",
-    "wezterm.app",
-    "hyper.app",
-    "tabby.app",
-    "rio.app",
-];
 const TERMINAL_BLOCKED: &str = "Blocked: myDive does not open or type into terminal apps. Do the task \
 with the apps it names, through their own windows and menus.";
 
@@ -105,13 +74,6 @@ const DESKTOP_SETTLE: Duration = Duration::from_secs(1);
 /// Between the looks at a scroll, and how many before calling it still.
 const SCROLL_GAP: Duration = Duration::from_millis(120);
 const SCROLL_LOOKS: usize = 4;
-
-/// macOS's own shortcuts for desktops and Mission Control: ctrl+arrow, ctrl+1…9.
-fn switches_desktop(keys: &[String]) -> bool {
-    matches!(keys, [c, k] if c == "ctrl"
-        && (matches!(k.as_str(), "left" | "right" | "up" | "down")
-            || (k.len() == 1 && k.as_bytes()[0].is_ascii_digit())))
-}
 
 /// What a scroll did, for the model: "OK" alone let it take the part of a list it saw for the
 /// whole list. `moved` is what the pixels under the pointer say, `from` and `to` the scroll bar.
@@ -244,8 +206,9 @@ impl Executor {
             .iter()
             .map(|h| bundle_name(h))
             .collect();
-        if !hosts.iter().any(|h| h == MYDIVE_APP) {
-            hosts.push(MYDIVE_APP.into());
+        let mydive = platform.os().apps.mydive;
+        if !hosts.iter().any(|h| h == mydive) {
+            hosts.push(mydive.into());
         }
         let expected = platform.mouse_position()?;
         Ok(Self {
@@ -330,7 +293,7 @@ impl Executor {
         let button = self.risky_button(&pa.action);
         if self.needs_confirmation(&pa.action, button.as_ref()) {
             let what = match &button {
-                Some(b) => describe_press(&pa.action, b),
+                Some(b) => describe_press(self.os(), &pa.action, b),
                 None => pa.action.describe(),
             };
             let before = self.keys_owner();
@@ -412,7 +375,7 @@ impl Executor {
         self.grace_until = Some(Instant::now() + ANSWER_GRACE);
         if let Some(app) = before
             .filter(|b| self.keys_owner().as_ref() != Some(b))
-            .filter(|b| b.trim_end_matches('/').to_lowercase().ends_with(".app"))
+            .filter(|b| self.os().apps.is_app(b))
         {
             let _ = self.platform.open_app(&app);
             std::thread::sleep(REFOCUS_SETTLE);
@@ -470,7 +433,7 @@ impl Executor {
         if whole_name
             && let Err(e) = self
                 .platform
-                .key_combo(&["command".to_string(), "a".to_string()])
+                .key_combo(&[self.os().keys.main.to_string(), "a".to_string()])
         {
             return Ok(ActionResult::error(id, format!("{e:#}")));
         }
@@ -606,6 +569,11 @@ impl Executor {
         }
     }
 
+    /// The system this executor drives.
+    pub fn os(&self) -> &'static Os {
+        self.platform.os()
+    }
+
     /// Where control `element` of the latest list is, in global logical points (guide mode's ring).
     pub fn control_center(&self, element: u32) -> Option<(f64, f64)> {
         self.platform.ui_target(element)?.center
@@ -644,7 +612,7 @@ impl Executor {
         let calculator = button
             .app
             .as_deref()
-            .is_some_and(|a| bundle_name(a) == CALCULATOR);
+            .is_some_and(|a| bundle_name(a) == self.os().apps.calculator);
         (!calculator && ui::risky_label(&button.label)).then_some(button)
     }
 
@@ -667,7 +635,7 @@ impl Executor {
             ConfirmMode::Risky => match a {
                 Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
                     parse_combo(combo)
-                        .map(|k| keys::is_risky(&k))
+                        .map(|k| self.os().keys.is_risky(&k))
                         .unwrap_or(true)
                         || button.is_some()
                 }
@@ -686,12 +654,12 @@ impl Executor {
         };
         item.command
             .as_deref()
-            .is_some_and(|c| ui::RISKY_COMMANDS.contains(&c))
+            .is_some_and(|c| self.os().risky_commands.contains(&c))
             || item
                 .shortcut
                 .as_deref()
                 .and_then(|s| parse_combo(s).ok())
-                .is_some_and(|k| keys::is_risky(&k))
+                .is_some_and(|k| self.os().keys.is_risky(&k))
             || item.path.last().is_some_and(|t| ui::risky_label(t))
     }
 
@@ -762,7 +730,7 @@ impl Executor {
 
     fn is_terminal(&self, path: Option<&str>) -> bool {
         !self.opts.allow_terminal
-            && path.is_some_and(|p| TERMINAL_APPS.contains(&bundle_name(p).as_str()))
+            && path.is_some_and(|p| self.os().apps.terminals.contains(&bundle_name(p).as_str()))
     }
 
     /// Refuse keystrokes that would land in the app running myDive (a stray Return there runs a
@@ -786,17 +754,17 @@ impl Executor {
                 // A path opens the bundle it names or lies in: ".../Terminal.app/Contents/MacOS/
                 // Terminal" launches Terminal, so every .app in it is checked. A path with no
                 // .app in it is a file or a URL, which `open` would hand to its default app.
-                if app.contains('/') {
+                let ext = self.os().apps.extension;
+                if app.contains(std::path::is_separator) {
                     let bundles: Vec<&str> = app
-                        .split('/')
-                        .filter(|c| c.to_lowercase().ends_with(".app"))
+                        .split(std::path::is_separator)
+                        .filter(|c| self.os().apps.is_app(c))
                         .collect();
                     if bundles.is_empty() {
-                        return Err(
-                            "Blocked: open_app takes an app name or the path of an .app, \
+                        return Err(format!(
+                            "Blocked: open_app takes an app name or the path of an {ext}, \
                              not a file or a URL. Open files from the app's own Open panel."
-                                .into(),
-                        );
+                        ));
                     }
                     return if bundles.iter().any(|b| self.is_terminal(Some(b))) {
                         Err(TERMINAL_BLOCKED.into())
@@ -804,12 +772,12 @@ impl Executor {
                         Ok(())
                     };
                 }
-                let target = if app.to_lowercase().ends_with(".app") {
+                let target = if self.os().apps.is_app(app) {
                     app.clone()
                 } else {
                     self.platform
                         .app_path(app)
-                        .unwrap_or_else(|| format!("{app}.app"))
+                        .unwrap_or_else(|| format!("{app}{ext}"))
                 };
                 return if self.is_terminal(Some(&target)) {
                     Err(TERMINAL_BLOCKED.into())
@@ -856,24 +824,24 @@ impl Executor {
         // Keys go to the active app. It owns the front window, except when a floating window has
         // the keyboard (iTerm's hotkey window, an app's quick-entry panel): both must pass.
         let active = self.platform.active_app();
-        let cmd_shortcut = has(&keys, "command") && !has(&keys, "enter");
+        let cmd_shortcut = self.os().keys.has_main(&keys) && !has(&keys, "enter");
         let in_host = |app: &Option<String>| {
             app.as_deref()
                 .is_some_and(|a| self.hosts.contains(&bundle_name(a)))
         };
         // cmd+tab (and shift+cmd+tab) switch away from anything.
-        let app_switch = keys
-            .iter()
-            .all(|k| matches!(k.as_str(), "command" | "shift" | "tab"))
-            && has(&keys, "tab");
-        // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too).
+        let app_switch = self.os().keys.switches_app(&keys);
+        // In a terminal only cmd shortcuts pass, and not cmd+v (pasting runs text too). Where
+        // shortcuts use ctrl none does: ctrl+m is Return there, and ctrl+r runs the history.
+        let harmless = cmd_shortcut && self.os().keys.main != "ctrl" && !has(&keys, "v");
         if (self.is_terminal(front.as_deref()) || self.is_terminal(active.as_deref()))
-            && (!cmd_shortcut || has(&keys, "v"))
+            && !app_switch
+            && !harmless
         {
             return Err(TERMINAL_BLOCKED.into());
         }
         // Other cmd shortcuts pass, but not into the app running myDive: cmd+q there quits it.
-        if cmd_shortcut && (app_switch || !(in_host(&front) || in_host(&active))) {
+        if app_switch || cmd_shortcut && !in_host(&front) && !in_host(&active) {
             return Ok(());
         }
         if let Some(a) = active.filter(|a| self.hosts.contains(&bundle_name(a))) {
@@ -1020,13 +988,14 @@ impl Executor {
 
     fn key(&self, id: &str, action: &Action, combo: &str, repeat: u32) -> Result<ActionResult> {
         let keys = parse_combo(combo)?;
-        let cmd = has(&keys, "command");
+        let shortcuts = &self.os().keys;
+        let cmd = shortcuts.has_main(&keys);
         // cmd+q and cmd+w can close the app that has the keys, and the next press would go to
         // whatever comes next (once, myDive itself): they go once.
-        let closes = cmd && (has(&keys, "q") || has(&keys, "w"));
+        let closes = shortcuts.closes(&keys);
         let n = if closes { 1 } else { repeat.clamp(1, 50) };
-        let copying = keys == ["command", "c"] || keys == ["command", "x"];
-        let window = keys::opens_window(&keys);
+        let copying = shortcuts.copies(&keys);
+        let window = shortcuts.opens_window(&keys);
         let base = if window {
             self.platform.window_signature()
         } else {
@@ -1084,8 +1053,9 @@ impl Executor {
             return Ok(ActionResult::text(
                 id,
                 format!(
-                    "pressed once, not {repeat} times: cmd+q and cmd+w go one at a time. Take a \
-                     screenshot, then press again if needed."
+                    "pressed once, not {repeat} times: {} go one at a time. Take a \
+                     screenshot, then press again if needed.",
+                    self.os().words.closing_keys
                 ),
             ));
         }
@@ -1098,7 +1068,7 @@ impl Executor {
                 self.await_window(base, Duration::from_secs(2)),
             ));
         }
-        if switches_desktop(&keys) {
+        if (shortcuts.switches_desktop)(&keys) {
             sleep(DESKTOP_SETTLE);
         }
         Ok(ActionResult::ok(id))
@@ -1190,10 +1160,11 @@ impl Executor {
     /// for a translated word landed on the wrong pane.
     fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
         let pane = pane.trim().to_lowercase().replace([' ', '-'], "_");
-        if !SETTINGS_PANES.contains(&pane.as_str()) {
+        let settings = &self.os().settings;
+        if !settings.panes.contains(&pane.as_str()) {
             bail!(
                 "unknown settings pane {pane:?}; open_settings takes one of: {}",
-                SETTINGS_PANES.join(", ")
+                settings.panes.join(", ")
             );
         }
         self.platform
@@ -1202,8 +1173,8 @@ impl Executor {
         // Already in front on another pane, System Settings is "ready" at once: give the pane
         // time to load.
         sleep(Duration::from_millis(600));
-        let mut res = self.wait_front(id, SETTINGS_APP)?;
-        if let (true, Some(note)) = (res.ok, settings_note(&pane)) {
+        let mut res = self.wait_front(id, settings.app)?;
+        if let (true, Some(note)) = (res.ok, (settings.note)(&pane)) {
             res.text.push_str(note);
         }
         Ok(res)
@@ -1265,7 +1236,7 @@ fn hold_keys(hold: &Option<String>) -> Result<Vec<String>> {
     match hold {
         Some(h) if !h.is_empty() => {
             let keys = parse_combo(h)?;
-            if let Some(k) = keys.iter().find(|k| !keys::MODIFIERS.contains(&k.as_str())) {
+            if let Some(k) = keys.iter().find(|k| !MODIFIERS.contains(&k.as_str())) {
                 return Err(anyhow!(
                     "only modifiers can be held during a click, not {k:?}"
                 ));
@@ -1286,13 +1257,12 @@ fn same_button(a: &UiTarget, b: &UiTarget) -> bool {
 }
 
 /// What the user is asked: the button by its label, which says more than a number or a point.
-fn describe_press(a: &Action, b: &UiTarget) -> String {
+fn describe_press(os: &Os, a: &Action, b: &UiTarget) -> String {
     let button = format!("{:?}", truncate(&b.label, ui::TEXT_MAX));
     let app = b
         .app
         .as_deref()
-        .and_then(|p| p.trim_end_matches('/').rsplit('/').next())
-        .map(|n| format!(" in {}", n.strip_suffix(".app").unwrap_or(n)))
+        .map(|p| format!(" in {}", os.apps.name(p)))
         .unwrap_or_default();
     match a {
         Action::Press { .. } => format!("press {button}{app}"),
@@ -1325,26 +1295,6 @@ fn type_pieces(text: &str) -> Vec<String> {
     pieces
 }
 
-/// What a pane shows that misleads: told with the result of open_settings, so every model gets it
-/// and only when it is there.
-fn settings_note(pane: &str) -> Option<&'static str> {
-    match pane {
-        // Asked to put an iPad below the Mac, the model clicked the pictures of the displays at
-        // the top of the pane again and again, until the user stopped it (2026-12-19, twice).
-        "displays" => Some(
-            "\nNote: the pictures of the displays at the top of Displays are a list, not the \
-             arrangement: their order says nothing about where a display sits, and clicking one \
-             only chooses which display the settings below apply to. Never judge the arrangement \
-             from them. To place a display above, \
-             below or beside another, click the Arrange… button in this pane (Disponi… on an \
-             Italian Mac; it shows only with two or more displays), drag the display's rectangle \
-             there in the sheet that opens, and close the sheet. Then check the arrangement in the \
-             display list that comes with the next screenshot.",
-        ),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod scroll_tests {
     use super::*;
@@ -1370,16 +1320,5 @@ mod scroll_tests {
         assert!(note(down, Some(false), None, None).contains("or this spot does not scroll"));
         assert!(note(down, Some(false), Some(0.5), Some(0.5)).contains("does not scroll"));
         assert_eq!(note(down, None, None, None), "scrolled down");
-    }
-
-    #[test]
-    fn only_the_desktop_shortcuts_wait_for_the_slide() {
-        let k = |s: &str| parse_combo(s).unwrap();
-        for s in ["ctrl+right", "ctrl+left", "ctrl+up", "ctrl+2"] {
-            assert!(switches_desktop(&k(s)), "{s}");
-        }
-        for s in ["cmd+right", "ctrl+a", "right", "ctrl+shift+right"] {
-            assert!(!switches_desktop(&k(s)), "{s}");
-        }
     }
 }
