@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 
-// Guide mode's mark. lib.rs moves the window onto the spot and sends what kind of action it is,
+// Guide mode's mark. guide.rs moves the window onto the spot and sends what kind of action it is,
 // as Action::describe gives it (left_click(…), double_click(…), right_click(…), drag(…) …).
 const mark = document.getElementById("mark") as HTMLDivElement;
 listen<string>("guide-kind", (e) => {

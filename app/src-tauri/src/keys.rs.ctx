@@ -1,0 +1,5 @@
+purpose: "The keychain, as the settings see it: which providers have a key, and the programs allowed to use the Mac"
+
+tensions:
+  - "Every call goes through off_main: macOS may ask the user first (after each update it does) and the call waits for the answer. On the main thread the orb, the tray and the kill switch froze with it. One at a time, or two changes to the list of programs would lose one"
+  - "The pages learn whether a key is there, never the key"

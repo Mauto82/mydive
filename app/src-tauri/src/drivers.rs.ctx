@@ -1,7 +1,7 @@
 purpose: "Who can use the Mac through myDive: finds Ollama, Claude Code and the Claude app, and registers this app as the mydive MCP server in Claude"
 
 tensions:
-  - "myDive registers its own app binary with the argument mcp (lib.rs serve_mcp), not the CLI: the bundle has no CLI and the user installs nothing else. That process is a relay to the running app's socket (socket.rs), opening the app if needed, so the app's permissions, HUD and kill switch apply; only a development build outside a bundle serves itself when no app answers"
+  - "myDive registers its own app binary with the argument mcp (relay.rs), not the CLI: the bundle has no CLI and the user installs nothing else. That process is a relay to the running app's socket (socket.rs), opening the app if needed, so the app's permissions, HUD and kill switch apply; only a development build outside a bundle serves itself when no app answers"
   - "Detection reads files and paths only, plus a TCP connect to the Ollama address with a 500 ms limit: the settings window must not wait on a slow shell or a login script. An app started from the Dock has a short PATH, so the usual install places are tried before PATH"
   - "Claude Code is changed only through its own CLI (claude mcp add --scope user); its config file is read, never written. PATH gets the claude binary's folder, /opt/homebrew/bin and /usr/local/bin, because an npm install is a node script"
   - "The Claude app's config is edited in place: everything but mcpServers.mydive stays, a file that is not valid JSON is left untouched with an error, and the new file is written beside it and renamed so a crash never leaves half a file"

@@ -1,7 +1,7 @@
 //! myDive's MCP server inside the app, so the screen and the input go through myDive.app's own
 //! permissions instead of the terminal's or the Claude app's.
 //!
-//! Claude starts `mydive-app mcp` (lib.rs serve_mcp): a relay that connects to this socket and
+//! Claude starts `mydive-app mcp` (relay.rs): a relay that connects to this socket and
 //! copies bytes both ways. Here each connection gets its own MCP server on the same executor and
 //! safety rules, with the HUD asking the questions. Because the app's permissions are lent out,
 //! the first connection from each program asks the user, naming the app behind it.
@@ -20,9 +20,10 @@ use mydive_mcp::{Config, MydiveServer};
 use tauri::{AppHandle, Manager};
 use tokio::net::{UnixListener, UnixStream};
 
-use mydive_store::{Keychain, allowed_clients, save_allowed_clients};
+use mydive_store::{Keychain, Settings, allowed_clients, save_allowed_clients};
 
-use crate::{AppState, HudConfirmer, notices};
+use crate::questions::HudConfirmer;
+use crate::{AppState, notices};
 
 /// The socket's path, the same for the app and the relay: next to the settings database.
 pub fn path() -> Option<PathBuf> {
@@ -113,7 +114,7 @@ pub fn listen(app: AppHandle) {
     let Some(path) = path() else { return };
     tauri::async_runtime::spawn(async move {
         // Another copy of this app keeps the socket; anything else squatting on it is replaced
-        // (relays check who answers anyway, see lib.rs reach_app).
+        // (relays check who answers anyway, see relay.rs reach_app).
         if let Ok(s) = UnixStream::connect(&path).await
             && peer_exe(&s).is_some_and(|e| e == me())
         {
@@ -151,6 +152,23 @@ pub fn peer_exe(s: &UnixStream) -> Option<String> {
     exe_of(s.peer_cred().ok()?.pid()?)
 }
 
+/// How an MCP server works for Claude: the user's screen settings, the CLI's safety defaults.
+pub fn config(settings: &Settings) -> Config {
+    Config {
+        max_edge: settings.max_edge,
+        image_format: settings.image_format,
+        displays: settings.displays,
+        screenshot_after: true,
+        executor: ExecutorOptions {
+            confirm: ConfirmMode::Risky,
+            takeover: TakeoverMode::Batch,
+            ..ExecutorOptions::default()
+        },
+        run: Default::default(),
+        delegate: None,
+    }
+}
+
 async fn serve(app: AppHandle, stream: UnixStream) -> anyhow::Result<()> {
     let pid = stream
         .peer_cred()?
@@ -167,28 +185,16 @@ async fn serve(app: AppHandle, stream: UnixStream) -> anyhow::Result<()> {
     }
 
     let state = app.state::<AppState>();
-    let settings = state.store.lock().unwrap().settings()?;
+    let settings = state.settings()?;
     let platform: Arc<dyn Platform> = Arc::new(
         MacPlatform::new()
             .hiding(&settings.hidden_apps)
             .with_hosts(&client.hosts),
     );
     let confirmer: Arc<dyn Confirmer> = Arc::new(HudConfirmer::new(&app));
-    let cfg = Config {
-        max_edge: settings.max_edge,
-        image_format: settings.image_format,
-        displays: settings.displays,
-        screenshot_after: true,
-        executor: ExecutorOptions {
-            confirm: ConfirmMode::Risky,
-            takeover: TakeoverMode::Batch,
-            ..ExecutorOptions::default()
-        },
-        run: Default::default(),
-        delegate: None,
-    };
     let clients = &state.clients;
-    let server = MydiveServer::new(platform, confirmer, cfg)?.sharing_turn(clients.turn.clone());
+    let server = MydiveServer::new(platform, confirmer, config(&settings))?
+        .sharing_turn(clients.turn.clone());
     let id = clients.next.fetch_add(1, Ordering::Relaxed);
     {
         // Under the same lock as interrupt: a kill switch press is either seen here or reaches

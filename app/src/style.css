@@ -84,10 +84,10 @@ fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 10px; }
 /* HUD: a transparent window holding the orb alone (orb.css), bottom right while the agent works. */
 html:has(body.hud), body.hud { background: transparent; overflow: hidden; }
 /* Everything is placed from the bottom-right corner, where the orb sits: its centre is 44 px in
-   from the right and the bottom whatever the window's size (lib.rs grows it up and left). */
+   from the right and the bottom whatever the window's size (hud.rs grows it up and left). */
 body.hud { position: relative; height: 100vh; margin: 0; font: 13px/1.4 -apple-system, system-ui, sans-serif; }
 .orb-slot { position: absolute; right: 0; bottom: 0; width: 88px; height: 88px; display: grid; place-items: center; }
-/* The question comes out of the orb as a speech bubble; the window widens for it (lib.rs).
+/* The question comes out of the orb as a speech bubble; the window widens for it (hud.rs).
    Type and colours of the design canvas (the blog's newwave theme). */
 @font-face {
   font-family: "JetBrains Mono"; src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
@@ -216,7 +216,7 @@ body.open-right .grip { left: 11.4px; }
 .orb-slot button.orb { z-index: 1; }
 button.orb { padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 button.orb:focus-visible { outline: 2px solid #ff4f8b; outline-offset: 4px; }
-/* The HUD opens toward the middle of the screen (lib.rs place_hud): with the orb on the left of
+/* The HUD opens toward the middle of the screen (hud.rs place): with the orb on the left of
    the screen its bubbles come out to its right, with the orb at the top they come out below. */
 body.open-right .orb-slot { right: auto; left: 0; }
 body.open-right .bubble { right: auto; left: 96px; transform-origin: left 60%; animation-name: bubble-out-r; }

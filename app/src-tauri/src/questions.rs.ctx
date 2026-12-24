@@ -1,0 +1,6 @@
+purpose: "What the orb asks the user, one question at a time: an action to allow, a pause, the step limit, a program that wants to use the Mac"
+
+tensions:
+  - "Questions take turns for the one bubble, and an answer names its question: a late second click, or one meant for a question that just closed, answers nothing. A program asking to connect does not wait its turn (ask_if_free): it is refused while another question is up, since a bubble that changes under the cursor could take a click meant for the other"
+  - "No answer in time is a no, and so are the stop and the kill switch. A pause waits 10 minutes, since the user took the mouse and is busy elsewhere"
+  - "While a question is up its bubble takes clicks even if actions are running (hud.rs reads up): Allow could not be clicked otherwise"

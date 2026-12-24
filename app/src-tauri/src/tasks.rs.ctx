@@ -1,0 +1,7 @@
+purpose: "A task from the orb, typed or spoken: one run at a time on its own thread, the voice conversation, guide mode's switches"
+
+tensions:
+  - "begin clears the stop before the provider's key is read: macOS may ask about the keychain for minutes, and a stop in that time must end the run. It runs off the main thread for the same reason"
+  - "The desktop lock (RunLock) is given back before running turns false and the microphone reopens: the next task may come at once, and would find the desktop taken by the one that just ended"
+  - "The run holds the turn shared with Claude's clients (socket.rs) for as long as it lasts, so the two never act at once"
+  - "The conversation keeps the latest FOLLOWS_MAX runs of any kind, a typed one too: 'the result' may be what was typed. Only a spoken command in a conversation reads them; one with the wake word starts afresh"

@@ -1,4 +1,4 @@
-// Typed wrappers around the Rust commands and events (app/src-tauri/src/lib.rs).
+// Typed wrappers around the Rust commands and events (app/src-tauri/src, checked by pages.rs).
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Notice } from "./i18n";
@@ -179,7 +179,7 @@ export const onFinished = (f: (r: Finished) => void): Promise<UnlistenFn> =>
 export const onKillSwitch = (f: () => void): Promise<UnlistenFn> => listen("kill-switch", f);
 export const onConfirmRequest = (f: (r: ConfirmRequest) => void): Promise<UnlistenFn> =>
   listen<ConfirmRequest>("confirm-request", (e) => f(e.payload));
-/** Which way the HUD opens from the orb: toward the middle of the screen (lib.rs place_hud). */
+/** Which way the HUD opens from the orb: toward the middle of the screen (hud.rs place). */
 export type HudSide = { left: boolean; up: boolean };
 export const onHudSide = (f: (s: HudSide) => void): Promise<UnlistenFn> =>
   listen<HudSide>("hud-side", (e) => f(e.payload));

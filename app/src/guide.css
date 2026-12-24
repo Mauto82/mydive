@@ -1,5 +1,5 @@
 /* Guide mode's mark: where the user should act. The window is 96x96 points, centred on the spot,
-   transparent and click-through (lib.rs guide_mark). */
+   transparent and click-through (guide.rs mark). */
 html,
 body {
   margin: 0;

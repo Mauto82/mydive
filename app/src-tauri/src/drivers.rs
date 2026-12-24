@@ -15,7 +15,9 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::notices;
+use tauri::State;
+
+use crate::{AppState, CmdResult, err, notices};
 
 /// The name myDive's server has in Claude's MCP lists.
 const SERVER: &str = "mydive";
@@ -463,6 +465,38 @@ fn write_server(config: &Path, me: &Path) -> anyhow::Result<()> {
     std::fs::write(&tmp, serde_json::to_string_pretty(&json)? + "\n")?;
     std::fs::rename(&tmp, config)?;
     Ok(())
+}
+
+/// This app's own binary: what Claude starts as myDive's MCP server (`mydive-app mcp`).
+fn this_binary() -> CmdResult<PathBuf> {
+    std::env::current_exe().map_err(err)
+}
+
+/// Off the main thread, like connect_claude: it reads files in every folder Claude Code knows,
+/// and the HUD, the tray and the kill switch run on the main thread.
+#[tauri::command]
+pub async fn detect_drivers(state: State<'_, AppState>) -> CmdResult<Drivers> {
+    let host = state.settings().map_err(err)?.ollama_host;
+    let me = this_binary()?;
+    tauri::async_runtime::spawn_blocking(move || detect(&host, &me))
+        .await
+        .map_err(err)
+}
+
+/// `target`: "code" (Claude Code) or "app" (the Claude app). `folders`: the Claude Code folders
+/// the settings showed with another myDive; only those are cleaned up. Off the main thread:
+/// claude is a node script and runs once per folder.
+#[tauri::command]
+pub async fn connect_claude(target: String, folders: Option<Vec<String>>) -> CmdResult<()> {
+    let me = this_binary()?;
+    tauri::async_runtime::spawn_blocking(move || match target.as_str() {
+        "code" => connect_claude_code(&me, &folders.unwrap_or_default()),
+        "app" => connect_claude_app(&me),
+        _ => Err(anyhow::anyhow!("unknown Claude: {target}")),
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 #[cfg(test)]
