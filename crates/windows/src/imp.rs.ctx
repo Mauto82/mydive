@@ -1,0 +1,20 @@
+purpose: "WindowsPlatform: what the executor asks of the desktop, each answer from the module about it"
+
+tensions:
+  - "The process declares itself aware of each display's scale, so points and pixels are the same thing here: the mouse, the windows and the picture agree without conversion"
+  - "Controls, buttons by label, the selection, scroll positions and the focused text are not read yet (they need UI Automation): the Platform defaults answer, the executor does not ask before a button that deletes, sends or pays, and the command line says so at the start"
+  - "What needs a desktop is tested on one (tests/desktop.rs), ignored by default and only with MYDIVE_DESKTOP_TEST set: the CI's runner or a virtual machine, never a computer in use"
+
+conceptualTests:
+  - name: "A document"
+    steps:
+      - action: "open Notepad, type a text with accents, € and an emoji over three lines, select all and copy"
+        expect: "the clipboard holds the same text"
+      - action: "open File Explorer, then Notepad again"
+        expect: "the same Notepad comes back to the front, with its text"
+  - name: "What runs commands"
+    steps:
+      - action: "open Command Prompt or PowerShell by any of their names"
+        expect: "Blocked"
+      - action: "win+r, or the Start menu, then type"
+        expect: "Blocked: nothing is typed there"

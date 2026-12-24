@@ -47,6 +47,11 @@ jobs:
         run: |
           mkdir desktop-test
           cargo run --locked -p mydive-cli -- doctor --save desktop-test\doctor.png
+      - name: In a terminal of its own, which must not be in the picture
+        run: |
+          $doctor = "target\debug\mydive.exe doctor --save desktop-test\own-terminal.png > desktop-test\own-terminal.txt"
+          Start-Process cmd -ArgumentList "/c", $doctor -Wait
+          Get-Content desktop-test\own-terminal.txt
       - name: Drive the desktop
         run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
       - name: Keep the pictures

@@ -12,7 +12,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
-use mydive_core::action::{Action, ActionResult, Button, PlannedAction};
+use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
 use mydive_core::executor::{ConfirmMode, DenyAll, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::platform::{Platform, bundle_name};
 use mydive_core::{Screen, os::Os};
@@ -183,23 +183,37 @@ fn c_click_and_scroll() {
         })
         .collect::<Vec<_>>();
     assert!(!spot.is_empty(), "Notepad is nowhere");
+    // The picture is as large as this display, so its pixels are the screen's.
+    assert!(
+        w <= 1280.0,
+        "a display of {w} points is scaled for the model"
+    );
     let (x, y) = spot[spot.len() / 2];
-    d.platform.mouse_move(x, y).unwrap();
+    let at = Some(Point::new(x as i32, y as i32));
     let below = d.platform.capture().unwrap();
-    d.platform.scroll(0, 30).unwrap();
+    let said = d.must(Action::Scroll {
+        at,
+        direction: Direction::Up,
+        amount: 30,
+    });
+    println!("  {said}");
     sleep(Duration::from_millis(500));
     let above = d.platform.capture().unwrap();
     save("scrolled", &above);
     let changed = below.pixels().zip(above.pixels()).filter(|(a, b)| a != b);
     assert!(changed.count() > 500, "the wheel did nothing");
 
-    // A click puts the caret where it is: what is typed next is not at the end any more.
-    let clicker = |count| {
-        d.platform.click(Button::Left, count, &[]).unwrap();
+    // A click puts the caret where it is, a double one takes a word: what is typed next is not at
+    // the end any more.
+    for count in [1, 2] {
+        d.must(Action::Click {
+            button: Button::Left,
+            count,
+            at,
+            hold: None,
+        });
         sleep(Duration::from_millis(600));
-    };
-    clicker(1);
-    clicker(2);
+    }
     assert!(d.type_text("HERE").ok);
     let text = d.document();
     assert!(text.contains("HERE") && !text.ends_with("HERE"), "{text}");
@@ -294,5 +308,20 @@ fn f_settings_open_at_a_page() {
     ] {
         println!("{app}: {:?}", d.platform.app_path(app));
     }
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn g_every_settings_page() {
+    close_apps();
+    let d = Desk::new();
+    // Only the pictures tell whether each page is the right one: the title is always Settings.
+    for pane in d.platform.os().settings.panes {
+        d.platform.open_settings(pane).unwrap();
+        sleep(Duration::from_millis(1500));
+        save(&format!("page-{pane}"), &d.platform.capture().unwrap());
+    }
+    assert_eq!(d.front(), "systemsettings.exe");
     close_apps();
 }

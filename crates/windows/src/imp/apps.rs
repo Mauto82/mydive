@@ -94,9 +94,10 @@ fn installed() -> Result<Vec<App>> {
             .ok()
             .and_then(|i| owned(unsafe { i.GetString(&PKEY_Link_TargetParsingPath) }));
         let exe = match (target, id.split_once('!')) {
+            // Its target is a folder of the shell, not a program.
+            _ if id.eq_ignore_ascii_case(EXPLORER) => Some("explorer.exe".into()),
             (Some(t), _) if !t.is_empty() => Some(t),
             (_, Some((family, app))) => packaged(family, app),
-            _ if id.eq_ignore_ascii_case(EXPLORER) => Some("explorer.exe".into()),
             _ => Some(id.clone()),
         };
         if let Some(exe) = exe.filter(|e| bundle_name(e).ends_with(".exe")) {
@@ -189,9 +190,35 @@ fn choose<'a>(apps: &'a [App], name: &str) -> Option<&'a App> {
         .or_else(|| by(&|a| program(a) == want))
 }
 
+/// Names that share a word with this one. Only said, never opened: with one app missing the model
+/// once did the task in another and reported it done (on the Mac, 2026-12-19).
+fn similar(apps: &[App], name: &str) -> Vec<String> {
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .map(Into::into)
+            .collect()
+    };
+    let want = words(name);
+    apps.iter()
+        .filter(|a| words(&a.name).iter().any(|w| want.contains(w)))
+        .map(|a| a.name.clone())
+        .take(8)
+        .collect()
+}
+
 /// Brings the app's window to the front, or starts the app when it has none.
 pub fn open(name: &str) -> Result<()> {
-    let app = find(name).ok_or_else(|| anyhow!("no app is called {name:?} on this computer"))?;
+    let app = find(name).ok_or_else(|| {
+        let near = similar(&installed().unwrap_or_default(), name);
+        let near = if near.is_empty() {
+            String::new()
+        } else {
+            format!("; similar names: {}", near.join(", "))
+        };
+        anyhow!("no app is called {name:?} on this computer{near}")
+    })?;
     let theirs = bundle_name(&app.exe);
     let window = window_list::titled()
         .into_iter()
@@ -317,5 +344,17 @@ mod tests {
             assert_eq!(found.as_deref(), Some(exe), "{asked}");
         }
         assert!(choose(&apps, "Photoshop").is_none());
+        assert!(choose(&apps, "Google").is_none());
+        assert_eq!(similar(&apps, "Google"), ["Google Chrome"]);
+    }
+
+    #[test]
+    #[ignore = "lists what this computer has"]
+    fn the_apps_of_this_computer() {
+        let apps = installed().unwrap();
+        for a in &apps {
+            println!("{} | {} | {}", a.name, a.open, a.exe);
+        }
+        assert!(apps.len() > 5);
     }
 }

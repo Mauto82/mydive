@@ -1,0 +1,8 @@
+purpose: "Windows as the core sees it (WINDOWS): shortcuts, apps to keep out of, settings pages and the prompt's lines"
+
+tensions:
+  - "The words are a first draft, not measured: on the Mac each line came from a failure (docs/experiments.md). They go through the task suites on a Windows VM before anyone relies on them"
+  - "The Start menu, its search and the Run dialog count as terminals, like Spotlight on the Mac: what is typed there runs. The Run dialog belongs to Explorer, so window_list.rs gives it a name of its own (RUN_DIALOG)"
+  - "Not covered: the address bar of File Explorer also runs a command typed into it, and telling that box from the others needs the controls. Until then the command line warns to use a virtual machine"
+  - "Delete alone is not a risky key: every text field uses it, and in File Explorer it goes to the bin. shift+delete, which does not, asks"
+  - "Task Manager, the registry editor and mmc are kept out too: the first runs commands, the others change the system"
