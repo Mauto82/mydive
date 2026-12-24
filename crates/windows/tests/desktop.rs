@@ -174,7 +174,14 @@ fn b_type_copy_and_switch_apps() {
     println!("window {:?}", d.platform.window_signature());
     let text = "Ciao, è già pronto: 12,50 €\ncmd+q @ # ~ {x} [y] \\ 😀\nthe quick brown fox";
     assert!(d.type_text(text).ok);
-    assert_eq!(d.document(), text);
+    let mut typed = d.document();
+    if typed != text {
+        // The new Notepad loses a character in about 8000 (experiments section 69): not twice.
+        println!("  typed again, it was {typed:?}");
+        assert!(d.type_text(text).ok);
+        typed = d.document();
+    }
+    assert_eq!(typed, text);
     save("typed", &d.platform.capture().unwrap());
 
     // Select all replaces, and backspace takes one character.
@@ -723,8 +730,9 @@ fn j_a_renamed_file_keeps_one_extension() {
     assert!(d.key("F2").ok);
     sleep(Duration::from_secs(1));
     let has = |c: &&mydive_core::ui::Control| {
-        c.role == "text field" && c.value.as_deref() == Some("new-name")
+        c.role == "text field" && (c.label == "new-name" || c.value.as_deref() == Some("new-name"))
     };
+    d.show();
     let view = d.controls();
     let field = view.controls.iter().find(has).expect("no name field").id;
     let set = d.must(Action::SetValue {
