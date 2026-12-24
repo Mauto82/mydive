@@ -268,34 +268,6 @@ pub fn scroll_position(x: f64, y: f64, horizontal: bool) -> Option<f64> {
     })?
 }
 
-/// Waits until what the wheel moved has stopped: apps take the notches one by one, after any key
-/// still waiting, and a long document is on its way when the last one is sent.
-pub fn scroll_settles(x: f64, y: f64, horizontal: bool, forward: bool, from: Option<f64>) {
-    let Some(from) = from else {
-        return;
-    };
-    // Away from an end it has to move, so its first move is worth a longer wait.
-    let at_end = if forward {
-        from >= 0.995
-    } else {
-        from <= 0.005
-    };
-    let first = if at_end { 3 } else { 25 };
-    let mut last = from;
-    let mut still = 0;
-    for _ in 0..50 {
-        std::thread::sleep(Duration::from_millis(60));
-        let Some(now) = scroll_position(x, y, horizontal) else {
-            return;
-        };
-        still = if now == last { still + 1 } else { 0 };
-        last = now;
-        if still >= if now == from { first } else { 3 } {
-            return;
-        }
-    }
-}
-
 /// The app a click at this point starts: a taskbar button's, or that of a file or program shown
 /// in File Explorer or on the desktop.
 pub fn opens_at(x: f64, y: f64) -> Option<String> {

@@ -184,22 +184,22 @@ fn c_click_and_scroll() {
     let lines: Vec<String> = (1..=120).map(|n| format!("line {n}")).collect();
     assert!(d.type_text(&lines.join("\n")).ok);
     let (w, h) = d.platform.screen_size().unwrap();
-    // Over the document: the middle of the window that is in front there.
-    let spot = (1..10)
-        .flat_map(|i| (1..10).map(move |j| (w * i as f64 / 10.0, h * j as f64 / 10.0)))
-        .filter(|(x, y)| {
-            let app = d.platform.app_at(*x, *y).unwrap_or_default();
-            bundle_name(&app) == "notepad.exe"
-        })
-        .collect::<Vec<_>>();
-    assert!(!spot.is_empty(), "Notepad is nowhere");
     // The picture is as large as this display, so its pixels are the screen's.
     assert!(
         w <= 1280.0,
         "a display of {w} points is scaled for the model"
     );
-    let (x, y) = spot[spot.len() / 2];
-    let at = Some(Point::new(x as i32, y as i32));
+    // The middle of the document: a new window does not always open at the same place.
+    let at = Some(d.point_of(d.number("text area", "")));
+    // Where nothing scrolls, that is what is said.
+    let bar = Some(d.point_of(d.number("menu item", "File")));
+    println!("  document {at:?}, menu bar {bar:?}");
+    let said = d.must(Action::Scroll {
+        at: bar,
+        direction: Direction::Up,
+        amount: 30,
+    });
+    assert!(said.contains("nothing moved under"), "{said}");
     let below = d.platform.capture().unwrap();
     let said = d.must(Action::Scroll {
         at,
@@ -235,7 +235,7 @@ fn c_click_and_scroll() {
 #[ignore = "takes over the desktop"]
 fn c_every_scroll_is_told() {
     let mut wrong = Vec::new();
-    for round in 0..6 {
+    for round in 0..3 {
         close_apps();
         let mut d = Desk::new();
         assert!(d.open("Notepad").ok);

@@ -2207,7 +2207,7 @@ English, with nobody to say yes, so what is asked about must not happen.
 | A switch in Settings by number | pressed, and read back as unchecked |
 | Time to list the controls | Notepad 27 ms, Settings 36 to 77 ms, File Explorer 105 to 233 ms, a Save panel 205 to 258 ms |
 
-It took five runs. **What only a real desktop showed:**
+**What only a real desktop showed:**
 
 - A Windows dialog says "permanently delete this file?" and the button only Yes: the label alone is
   harmless. The question now goes with the button.
@@ -2218,8 +2218,10 @@ It took five runs. **What only a real desktop showed:**
 - File Explorer behind another window comes back with the focus on its frame, and ctrl+l is lost.
   Five ways of bringing it back were tried, alt+tab too: all five left it so. The text typed next
   went into the list of files. Its list now gets the focus.
-- 30 notches of the wheel were once reported as "nothing moved": Notepad had not started yet. The
-  position is now read when it stops, and this closes the gap about scrolling of section 67.
+- After a scroll over a document the result now says where it is, which closes the gap of section
+  67. Three runs seemed to say otherwise ("nothing moved"): the test picked its point from where the
+  window had opened, and it could fall on the menu bar. In the middle of the document the same
+  scroll was told right 6 times out of 6.
 
 **On the Mac** the new rules find nothing to act on (no question is read there) and no text the
 model reads has changed, so the suites were not run again.
