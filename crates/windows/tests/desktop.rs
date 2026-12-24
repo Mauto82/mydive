@@ -726,7 +726,10 @@ fn j_a_renamed_file_keeps_one_extension() {
         .map(|f| f.unwrap().file_name().to_string_lossy().into())
         .collect();
     assert_eq!(names, ["new-name.txt"]);
-    // The same, by the field's number.
+    // The same, by the field's number. File Explorer may have read the folder again, with nothing
+    // selected.
+    let row = d.number("row", "new-name");
+    d.must(Action::Press { element: row });
     assert!(d.key("F2").ok);
     sleep(Duration::from_secs(1));
     let has = |c: &&mydive_core::ui::Control| {
