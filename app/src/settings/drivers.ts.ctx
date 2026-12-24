@@ -1,0 +1,6 @@
+purpose: "Who uses the Mac, a model or Claude, what of it is installed, and the programs allowed in"
+
+tensions:
+  - "auto is replaced here, once, from what is installed, and saved (why: src-tauri/src/drivers.rs.ctx). It happens at every launch: the settings window is loaded hidden"
+  - "Use this app sends only the folders on screen (shownFolders): an entry added after the page was drawn is not removed unseen"
+  - "The list of allowed programs is in the keychain and macOS may be asking about it: after a second the pane says what it is waiting for (whenKeychainAnswers), instead of looking empty"

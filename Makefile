@@ -18,10 +18,10 @@ front: ## Frontend type check and build
 	cd app && npm run build
 
 ctx-lint: ## ContextDoc lint (warnings only)
-	@ctx-lint project.ctx crates app/src-tauri/src || true
+	@ctx-lint project.ctx crates app/src-tauri/src app/src || true
 
 ctx-drift: ## ContextDoc: fails on a .ctx without its source
-	@orphans=$$(find crates app/src-tauri/src -name '*.ctx' | while read f; do [ -e "$${f%.ctx}" ] || echo "$$f"; done); \
+	@orphans=$$(find crates app/src-tauri/src app/src -name '*.ctx' | while read f; do [ -e "$${f%.ctx}" ] || echo "$$f"; done); \
 	if [ -n "$$orphans" ]; then echo ".ctx without a source (rename it with its file):"; echo "$$orphans"; exit 1; fi
 	@ctx-watch status . --ext rs,ts --ignore-dir target --ignore-dir node_modules --ignore-dir spike --ignore-dir .claude || true
 

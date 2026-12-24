@@ -2046,6 +2046,27 @@ code and 6/6 with the new one, so the first run was the model's variance.
 - On a display 768 points high the orb cannot be dragged above the middle: macOS stops its window,
   520 points high, at the menu bar. Same in 0.2.3.
 
+## 63. The settings split by pane, compared with the old one (2026-12-24)
+
+`app/src/main.ts` (627 lines) became one file per pane in `app/src/settings/`, with `form.ts` for the
+settings and their saving. The frontend has no tests of its own, so a temporary page opened the old and
+the new code side by side with the same made-up app behind them, went through the same steps and
+compared every call to the app and every change on the page.
+
+- **Same behavior:** ten walks (every field, typing and leaving, saves that fail or come late, the
+  keychain waiting, connecting Claude, profiles, the microphone list missing, slow or changed, another
+  language). 4674 lines, 372 of them calls to the app: identical. The only differences seen came from
+  the measurement: which of the pages side by side had the keyboard focus (none when run alone), and a
+  save 702 ms after the typing that fell on either side of a step ending between 697 and 739 ms, with
+  the old code too.
+- **Does the comparison see faults?** 22 deliberate ones in copies of the new code. The first version
+  missed three (a late key status for another provider, a deleted profile saved again, the key's row in
+  the old language); with a step for each, all 22 are caught.
+- **In a disposable VM, the real app:** the first launch picked who uses the Mac; a step limit of 250
+  became 100; the language changed in place; a model name typed just before closing the window was
+  saved; a new profile was written; all of it was there after a restart. Not tried there: saving a key,
+  the microphone test, connecting Claude.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

@@ -1,0 +1,21 @@
+purpose: "The settings as the window's form shows them: read once, then saved whole at every change, one save at a time"
+
+tensions:
+  - "The settings are saved whole, every field at once, so a field that does not hold the saved value yet would overwrite it: nothing is saved before openForm has filled the form (loaded), the driver stays the saved one while the select is empty (auto), and the microphone comes from voice.ts, which gives the saved one until the list has come (it can take long after a restart of macOS's audio)"
+  - "Saves run one after the other, each reading the form when its turn comes: started together, a slower earlier one could land last and bring the old value back"
+  - "Text is saved 700 ms after the typing stops, on Enter, on change and when the window loses the focus or is hidden: closing the window only hides it, so a change event may never come"
+  - "The API key field is in the form but is no setting: it is left out of every save trigger, and only the Save key button (provider.ts) sends it, to the keychain"
+  - "The form knows no pane: what it needs from them comes in Around (main.ts gives it), the panes import the form. The language is redone before 'Saved' shows, so that word is in the new language"
+  - "The active profile has no field here (its select is outside the form): it goes through saveProfileChoice and the same queue, or a save already waiting would put the old one back. After a deletion the app has already cleared it, so it is only forgotten here (profileDeleted)"
+
+conceptualTests:
+  - name: "Nothing is lost while the window opens"
+    steps:
+      - {action: "a microphone is chosen and macOS's audio is slow; open the settings and change the step limit before the list of microphones comes", expect: "the limit is saved and the microphone is still the chosen one"}
+  - name: "Text is saved without leaving the field"
+    steps:
+      - {action: "type another model name and close the window at once", expect: "opening the settings again shows the new name, and the next task uses it"}
+      - {action: "type a step limit of 250 and wait a second", expect: "the field shows 100 and 'Saved' appears"}
+  - name: "The language changes in place"
+    steps:
+      - {action: "switch the language from Italiano to English", expect: "the whole pane, its title and 'Saved' are in English, without opening the window again"}
