@@ -11,11 +11,14 @@ use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction
 use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
+use mydive_core::os::{Apps, Settings, Shortcuts};
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Provider, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
-use mydive_core::{AtLimit, Event, Guide, Notice, RunOptions, RunStatus, Screen, Shot, run_task};
+use mydive_core::{
+    AtLimit, Event, Guide, Notice, Os, RunOptions, RunStatus, Screen, Shot, run_task,
+};
 
 #[derive(Default)]
 struct Fake {
@@ -52,6 +55,8 @@ struct Fake {
     /// The list has a scroll bar that can be read.
     list_bar: bool,
     elsewhere: Vec<OtherWindow>,
+    /// Another system than macOS.
+    os: Option<&'static Os>,
 }
 
 impl Fake {
@@ -68,6 +73,9 @@ impl Fake {
 }
 
 impl Platform for Fake {
+    fn os(&self) -> &'static Os {
+        self.os.unwrap_or(&mydive_macos::MACOS)
+    }
     fn screen_size(&self) -> Result<(f64, f64)> {
         Ok((1600.0, 1000.0))
     }
@@ -307,7 +315,7 @@ impl Provider for Script {
     fn label(&self) -> String {
         "script".into()
     }
-    fn start(&mut self, task: &str, _: Option<&str>, shot: &Shot) -> Result<Decision> {
+    fn start(&mut self, _: &Os, task: &str, _: Option<&str>, shot: &Shot) -> Result<Decision> {
         self.seen.lock().unwrap().push(format!(
             "start {task} {}x{}{}{}",
             shot.width,
@@ -458,6 +466,12 @@ fn with_two_displays_the_model_sees_both_and_clicks_land_on_either() {
         seen[0]
     );
     assert!(seen[0].contains("The mouse is on the ipad"), "{}", seen[0]);
+    assert!(
+        seen[0].contains("real arrangement, read from macOS:")
+            && seen[0].contains("ipad (the main display, with the menu bar)"),
+        "{}",
+        seen[0]
+    );
     let calls = fake.calls();
     assert!(
         calls.iter().any(|c| c == "capture area 0,-1000,1600,2000"),
@@ -1981,4 +1995,84 @@ fn a_click_waits_when_its_target_moved_while_the_model_was_thinking() {
     );
     assert!(run(&mut ex, click(80, 80)).ok);
     assert_eq!(clicks(&fake), 1);
+}
+
+/// A system unlike the Mac, to check that the rules follow its data and not the Mac's.
+static PC: Os = Os {
+    name: "PC",
+    keys: Shortcuts {
+        main: "ctrl",
+        risky: &[&["option", "f4"]],
+        opens_window: &[],
+        closes: &[&["ctrl", "w"], &["option", "f4"]],
+        switch_app: ["option", "tab"],
+        switches_desktop: |_| false,
+    },
+    apps: Apps {
+        extension: ".exe",
+        terminals: &["cmd.exe"],
+        mydive: "mydive.exe",
+        calculator: "calc.exe",
+    },
+    settings: Settings {
+        app: "Settings",
+        panes: &["display"],
+        note: |_| None,
+    },
+    ..mydive_macos::MACOS
+};
+
+#[test]
+fn on_another_system_the_rules_follow_its_own_shortcuts_and_apps() {
+    let on = |front: &str| {
+        let fake = Fake {
+            os: Some(&PC),
+            ..Fake::default()
+        };
+        let set = asking(fake, ConfirmMode::Risky, false);
+        *set.0.front.lock().unwrap() = Some(front.into());
+        set
+    };
+    let press = |combo: &str, repeat| Action::Key {
+        combo: combo.into(),
+        repeat,
+    };
+    // Its own closing shortcut goes once, the Mac's is a key like any other.
+    let (fake, mut ex, _) = on("/apps/notepad.exe");
+    let once = act(&mut ex, press("ctrl+w", 3)).unwrap();
+    assert!(once.text.contains("pressed once, not 3 times"), "{once:?}");
+    act(&mut ex, press("cmd+w", 3)).unwrap();
+    assert_eq!(count(&fake, "key ctrl+w"), 1);
+    assert_eq!(count(&fake, "key command+w"), 3);
+    // Quitting asks; cmd+q means nothing there.
+    let (fake, mut ex, asked) = on("/apps/notepad.exe");
+    act(&mut ex, press("cmd+q", 1)).unwrap();
+    assert!(asked.what.lock().unwrap().is_empty());
+    assert!(matches!(
+        act(&mut ex, press("alt+f4", 1)),
+        Err(Abort::Denied(_))
+    ));
+    assert_eq!(count(&fake, "key option+f4"), 0);
+    // Its terminals are kept out by name, by path and by what is in front.
+    let open = |app: &str| Action::OpenApp { app: app.into() };
+    for app in ["/system/CMD.exe", "cmd.exe"] {
+        let r = act(&mut ex, open(app)).unwrap();
+        assert!(r.text.starts_with("Blocked"), "{r:?}");
+    }
+    let r = act(&mut ex, open("/docs/notes.txt")).unwrap();
+    assert!(r.text.contains("the path of an .exe"), "{r:?}");
+    for (front, combo, passes) in [
+        ("/system/cmd.exe", "a", false),
+        ("/system/cmd.exe", "ctrl+v", false),
+        ("/system/cmd.exe", "ctrl+m", false),
+        ("/system/cmd.exe", "alt+tab", true),
+        ("/apps/mydive.exe", "ctrl+w", false),
+        ("/apps/mydive.exe", "tab", false),
+        ("/apps/mydive.exe", "alt+tab", true),
+        ("/apps/notepad.exe", "ctrl+v", true),
+    ] {
+        let (_, mut ex, _) = on(front);
+        let r = act(&mut ex, press(combo, 1)).unwrap();
+        assert_eq!(r.ok, passes, "{combo} in {front}: {r:?}");
+    }
 }

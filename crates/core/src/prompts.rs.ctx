@@ -1,6 +1,7 @@
 purpose: "The rules every model gets, and the verification prompt sent when the model says done"
 
 tensions:
+  - "One text for every system, with the lines that differ taken from the platform (Os words, os.rs): on the Mac it comes out byte for byte as measured. A new marker needs its replace in common_rules or guide_task, and a test looks for any left over"
   - "A profile (the user's own instructions) goes in the first user message, before the task, not in the system prompt: they are the user's words, so they shape the work but cannot lift a fixed rule. At most 4000 characters (INSTRUCTIONS_MAX): every step resends them"
   - "The first message starts with today's local date (Today is Saturday 2026-12-19.): asked to name a file after today's date, the model wrote 2025 in 3 of 3 runs on 2026-12-19, and the menu bar shows no year (experiments section 38)"
   - "The open_settings rule (use it, not the settings search) came from an Italian Mac: searching for schermo landed in Accessibility's display options, not in the displays pane (Schermi on macOS 26) (2026-12-19)"

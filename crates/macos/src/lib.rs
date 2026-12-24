@@ -5,6 +5,9 @@
 
 #[cfg(target_os = "macos")]
 mod imp;
+mod os;
+
+pub use os::MACOS;
 
 #[cfg(target_os = "macos")]
 pub use imp::{

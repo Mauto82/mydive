@@ -10,8 +10,8 @@ use image::RgbaImage;
 use mydive_core::provider::{Decision, Stop, Usage};
 use mydive_core::screen::ImageFormat;
 use mydive_core::{
-    Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, Notice, PlannedAction,
-    Platform, Provider, RunOptions, Shot, TakeoverMode, WindowSig,
+    Action, ActionResult, Button, ConfirmMode, Confirmer, ExecutorOptions, Notice, Os,
+    PlannedAction, Platform, Provider, RunOptions, Shot, TakeoverMode, WindowSig,
 };
 use mydive_mcp::{Config, Delegate, MydiveServer, ProviderFactory};
 use rmcp::model::{
@@ -63,6 +63,9 @@ impl Fake {
 }
 
 impl Platform for Fake {
+    fn os(&self) -> &'static Os {
+        &mydive_macos::MACOS
+    }
     fn screen_size(&self) -> Result<(f64, f64)> {
         Ok((1600.0, 1000.0))
     }
@@ -218,7 +221,7 @@ impl Provider for Script {
     fn label(&self) -> String {
         "script".into()
     }
-    fn start(&mut self, _: &str, _: Option<&str>, _: &Shot) -> Result<Decision> {
+    fn start(&mut self, _: &Os, _: &str, _: Option<&str>, _: &Shot) -> Result<Decision> {
         let mut actions = vec![Action::OpenApp {
             app: "TextEdit".into(),
         }];
@@ -401,6 +404,24 @@ async fn tools_listed_and_do_task_only_with_a_delegate() {
         .collect();
     assert!(!names.contains(&"do_task".to_string()));
     assert_eq!(names.len(), 15, "every eyes-and-hands tool: {names:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pane_list_in_the_tool_is_the_platforms() {
+    let s = setup(Fake::default(), ConfirmMode::None, true, None).await;
+    let tools = s.client.list_all_tools().await.unwrap();
+    let tool = tools.iter().find(|t| t.name == "open_settings").unwrap();
+    let schema = json!(tool.input_schema);
+    let text = schema["properties"]["pane"]["description"]
+        .as_str()
+        .unwrap();
+    let (_, list) = text.split_once("Pane name: ").unwrap();
+    let listed: Vec<&str> = list
+        .trim_end_matches('.')
+        .split(',')
+        .map(str::trim)
+        .collect();
+    assert_eq!(listed, mydive_macos::MACOS.settings.panes);
 }
 
 #[tokio::test(flavor = "multi_thread")]

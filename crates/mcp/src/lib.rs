@@ -211,7 +211,7 @@ pub struct AppArgs {
 }
 
 // The pane list below is written by hand: keep it in step with
-// mydive_core::action::SETTINGS_PANES (a doc comment cannot quote a constant).
+// mydive_macos::MACOS.settings.panes (a doc comment cannot quote a constant).
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SettingsArgs {
     /// Pane name: displays, sound, bluetooth, wifi, network, appearance, desktop_dock, wallpaper,
@@ -842,10 +842,7 @@ impl MydiveServer {
         let app = self
             .platform
             .front_app()
-            .map(|p| {
-                let name = p.trim_end_matches('/').rsplit('/').next().unwrap_or(&p);
-                name.strip_suffix(".app").unwrap_or(name).to_string()
-            })
+            .map(|p| self.platform.os().apps.name(&p).to_string())
             .unwrap_or_else(|| "?".into());
         let win = match self.platform.window_signature() {
             Some(sig) => {

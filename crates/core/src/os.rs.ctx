@@ -1,0 +1,21 @@
+purpose: "What the core must know of the system it drives, as data (Os): shortcuts, apps to keep out of, settings panes, the words of the prompts"
+
+tensions:
+  - "Data, not methods with rules in them: a platform crate says which keys quit and which apps are terminals, and the executor alone decides what to do with that. A second system then gets the same guards by filling in a list, and cannot forget one"
+  - "Every field is required and there is no default: a new platform that left its terminals or its risky keys to a default would run with the Mac's, which on Windows guard nothing (cmd+q is no shortcut there)"
+  - "Words are whole lines of the prompt, not single terms swapped into Mac sentences: the rules about shortcuts and date fields are different rules on another system. They are measured like any prompt change (project.ctx), and on the Mac they are the measured ones, unchanged to the byte"
+  - "In a terminal the Mac's cmd shortcuts pass, but where the main key is ctrl only the app switch does: ctrl+m is Return in a terminal, ctrl+r runs the history"
+  - "TEST_OS is unlike a Mac on purpose: a rule in the core that still assumes cmd or .app fails its tests. The loop's tests (tests/agent_loop.rs) run on the Mac's data, which is what was measured, and one of them on a PC's"
+  - "crates/mcp still speaks Mac in its tool descriptions and server instructions (cmd, System Settings): they are fixed at compile time by the tool macros"
+
+conceptualTests:
+  - name: "The rules follow the system"
+    steps:
+      - action: "on a system whose main key is ctrl, the model presses ctrl+w three times"
+        expect: "it goes once, and the result says so; cmd+w is a key like any other"
+      - action: "the model presses that system's quitting shortcut with confirmation on risky combos"
+        expect: "the user is asked first; cmd+q is not asked about"
+      - action: "the model opens or types into one of that system's terminals"
+        expect: "Blocked; switching to another app passes"
+      - action: "read the prompt, the reply schema and the guide rules made for it"
+        expect: "no word of the Mac: no cmd, Finder, Dock, System Settings"

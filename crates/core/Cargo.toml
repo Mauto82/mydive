@@ -14,9 +14,9 @@ base64.workspace = true
 image.workspace = true
 regex.workspace = true
 reqwest.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2.191"
+jiff.workspace = true
 
 [dev-dependencies]
+# The loop is tested on the system it was measured on. A cycle, allowed for dev-dependencies only.
+mydive-macos.workspace = true
 tempfile = "3"

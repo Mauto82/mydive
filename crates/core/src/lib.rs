@@ -2,13 +2,14 @@
 //!
 //! The agent loop ([`agent::run_task`]) talks to the desktop only through [`platform::Platform`]
 //! and to the model only through [`provider::Provider`]. Porting mydive to another OS means
-//! writing a `Platform`; adding a model vendor means writing a `Provider`.
+//! writing a `Platform` with its [`os::Os`]; adding a model vendor means writing a `Provider`.
 
 pub mod action;
 pub mod agent;
 pub mod executor;
 pub mod keys;
 pub mod notice;
+pub mod os;
 pub mod platform;
 pub mod prompts;
 pub mod provider;
@@ -20,6 +21,7 @@ pub use action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
 pub use agent::{AtLimit, Event, Guide, Previous, RunOptions, RunResult, RunStatus, run_task};
 pub use executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 pub use notice::Notice;
+pub use os::Os;
 pub use platform::{Platform, UiTarget, WindowSig};
 pub use provider::{Decision, Provider, Usage};
 pub use run_lock::RunLock;

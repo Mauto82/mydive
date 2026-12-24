@@ -24,7 +24,7 @@
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
 - **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint), Anthropic (Claude, with an API key), Google Gemini and any OpenAI-compatible server. Or Claude through Claude Code or the Claude app, with no key.
-- **Platforms:** macOS for now. Windows and Linux need only a new platform adapter.
+- **Platforms:** macOS for now. The core also builds on Windows and Linux; what they lack is the part that sees the screen and moves the mouse there.
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 

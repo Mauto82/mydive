@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use image::RgbaImage;
 
 use crate::action::Button;
+use crate::os::Os;
 use crate::ui::{MenuItem, OtherWindow, UiView};
 
 /// Identifies the focused window: changes when an action opens or closes a window, a dialog or a
@@ -18,6 +19,9 @@ pub struct WindowSig {
 }
 
 pub trait Platform: Send + Sync {
+    /// The system's shortcuts, apps, settings panes and words.
+    fn os(&self) -> &'static Os;
+
     /// Size of the main display in logical points.
     fn screen_size(&self) -> Result<(f64, f64)>;
     /// The main display at its physical resolution (Retina: twice the logical size).
@@ -64,7 +68,7 @@ pub trait Platform: Send + Sync {
     }
     /// Launch or activate an app by name; returns at once.
     fn open_app(&self, name: &str) -> Result<()>;
-    /// Open a System Settings pane by its name in [`crate::action::SETTINGS_PANES`]; returns at
+    /// Open a System Settings pane by its name in [`crate::os::Settings::panes`]; returns at
     /// once.
     fn open_settings(&self, pane: &str) -> Result<()> {
         anyhow::bail!("opening the settings pane {pane:?} is not supported on this platform")
@@ -195,8 +199,8 @@ pub struct Display {
 /// Safari launches from a Cryptex path but its windows report /Applications/Safari.app, so apps
 /// are compared by bundle name.
 pub fn bundle_name(path: &str) -> String {
-    path.trim_end_matches('/')
-        .rsplit('/')
+    path.trim_end_matches(std::path::is_separator)
+        .rsplit(std::path::is_separator)
         .next()
         .unwrap_or(path)
         .to_lowercase()

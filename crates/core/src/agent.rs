@@ -277,10 +277,10 @@ fn run_loop(
     res.capture_s += shot.capture_ms / 1000.0;
     log.shot("step00.png", &shot);
     let first = match &opts.guide {
-        Some(g) => guide_task(task, &g.language),
+        Some(g) => guide_task(ex.os(), task, &g.language),
         None => task.to_string(),
     };
-    let mut decision = provider.start(&first, opts.instructions.as_deref(), &shot)?;
+    let mut decision = provider.start(ex.os(), &first, opts.instructions.as_deref(), &shot)?;
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
     let mut checked = false;
 

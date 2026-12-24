@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::action::ActionResult;
 use crate::notice::{self, Notice};
+use crate::os::Os;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
 use crate::provider::{Decision, Provider, Usage};
 use crate::screen::Shot;
@@ -137,8 +138,14 @@ impl Provider for OllamaProvider {
         format!("ollama:{}", self.cfg.model)
     }
 
-    fn start(&mut self, task: &str, instructions: Option<&str>, shot: &Shot) -> Result<Decision> {
-        self.agent.start(task, instructions, shot)
+    fn start(
+        &mut self,
+        os: &Os,
+        task: &str,
+        instructions: Option<&str>,
+        shot: &Shot,
+    ) -> Result<Decision> {
+        self.agent.start(os, task, instructions, shot)
     }
 
     fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {

@@ -162,21 +162,6 @@ pub fn parse_id(s: &str) -> Option<u32> {
     t.parse().ok()
 }
 
-/// Commands a menu item may run that cannot be taken back or end something: the executor asks
-/// first, as for the risky key combos. Cocoa action selectors, so they hold in every language.
-pub const RISKY_COMMANDS: [&str; 10] = [
-    "terminate:",
-    "performClose:",
-    "closeAll:",
-    "delete:",
-    "moveToTrash:",
-    "emptyTrash:",
-    "logout:",
-    "restart:",
-    "shutDown:",
-    "revertDocumentToSaved:",
-];
-
 /// How a button that deletes, sends or pays starts, in the two languages of myDive's interface.
 /// Whole words, compared after [`label_words`]. A list and not a model: it holds whoever drives
 /// the Mac, costs nothing, and only ever adds a question.
