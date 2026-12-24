@@ -268,7 +268,7 @@ mod tests {
     use std::thread::sleep;
 
     use super::*;
-    use crate::imp::{apps, elements, keyboard};
+    use crate::imp::{apps, elements, keyboard, window_list};
 
     fn focus(when: &str) {
         ask(|r| {
@@ -296,40 +296,90 @@ mod tests {
         sleep(Duration::from_millis(500));
     }
 
+    fn close_explorer() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        for h in explorers() {
+            unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
+        }
+        sleep(Duration::from_secs(1));
+    }
+
+    fn explorers() -> Vec<HWND> {
+        let all = window_list::titled().into_iter();
+        all.filter(|h| window_list::class(*h) == "CabinetWClass")
+            .collect()
+    }
+
+    /// Presses ctrl+l, types, and says whether the address bar got it.
+    fn address_bar_takes_keys(when: &str) -> bool {
+        focus(when);
+        keyboard::combo(&["ctrl".into(), "l".into()]).unwrap();
+        sleep(Duration::from_millis(200));
+        keyboard::type_text("cmd").unwrap();
+        sleep(Duration::from_millis(500));
+        let took = elements::return_runs().as_deref() == Some("cmd");
+        keys(&["esc"]);
+        keys(&["esc"]);
+        took
+    }
+
     /// Just started, then brought back from behind another window.
     #[test]
     #[ignore = "takes over the desktop"]
     fn an_app_just_opened_takes_the_first_shortcut() {
-        use windows::Win32::Foundation::{LPARAM, WPARAM};
-        use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-
-        use crate::imp::window_list;
-        for h in window_list::titled() {
-            if window_list::class(h) == "CabinetWClass" {
-                unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
-            }
-        }
-        sleep(Duration::from_secs(1));
+        close_explorer();
         let mut seen = Vec::new();
-        for how in ["just started", "brought back"] {
+        for how in ["just started", "brought back", "brought back again"] {
             let t0 = std::time::Instant::now();
             apps::open("File Explorer").unwrap();
             println!("  {how}: open after {:?}", t0.elapsed());
-            focus("before the shortcut");
-            keyboard::combo(&["ctrl".into(), "l".into()]).unwrap();
-            sleep(Duration::from_millis(200));
-            keyboard::type_text("cmd").unwrap();
-            sleep(Duration::from_millis(500));
-            focus("after the shortcut and a text");
-            seen.push((how, elements::return_runs()));
-            keys(&["esc"]);
-            keys(&["esc"]);
+            seen.push((how, address_bar_takes_keys(how)));
             apps::open("Notepad").unwrap();
             sleep(Duration::from_secs(1));
         }
         kill_notepad();
-        for (how, runs) in seen {
-            assert_eq!(runs.as_deref(), Some("cmd"), "{how}");
+        println!("  {seen:?}");
+        assert!(seen.iter().all(|(_, took)| *took), "{seen:?}");
+    }
+
+    /// Which way of bringing a window back leaves it able to take keys: only measured.
+    #[test]
+    #[ignore = "takes over the desktop"]
+    fn ways_to_the_front() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        };
+        let mut seen = Vec::new();
+        for way in ["asked", "a key first", "alt first", "minimised", "alt+tab"] {
+            close_explorer();
+            apps::open("File Explorer").unwrap();
+            sleep(Duration::from_secs(1));
+            let h = explorers()[0];
+            apps::open("Notepad").unwrap();
+            sleep(Duration::from_secs(1));
+            unsafe {
+                match way {
+                    "a key first" => apps::tap(apps::Tap::Nothing),
+                    "alt first" => apps::tap(apps::Tap::Alt),
+                    "minimised" => {
+                        let _ = ShowWindow(h, SW_MINIMIZE);
+                        let _ = ShowWindow(h, SW_RESTORE);
+                    }
+                    "alt+tab" => keyboard::combo(&["option".into(), "tab".into()]).unwrap(),
+                    _ => {}
+                }
+                if way != "alt+tab" {
+                    let _ = SetForegroundWindow(h);
+                }
+            }
+            sleep(Duration::from_millis(500));
+            let front = window_list::foreground() == Some(h);
+            seen.push((way, front, front && address_bar_takes_keys(way)));
+        }
+        kill_notepad();
+        for (way, front, took) in seen {
+            println!("  {way}: in front {front}, takes ctrl+l {took}");
         }
     }
 

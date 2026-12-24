@@ -196,7 +196,7 @@ pub fn return_runs() -> Option<String> {
 }
 
 /// What a field holds once it stops changing. The keys just typed arrive one by one: read too
-/// soon, "C:\\ & cmd" is still the folder "C:\\".
+/// soon, a command that begins with a folder's path is still that folder.
 fn settled(read: impl Fn() -> Option<String>) -> Option<String> {
     let mut last = read()?;
     let mut still = 0;

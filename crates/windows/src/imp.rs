@@ -111,7 +111,12 @@ impl Platform for WindowsPlatform {
     }
 
     fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
-        mouse::scroll(dx, dy)
+        let (x, y) = mouse::position()?;
+        let across = dy == 0;
+        let from = elements::scroll_position(x, y, across);
+        mouse::scroll(dx, dy)?;
+        elements::scroll_settles(x, y, across, from);
+        Ok(())
     }
 
     fn key_combo(&self, keys: &[String]) -> Result<()> {

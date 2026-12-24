@@ -6,3 +6,5 @@ tensions:
   - "An address bar of the shell runs what is typed there and is no folder. Only a full path on a drive counts as a folder: looking for a network one would send the user's sign-in to that computer"
   - "The shell's fields are told by class or id, never by their name, which follows the language. File Explorer's new address bar has only the id of its text box's frame (PART_AutoSuggestBox), read on Windows Server 2025"
   - "Not covered: the arrow beside an address bar, a file chosen inside an Open panel, the default button of the dialogs that new apps draw inside their own window"
+  - "What an address bar holds is read until it stays the same for 240 ms: the keys arrive one by one, and a folder's path can be the beginning of a command. One that never stays still counts as a command"
+  - "After the wheel the position is read until it stops: Notepad takes 30 notches one by one, and was read at 7%, or not yet moved, on its way to the start"
