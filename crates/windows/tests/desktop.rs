@@ -637,6 +637,38 @@ fn j_an_address_bar_and_files_that_run() {
 
 #[test]
 #[ignore = "takes over the desktop"]
+fn j_a_renamed_file_keeps_one_extension() {
+    close_apps();
+    let dir = folder().join("renaming");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("old-name.txt"), "x").unwrap();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    assert!(d.key("ctrl+l").ok);
+    assert!(d.type_text(&format!("{}\n", dir.to_string_lossy())).ok);
+    sleep(Duration::from_secs(2));
+    d.show();
+    let row = d.number("row", "old-name");
+    d.must(Action::Press { element: row });
+    assert!(d.key("F2").ok);
+    sleep(Duration::from_secs(1));
+    save("renaming", &d.platform.capture().unwrap());
+    println!("  hidden: {:?}", d.platform.hidden_extension());
+    assert!(d.key("ctrl+a").ok);
+    assert!(d.type_text("new-name.txt\n").ok);
+    sleep(Duration::from_secs(1));
+    save("renamed", &d.platform.capture().unwrap());
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into())
+        .collect();
+    assert_eq!(names, ["new-name.txt"]);
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
 fn j_deleting_a_file_needs_a_yes() {
     close_apps();
     let dir = folder().join("deleting");

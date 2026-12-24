@@ -136,6 +136,11 @@ pub trait Platform: Send + Sync {
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         None
     }
+    /// The extension left out of the file name in the focused field: what is typed there gets it
+    /// added (File Explorer, when it hides the extensions).
+    fn hidden_extension(&self) -> Option<String> {
+        None
+    }
     /// The apps mydive is running inside (terminal, IDE, the mydive app): keystrokes there are
     /// refused, a stray Return would run a command or send a message.
     fn host_apps(&self) -> Vec<String>;

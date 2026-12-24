@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::core::{HSTRING, Interface, PWSTR};
 
 use super::apps::{Com, owned};
-use super::window_list;
+use super::{elements, window_list};
 
 /// Files looked at in one folder, and items of a selection.
 const ITEMS_MAX: i32 = 2000;
@@ -67,15 +67,40 @@ fn name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     owned(unsafe { item.GetDisplayName(kind) })
 }
 
+/// The File Explorer window or the desktop, when it is in front. A context menu has the keys while
+/// the files stay selected under it, and is neither.
+fn files_in_front() -> Option<HWND> {
+    window_list::foreground().filter(|w| {
+        matches!(
+            window_list::class(*w).as_str(),
+            "CabinetWClass" | "Progman" | "WorkerW"
+        )
+    })
+}
+
+/// The extension of the file being renamed, when the name in the field leaves it out: Explorer
+/// adds it to whatever is typed.
+pub fn hidden_extension() -> Option<String> {
+    let window = files_in_front()?;
+    let (value, _) = elements::focused_text()?;
+    let _com = Com::start();
+    let items = unsafe { view_of(window)?.GetSelection(false) }.ok()?;
+    if unsafe { items.GetCount() }.ok()? != 1 {
+        return None;
+    }
+    let item = unsafe { items.GetItemAt(0) }.ok()?;
+    let path = name(&item, SIGDN_FILESYSPATH)?;
+    let path = Path::new(&path);
+    let ext = path.extension()?.to_str()?;
+    let hidden = value == name(&item, SIGDN_NORMALDISPLAY)?
+        && path.file_name()?.to_str()? == format!("{value}.{ext}");
+    hidden.then(|| ext.to_string())
+}
+
 /// The programs the selected files open in, in the window in front.
 pub fn selection_opens() -> Vec<String> {
-    let Some(window) = window_list::foreground() else {
+    let Some(window) = files_in_front() else {
         return Vec::new();
-    };
-    // A context menu has the keys while the files stay selected under it.
-    let window = match window_list::class(window).as_str() {
-        "CabinetWClass" | "Progman" | "WorkerW" => window,
-        _ => return Vec::new(),
     };
     let _com = Com::start();
     let selected = || {

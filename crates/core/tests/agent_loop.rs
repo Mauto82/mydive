@@ -61,6 +61,8 @@ struct Fake {
     key_button: Option<(&'static str, UiTarget)>,
     /// What Return would run from the focused field.
     runs: Option<&'static str>,
+    /// The extension a rename field leaves out.
+    hidden_extension: Option<&'static str>,
     /// Another system than macOS.
     os: Option<&'static Os>,
 }
@@ -134,6 +136,9 @@ impl Platform for Fake {
     fn drag(&self, from: (f64, f64), to: (f64, f64), _: &[String]) -> Result<()> {
         self.log(format!("drag {from:?} {to:?}"));
         Ok(())
+    }
+    fn hidden_extension(&self) -> Option<String> {
+        self.hidden_extension.map(String::from)
     }
     fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
         self.log(format!("scroll {dx} {dy}"));
@@ -2162,4 +2167,29 @@ fn return_does_not_run_a_command_from_an_address_bar() {
         "{:?}",
         f.calls()
     );
+}
+
+#[test]
+fn a_hidden_extension_is_not_typed_twice() {
+    let fake = |hidden| Fake {
+        hidden_extension: hidden,
+        ..Fake::default()
+    };
+    let typed = |hidden, text: &str| {
+        let (f, mut ex, _) = asking(fake(hidden), ConfirmMode::None, true);
+        let r = act(&mut ex, Action::Type { text: text.into() }).unwrap();
+        assert!(r.ok, "{r:?}");
+        (f.calls(), r.text)
+    };
+    let (calls, says) = typed(Some("txt"), "new-name.TXT\n");
+    assert_eq!(calls, ["type new-name", "type \n"]);
+    assert!(says.contains("hidden"), "{says}");
+    // Another extension is a part of the name, and so is one that nothing hides.
+    for (hidden, text) in [
+        (Some("txt"), "new.md"),
+        (Some("txt"), ".txt"),
+        (None, "new.txt"),
+    ] {
+        assert_eq!(typed(hidden, text).0, [format!("type {text}")]);
+    }
 }
