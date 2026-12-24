@@ -24,7 +24,7 @@
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
 - **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint), Anthropic (Claude, with an API key), Google Gemini and any OpenAI-compatible server. Or Claude through Claude Code or the Claude app, with no key.
-- **Platforms:** macOS. On Windows the command line builds from source as an early test: it sees the screen, reads and presses the controls, and asks before a button that deletes, sends or pays, but no model has done a task there yet, so use it only in a virtual machine. On Linux only the core builds.
+- **Platforms:** macOS. On Windows the command line builds from source as an early test: it sees the screen, reads and presses the controls, and asks before a button that deletes, sends or pays. A model has done 22 short tasks there, on a spare Windows 11 machine in English ([section 69](docs/experiments.md)); it has not been tried on anyone's own computer, so use it only in a virtual machine. On Linux only the core builds.
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 
