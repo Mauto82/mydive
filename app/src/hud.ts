@@ -25,7 +25,7 @@ import { applyI18n, asNotice, type Key, loadLanguage, said, statusLabel, t } fro
 // says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
 // answer, comes out as a bubble that stays until clicked. The window is sized to what shows
 // (fit): it is transparent but takes clicks over its whole area. While actions run there is only
-// the orb (lib.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
+// the orb (hud.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
 // during a run stops it. Colours and icons live in orb.css and hud.html.
 type OrbState = "idle" | "listen" | "think" | "act" | "ask" | "pause" | "block" | "done";
 
@@ -78,7 +78,7 @@ function show(state: OrbState, detail: string) {
 
 const talking = [cloud, bubble, say, ask, guide];
 
-/** Tells lib.rs where the orb and whatever cloud or bubble shows are: the window keeps its size
+/** Tells hud.rs where the orb and whatever cloud or bubble shows are: the window keeps its size
  * (a resize redraws a frame late, the orb seen jumping) and takes clicks only there. Offsets
  * rather than bounding boxes, so an opening animation's scale does not shrink them. */
 function fit(focus = false) {
@@ -135,7 +135,7 @@ function drawCloud() {
 }
 new ResizeObserver(drawCloud).observe(cloud);
 
-/** The bubbles come out on the side of the screen with room (lib.rs tells which). */
+/** The bubbles come out on the side of the screen with room (hud.rs tells which). */
 function side(s: HudSide) {
   const b = document.body.classList;
   const was = b.contains("open-right") === !s.left && b.contains("open-down") === !s.up;
@@ -196,7 +196,7 @@ function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
 function setGuide(on: boolean) {
   guideMode = on;
   localStorage.setItem("mydive.guide", on ? "1" : "0");
-  // Spoken commands follow the toggle too (lib.rs on_heard).
+  // Spoken commands follow the toggle too (talk.rs on_heard).
   void api.setGuideMode(on).catch(() => {});
   guideToggle.setAttribute("aria-pressed", String(on));
 }
@@ -436,7 +436,7 @@ const release = () => {
 orb.addEventListener("pointerup", release);
 orb.addEventListener("pointercancel", release);
 
-// The small disc on the orb's rim moves it; lib.rs remembers where it was put.
+// The small disc on the orb's rim moves it; hud.rs remembers where it was put.
 $("grip").addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0) return;
   ev.preventDefault();
@@ -484,7 +484,7 @@ onKillSwitch(() => {
   else idle();
 });
 
-// Guide mode: where the spot falls in this window (lib.rs), per step; the two messages can come
+// Guide mode: where the spot falls in this window (guide.rs), per step; the two messages can come
 // in either order. A bubble over the spot moves above it (below, when the HUD opens downward).
 let guideStep = -1;
 let guideAt: { step: number; at: [number, number] | null } = { step: -2, at: null };

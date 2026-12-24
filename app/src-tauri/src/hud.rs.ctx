@@ -1,0 +1,7 @@
+purpose: "The orb's window: where it sits, which way it opens and where it takes clicks"
+
+tensions:
+  - "The window never changes size, so it covers more than it shows and must let clicks through: 25 times a second the cursor is compared with what the page says it shows. macOS has no per-area click-through for a window"
+  - "While actions run only the orb takes clicks, whatever the page shows, and the run waits 120 ms (HUD_SHRINK_SETTLE) before the first: a click the model aims at something behind a bubble must not land on the bubble"
+  - "hud_shows with focus records that the window takes clicks: set behind the hit test's back, it would never let them through again"
+  - "The orb is put back every 2 s, because a display can go or change its resolution with no event that reaches here; not during a drag"

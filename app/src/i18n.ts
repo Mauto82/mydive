@@ -1,5 +1,5 @@
 // myDive's own words in the user's language: one file per language in locales/. The language comes
-// from lib.rs (ui_language): the one chosen in the settings, or the Mac's first preferred language.
+// from language.rs (ui_language): the one chosen in the settings, or the Mac's first preferred language.
 // Pages mark their text with data-i18n (the text), data-i18n-placeholder, data-i18n-title and
 // data-i18n-aria (aria-label); code calls t(). What Rust and the voice helper tell the user comes as
 // a notice, a code with its values, and said() finds the words under "notice.<code>"; its English is
@@ -59,7 +59,7 @@ export function applyI18n(root: ParentNode = document) {
     el.setAttribute("aria-label", t(el.dataset.i18nAria as Key));
 }
 
-/** Asks lib.rs which language to speak, and translates the page. */
+/** Asks language.rs which language to speak, and translates the page. */
 export async function loadLanguage(): Promise<Lang> {
   try {
     lang = (await invoke<string>("ui_language")) === "it" ? "it" : "en";
