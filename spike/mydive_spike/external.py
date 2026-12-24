@@ -51,7 +51,7 @@ def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) 
     if profile:
         cmd += ["--profile", str(profile)]
     t0 = time.perf_counter()
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(out.stderr, end="", flush=True)  # the agent's progress lines
     try:
         d = json.loads(out.stdout.strip().splitlines()[-1])

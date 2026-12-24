@@ -47,7 +47,21 @@ jobs:
       - uses: actions/checkout@v7
       - name: Update Rust
         run: rustup update stable --no-self-update
+      - name: Uncover the desktop
+        run: .github\scripts\windows-desktop.ps1
+      - name: The task suites, with nobody doing the tasks
+        if: matrix.os == 'windows-11-arm'
+        working-directory: spike
+        env:
+          PYTHONUTF8: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python -c "from mydive_spike.cli import main; main()" eval --tasks tasks-windows.toml --dry-run --reset-apps
+          $dev = $LASTEXITCODE
+          python -c "from mydive_spike.cli import main; main()" eval --tasks tasks-windows-heldout.toml --dry-run --reset-apps
+          exit ($dev + $LASTEXITCODE)
       - run: cargo test --locked --no-run -p mydive-windows -p mydive-cli
+        if: always()
       - name: Check the machine
         run: |
           mkdir desktop-test

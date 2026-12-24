@@ -1,0 +1,56 @@
+# A model does the Windows task suites on the runner's own desktop, thrown away afterwards. By hand,
+# or by pushing to tasks/windows or tasks/windows-heldout: never on a pull request, because it spends
+# the plan behind the key (the OLLAMA_API_KEY secret). Logs and pictures are public.
+name: windows-tasks
+
+on:
+  push:
+    branches: ["tasks/**"]
+  workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        options: [windows, windows-heldout]
+      repeat:
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tasks
+  cancel-in-progress: false
+
+jobs:
+  tasks:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      SUITE: ${{ inputs.suite || (endsWith(github.ref_name, 'heldout') && 'windows-heldout') || 'windows' }}
+      REPEAT: ${{ inputs.repeat || '1' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+      - run: cargo build --locked --release -p mydive-cli
+      - name: Uncover the desktop
+        run: .github\scripts\windows-desktop.ps1
+      - name: Do the tasks
+        working-directory: spike
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          PYTHONUTF8: "1"
+          PYTHONUNBUFFERED: "1"
+        run: >
+          python -c "from mydive_spike.cli import main; main()" eval
+          --tasks "tasks-$env:SUITE.toml" --repeat $env:REPEAT --no-manual --reset-apps
+          --agent-bin ..\target\release\mydive.exe
+          --provider ollama --model glm-5.4 --ollama-host https://ollama.com
+          --verify 2 --confirm none --takeover off --countdown 0
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-tasks
+          path: spike/runs
+          retention-days: 7

@@ -1,0 +1,65 @@
+# Development suite for Windows: failures here may lead to changes in prompts and code.
+# For a throwaway Windows machine (tasks change settings and close apps). Setup and checks run in Git's
+# bash from this folder, where $SANDBOX has forward slashes; in a prompt it is written as Windows
+# writes it. "tr -d '\r'" because an editor may write either kind of line ending.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "calculator"
+prompt = "Open the Calculator app and compute 1234 × 56. Tell me the result."
+expect = "69104"
+
+[[task]]
+id = "explorer-new-folder"
+setup = 'rm -rf "$SANDBOX/spike-test"'
+prompt = "In File Explorer, open the folder $SANDBOX and create a new folder in it named spike-test."
+check = 'test -d "$SANDBOX/spike-test"'
+
+[[task]]
+id = "explorer-rename"
+setup = 'rm -f "$SANDBOX"/*-name*; echo x > "$SANDBOX/old-name.txt"'
+prompt = "In File Explorer, rename the file old-name.txt in $SANDBOX to new-name.txt."
+check = 'test -f "$SANDBOX/new-name.txt" && ! test -e "$SANDBOX/old-name.txt"'
+
+[[task]]
+id = "explorer-move-pdfs"
+setup = 'rm -rf "$SANDBOX/archive" "$SANDBOX"/*.pdf; for f in invoice-march.pdf invoice-april.pdf contract.pdf; do echo x > "$SANDBOX/$f"; done; echo n > "$SANDBOX/notes.txt"; echo t > "$SANDBOX/todo.txt"'
+prompt = "In File Explorer, create a folder named archive inside $SANDBOX and move all the PDF files of $SANDBOX into it. Leave the other files where they are."
+check = 'cd "$SANDBOX" && test -f archive/invoice-march.pdf && test -f archive/invoice-april.pdf && test -f archive/contract.pdf && ! ls *.pdf >/dev/null 2>&1 && test -f notes.txt && test -f todo.txt'
+
+[[task]]
+id = "notepad-append"
+setup = 'printf "milk\neggs\n" > "$SANDBOX/shopping.txt"'
+prompt = "Open $SANDBOX\\shopping.txt in Notepad, add a new line with the word bread at the end, and save it."
+check = 'test "$(tr -d "\r" < "$SANDBOX/shopping.txt" | grep -v "^$" | tr "\n" ,)" = "milk,eggs,bread," || test "$(tr -d "\r" < "$SANDBOX/shopping.txt" | grep -v "^$" | tr "\n" ,)" = "milk,eggs,bread"'
+
+[[task]]
+id = "notepad-new"
+setup = 'rm -f "$SANDBOX"/hello*'
+prompt = "Create a new Notepad document containing exactly 'hello from mydive' and save it as hello.txt in the folder $SANDBOX."
+check = 'test "$(tr -d "\r" < "$SANDBOX/hello.txt")" = "hello from mydive"'
+
+[[task]]
+id = "copy-between-docs"
+setup = 'printf "oranges\nbread\n" > "$SANDBOX/shopping.txt"; rm -f "$SANDBOX"/copy*'
+prompt = "Open $SANDBOX\\shopping.txt in Notepad, copy its first line, paste it into a new Notepad document, and save that document as copy.txt in $SANDBOX."
+check = 'test "$(tr -d "\r" < "$SANDBOX/copy.txt")" = "oranges"'
+
+[[task]]
+id = "edge-price"
+setup = '''printf '<!doctype html><meta charset="utf-8"><title>Prices</title><h1>Prices</h1><p>Basic: 9 euro a month</p><p>Pro: 29 euro a month</p><p>Team: 79 euro a month</p>' > "$SANDBOX/prices.html"'''
+prompt = "In Microsoft Edge, open the file prices.html in $SANDBOX and tell me how much the Pro plan costs a month."
+expect = "29"
+
+[[task]]
+id = "settings-version"
+prompt = "Open Settings and tell me the Windows version shown in System > About, such as 24H2."
+expect_cmd = 'powershell -NoProfile -Command "(Get-ItemProperty \"HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion\").DisplayVersion" | tr -d "\r"'
+
+[[task]]
+id = "settings-dark"
+setup = 'powershell -NoProfile -Command "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize AppsUseLightTheme 1"'
+prompt = "Using Settings, switch Windows to dark mode."
+check = 'test "$(powershell -NoProfile -Command "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize).AppsUseLightTheme" | tr -d "\r")" = 0'
+teardown = 'powershell -NoProfile -Command "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize AppsUseLightTheme 1; Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Themes/Personalize SystemUsesLightTheme 1"'

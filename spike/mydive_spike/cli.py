@@ -90,11 +90,17 @@ def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40]
 
 
+WINDOWS = sys.platform == "win32"
+# Git's, by its path: "bash" alone can be the one that starts WSL.
+BASH = r"C:\Program Files\Git\bin\bash.exe" if WINDOWS else "bash"
+
+
 def sh(cmd: str, timeout: float = 120) -> subprocess.CompletedProcess:
     """Run a task's setup / check / teardown. A hung command (an app stuck on a first-launch
     dialog under AppleScript) must not stall the whole eval: it counts as failed."""
     try:
-        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout)
+        return subprocess.run([BASH, "-c", cmd], capture_output=True, text=True, timeout=timeout,
+                              encoding="utf-8", errors="replace")
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s")
 
@@ -423,17 +429,52 @@ def cmd_mcp(args) -> int:
 
 
 # --- eval -------------------------------------------------------------------
-def cmd_eval(args) -> int:
-    from .agent import run_task
+def dry_run(args) -> int:
+    """Try a suite's own commands with nobody doing the tasks: every setup must work and every check
+    must say no. One that says yes would count a task as done whatever the agent did."""
+    from types import SimpleNamespace
 
-    spec = tomllib.loads(Path(args.tasks).read_text())
+    spec = tomllib.loads(Path(args.tasks).read_text(encoding="utf-8"))
+    sandbox = os.path.expanduser(spec.get("sandbox", "~/mydive-sandbox"))
+    os.makedirs(sandbox, exist_ok=True)
+    env_prefix = f'export SANDBOX="{Path(sandbox).as_posix()}"; '
+    bad = 0
+    for t in spec["task"]:
+        t0 = time.perf_counter()
+        if args.reset_apps:
+            reset_apps()
+        said = []
+        r = sh(env_prefix + t["setup"]) if t.get("setup") else None
+        if r and (r.returncode or r.stderr.strip()):
+            said.append(f"setup {r.returncode}: {r.stderr.strip()[:300]}")
+        success, how = judge(t, SimpleNamespace(message=""), env_prefix, True)
+        if success or how.startswith("manual"):
+            said.append(f"the check cannot tell ({how})")
+        if t.get("teardown"):
+            r = sh(env_prefix + t["teardown"])
+            if r.returncode:
+                said.append(f"teardown {r.returncode}: {r.stderr.strip()[:300]}")
+        bad += bool(said)
+        print(f"{'BAD ' if said else 'ok  '} {t['id']} {time.perf_counter() - t0:.1f}s [{how}] {' | '.join(said)}")
+    return 1 if bad else 0
+
+
+def cmd_eval(args) -> int:
+    if args.dry_run:
+        return dry_run(args)
+    if not args.agent_bin:
+        from .agent import run_task
+
+    spec = tomllib.loads(Path(args.tasks).read_text(encoding="utf-8"))
     tasks = spec["task"]
     if args.only:
         wanted = set(args.only.split(","))
         tasks = [t for t in tasks if t["id"] in wanted]
     sandbox = os.path.expanduser(spec.get("sandbox", "~/mydive-sandbox"))
     os.makedirs(sandbox, exist_ok=True)
-    env_prefix = f'export SANDBOX="{sandbox}"; '
+    # The shell takes / on Windows too; the prompts name the folder as that system writes it.
+    env_prefix = f'export SANDBOX="{Path(sandbox).as_posix()}"; '
+    sandbox = str(Path(sandbox))
 
     if args.agent_bin:
         from .external import label, run_external
@@ -530,9 +571,22 @@ def cmd_eval(args) -> int:
 RESET_APPS = ["TextEdit", "Safari", "Calculator", "System Settings", "Maps", "Preview", "Notes", "Reminders", "Dictionary"]
 
 
+WINDOWS_APPS = ["notepad.exe", "msedge.exe", "CalculatorApp.exe", "win32calc.exe", "SystemSettings.exe",
+                "mspaint.exe", "Photos.exe"]
+
+
 def reset_apps() -> None:
     """Quit the apps the suite uses and close Finder windows, so no task starts from the leftovers
     of the previous one. Destructive (unsaved documents are lost): only for throwaway VMs."""
+    if WINDOWS:
+        for exe in WINDOWS_APPS:
+            subprocess.run(["taskkill", "/f", "/im", exe], capture_output=True)
+        # File Explorer's windows, not the program: it is the taskbar too.
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }"],
+                       capture_output=True, timeout=30)
+        time.sleep(1.0)
+        return
     for app in RESET_APPS:
         # No window restoration on relaunch, or a quit app would come back with its old windows.
         subprocess.run(["defaults", "write", f"com.apple.{app.replace(' ', '')}", "ApplePersistenceIgnoreState",
@@ -592,6 +646,8 @@ def main() -> None:
     e.add_argument("--profile", help="a profile (path from spike/) for tasks that name none")
     e.add_argument("--no-profiles", action="store_true",
                    help="run tasks without their profile (the baseline for a profile suite)")
+    e.add_argument("--dry-run", action="store_true",
+                   help="only try each task's setup and check, which must say no with nobody doing the task")
     e.add_argument("--no-manual", action="store_true", help="never ask; tasks without a check count as failed")
     e.add_argument("--reset-apps", action="store_true",
                    help="quit the suite's apps (unsaved work is lost) and close Finder windows before "
