@@ -4,8 +4,11 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_NULL,
+};
 
 use super::window_list::foreground;
 
@@ -157,31 +160,67 @@ pub fn hold(keys: &[String], secs: f64) -> Result<()> {
 
 /// Types each character with its key where the layout in front has one, else as itself.
 pub fn type_text(text: &str) -> Result<()> {
-    type_with(text, true, 5)
+    type_with(text, &PACE)
 }
 
-/// `keys`: with the characters' own keys where they have one. `gap`: milliseconds after each.
-fn type_with(text: &str, keys: bool, gap: u64) -> Result<()> {
-    let layout = foreground()
+/// How long to wait, in milliseconds, for the app to take each character.
+struct Pace {
+    /// With the characters' own keys where they have one.
+    keys: bool,
+    gap: u64,
+    /// While Shift is still down.
+    shifted: u64,
+    /// Also until the window answers.
+    answer: bool,
+}
+
+const PACE: Pace = Pace {
+    keys: true,
+    gap: 15,
+    shifted: 0,
+    answer: false,
+};
+
+fn type_with(text: &str, pace: &Pace) -> Result<()> {
+    let front = foreground();
+    let layout = front
         .map(|h| unsafe { GetKeyboardLayout(GetWindowThreadProcessId(h, None)) })
         .unwrap_or_default();
+    let wait = |ms: u64| {
+        sleep(Duration::from_millis(ms));
+        if let Some(h) = front.filter(|_| pace.answer) {
+            let _ = unsafe {
+                SendMessageTimeoutW(
+                    h,
+                    WM_NULL,
+                    WPARAM(0),
+                    LPARAM(0),
+                    SMTO_ABORTIFHUNG,
+                    200,
+                    None,
+                )
+            };
+        }
+    };
     for c in text.chars().filter(|c| *c != '\r') {
-        let events = match c {
-            '\n' => vec![event(VK_RETURN, false), event(VK_RETURN, true)],
-            '\t' => vec![event(VK_TAB, false), event(VK_TAB, true)],
-            c => match key_of(c, layout).filter(|_| keys) {
-                Some((vk, true)) => vec![
-                    event(VK_LSHIFT, false),
-                    event(vk, false),
-                    event(vk, true),
-                    event(VK_LSHIFT, true),
-                ],
-                Some((vk, false)) => vec![event(vk, false), event(vk, true)],
-                None => as_itself(c),
+        let tap = |vk| send(&[event(vk, false), event(vk, true)]);
+        match c {
+            '\n' => tap(VK_RETURN)?,
+            '\t' => tap(VK_TAB)?,
+            c => match key_of(c, layout).filter(|_| pace.keys) {
+                Some((vk, true)) => {
+                    send(&[event(VK_LSHIFT, false)])?;
+                    let tapped = tap(vk);
+                    wait(pace.shifted);
+                    // Also after an error: Shift left down would change everything that follows.
+                    send(&[event(VK_LSHIFT, true)])?;
+                    tapped?;
+                }
+                Some((vk, false)) => tap(vk)?,
+                None => send(&as_itself(c))?,
             },
-        };
-        send(&events)?;
-        sleep(Duration::from_millis(gap));
+        }
+        wait(pace.gap);
     }
     Ok(())
 }
@@ -261,18 +300,26 @@ mod tests {
         let text = "not saved, bookkeeper; line 100\nTHE Quick (brown) fox: 12,50 è già [x] {y} @ # ~ \\ €\nMississippi 11223344";
         apps::open("Notepad").unwrap();
         sleep(Duration::from_secs(3));
-        for (what, with_keys, gap, caps) in [
-            ("itself, 5 ms", false, 5, false),
-            ("itself, 15 ms", false, 15, false),
-            ("itself, 30 ms", false, 30, false),
-            ("keys, 5 ms", true, 5, false),
-            ("keys, 15 ms", true, 15, false),
-            ("keys, 5 ms, caps lock on", true, 5, true),
-        ] {
+        let ways = [
+            ("itself 5", false, 5, 0, false, false, 4),
+            ("keys 15", true, 15, 0, false, false, 12),
+            ("keys 10", true, 10, 0, false, false, 8),
+            ("keys 5, shift 15", true, 5, 15, false, false, 8),
+            ("keys 5, shift 5, answer", true, 5, 5, true, false, 8),
+            ("keys 10, shift 10", true, 10, 10, false, false, 8),
+            ("keys 15, caps lock on", true, 15, 0, false, true, 4),
+        ];
+        for (what, own, gap, shifted, answer, caps, times) in ways {
+            let pace = Pace {
+                keys: own,
+                gap,
+                shifted,
+                answer,
+            };
             let mut wrong = 0;
             let mut example = String::new();
             let mut took = Duration::ZERO;
-            for _ in 0..4 {
+            for _ in 0..times {
                 keys(&["ctrl", "a"]);
                 keys(&["delete"]);
                 sleep(Duration::from_millis(300));
@@ -280,7 +327,7 @@ mod tests {
                     keys(&["capslock"]);
                 }
                 let t0 = Instant::now();
-                type_with(text, with_keys, gap).unwrap();
+                type_with(text, &pace).unwrap();
                 took += t0.elapsed();
                 if caps {
                     keys(&["capslock"]);
@@ -292,8 +339,8 @@ mod tests {
                 }
             }
             println!(
-                "TYPED {what}: wrong {wrong} of 4, {:?} each {example:?}",
-                took / 4
+                "TYPED {what}: wrong {wrong} of {times}, {:?} each {example:?}",
+                took / times
             );
         }
         let _ = Command::new("taskkill")
