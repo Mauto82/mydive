@@ -1,0 +1,7 @@
+purpose: "Key combos, held keys and typed text, as synthetic input"
+
+tensions:
+  - "Text is typed with the characters' own keys, not as characters without a key (KEYEVENTF_UNICODE): the new apps (Windows 11's Notepad) read those late and repeat the last one, so that 'not saved' came out 'not ddddd', 4 texts of 4. Classic apps take both"
+  - "15 ms a character, with Shift held as long: at 5 ms the new Notepad lost Shift (4 texts of 4), at 10 ms a character in about 2000. Measured on a runner with 4 cores (docs/experiments.md 69)"
+  - "Still sent as themselves: what is behind AltGr, which is ctrl+alt and could be a shortcut; accents that wait for the next letter; languages whose letters go through a composition window. key_of asks Windows what the key types now, so caps lock counts"
+  - "Shift is released also when the key was refused: left down it would change everything that follows"

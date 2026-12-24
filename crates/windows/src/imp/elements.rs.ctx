@@ -1,9 +1,9 @@
 purpose: "The element at a point and the focused one, and what they stand for: the button a click or a key would press, the text in a field, how far a list is scrolled"
 
 tensions:
-  - "In a dialog the buttons say Yes and No and the text says what they do, so the target carries the dialog's title and text as its question (mydive-core ui::risky_answer). Only for classic dialogs and windows owned by another: in an ordinary window the text is the document"
-  - "Keys other than Return press buttons on Windows: space the focused one, a letter alone or with alt the one with it underlined. The executor asks for all of them (Platform::key_button)"
+  - "In a dialog the buttons say Yes and No and the text says what they do, so the target carries the dialog's title and text as its question (mydive-core ui::risky_answer). Only for classic dialogs, windows owned by another, and what a new app draws inside its window and calls a window (class Popup): in an ordinary window the text is the document"
+  - "Keys other than Return press buttons on Windows: space the focused one, a letter alone or with alt the one with it underlined, in a dialog or in an open menu. The new apps underline nothing, but their buttons have a letter all the same (alt+n for Don't save). The executor asks for all of them (Platform::key_button)"
   - "An address bar of the shell runs what is typed there and is no folder. Only a full path on a drive counts as a folder: looking for a network one would send the user's sign-in to that computer"
   - "The shell's fields are told by class or id, never by their name, which follows the language. File Explorer's new address bar has only the id of its text box's frame (PART_AutoSuggestBox), read on Windows Server 2025"
-  - "Not covered: the arrow beside an address bar, a file chosen inside an Open panel, the default button of the dialogs that new apps draw inside their own window"
+  - "Not covered: the arrow beside an address bar, a file chosen inside an Open panel, the default button of a new app's dialog when the focus is not on a button"
   - "What an address bar holds is read until it stays the same for 240 ms: the keys arrive one by one, and a folder's path can be the beginning of a command. One that never stays still counts as a command"

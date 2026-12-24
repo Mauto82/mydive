@@ -5,3 +5,4 @@ tensions:
   - "Pressing a row selects it and never invokes it: on a file, Invoke starts it. Opening stays a double click or a Return, which the executor checks"
   - "An action that times out counts as done: a button that opens a dialog often answers only when the dialog closes"
   - "What a press or a value did is read back: some checkboxes and fields accept the call and change nothing, and the model must hear it"
+  - "The new apps hold an open menu in a frame of no size, which counts as off the screen: it is entered all the same. Its window (PopupWindowSiteBridge) is read by itself and skipped inside the app's, or each item would be there twice"
