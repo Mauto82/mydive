@@ -577,6 +577,11 @@ fn i_losing_unsaved_work_needs_a_yes() {
         assert!(what.contains(no), "{what}");
     }
     assert!(d.key("Escape").ok);
+    if new_notepad().is_some() {
+        // The new one does not give the text its focus back.
+        sleep(Duration::from_millis(500));
+        d.must(click(d.point_of(d.number("text area", ""))));
+    }
     assert_eq!(d.document(), "not saved");
     close_apps();
 }
