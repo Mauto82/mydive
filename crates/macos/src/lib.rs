@@ -17,3 +17,7 @@ pub use imp::{
     point_in_window, preferred_language, request_screen_capture, right_option, run_main_loop_until,
     watch_right_option,
 };
+
+/// What to do when `permissions` misses one.
+pub const PERMISSIONS_HELP: &str = "grant them in System Settings > Privacy & Security to the app \
+that runs myDive (your terminal), then restart it";

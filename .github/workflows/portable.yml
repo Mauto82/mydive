@@ -4,7 +4,8 @@ name: portable
 
 on:
   push:
-    branches: [main]
+    # try/ is for a look on the real systems before a pull request.
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -29,4 +30,29 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Update Rust
         run: rustup update stable --no-self-update
-      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-mcp
+      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-windows -p mydive-mcp
+
+  # The Windows adapter on a real desktop: the runner's own, thrown away afterwards.
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MYDIVE_DESKTOP_TEST: ${{ github.workspace }}\desktop-test
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+      - run: cargo test --locked --no-run -p mydive-windows -p mydive-cli
+      - name: Check the machine
+        run: |
+          mkdir desktop-test
+          cargo run --locked -p mydive-cli -- doctor --save desktop-test\doctor.png
+      - name: Drive the desktop
+        run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-test
+          path: desktop-test
+          retention-days: 7

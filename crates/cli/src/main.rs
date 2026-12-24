@@ -18,11 +18,27 @@ use mydive_core::provider::anthropic::{self, AnthropicConfig, AnthropicProvider}
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
 use mydive_core::provider::openai::{GEMINI_DEFAULT_MODEL, OpenAiConfig, OpenAiProvider};
 
+/// The desktop of the system this is built for: each crate gives the same names.
+mod desktop {
+    #[cfg(target_os = "macos")]
+    pub use mydive_macos::{
+        DialogConfirmer, MacPlatform as NativePlatform, PERMISSIONS_HELP, permissions,
+        run_main_loop_until,
+    };
+    #[cfg(windows)]
+    pub use mydive_windows::{
+        DialogConfirmer, PERMISSIONS_HELP, WindowsPlatform as NativePlatform, permissions,
+        run_main_loop_until,
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    compile_error!("myDive cannot see or drive a desktop on this system yet");
+}
+
 /// --model's default: the best model in the spike's measurements, through Ollama.
 const DEFAULT_MODEL: &str = "glm-5.4:cloud";
+use desktop::{DialogConfirmer, NativePlatform, PERMISSIONS_HELP, permissions};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
-use mydive_macos::{DialogConfirmer, MacPlatform, permissions};
 use mydive_mcp::{Config, Delegate, MydiveServer};
 use mydive_store::{Keychain, ProviderKind as StoreKind, Settings, Store, app_db_path};
 
@@ -256,7 +272,18 @@ fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
     })
 }
 
+/// What the executor cannot check yet where the platform does not read the controls.
+fn warn_unguarded() {
+    if cfg!(windows) {
+        eprintln!(
+            "warning: on Windows myDive cannot yet read what a button says, so it does not ask \
+             before one that deletes, sends or pays: use it in a virtual machine"
+        );
+    }
+}
+
 fn run(a: RunArgs) -> Result<bool> {
+    warn_unguarded();
     let perms = permissions();
     if !perms.accessibility || !perms.screen_recording {
         eprintln!(
@@ -266,7 +293,7 @@ fn run(a: RunArgs) -> Result<bool> {
     }
     let mut provider = provider(&a)?;
     let platform: Arc<dyn Platform> =
-        Arc::new(MacPlatform::new().hiding(&hidden_apps(&a.hide_apps)));
+        Arc::new(NativePlatform::new().hiding(&hidden_apps(&a.hide_apps)));
     let screen = Screen::new(platform.clone(), a.max_edge)?
         .with_format(a.image_format)
         .with_displays(a.displays)
@@ -454,6 +481,7 @@ fn model_label(s: &Settings) -> String {
 
 fn mcp(a: McpArgs) -> Result<()> {
     // stdout carries the protocol: every message of ours goes to stderr.
+    warn_unguarded();
     let perms = permissions();
     if !perms.accessibility || !perms.screen_recording {
         eprintln!(
@@ -510,7 +538,7 @@ fn mcp(a: McpArgs) -> Result<()> {
         },
         delegate,
     };
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
+    let platform: Arc<dyn Platform> = Arc::new(NativePlatform::new().hiding(&settings.hidden_apps));
     let server = MydiveServer::new(platform, confirmer, cfg)?;
     eprintln!(
         "mydive mcp on stdio (do_task: {}, confirm: {:?})",
@@ -527,14 +555,15 @@ fn mcp(a: McpArgs) -> Result<()> {
         .enable_all()
         .build()?;
     let serving = std::thread::spawn(move || runtime.block_on(server.serve_stdio()));
-    mydive_macos::run_main_loop_until(|| serving.is_finished());
+    desktop::run_main_loop_until(|| serving.is_finished());
     serving
         .join()
         .map_err(|_| anyhow::anyhow!("the MCP server thread panicked"))?
 }
 
 fn controls(hide_apps: &[String]) -> Result<bool> {
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&hidden_apps(hide_apps)));
+    let platform: Arc<dyn Platform> =
+        Arc::new(NativePlatform::new().hiding(&hidden_apps(hide_apps)));
     let screen = Screen::new(platform.clone(), 1280)?;
     let t0 = Instant::now();
     let Some(view) = platform.ui_view() else {
@@ -569,11 +598,10 @@ fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path
         mark(p.screen_recording)
     );
     if !p.accessibility || !p.screen_recording {
-        println!(
-            "  grant them in System Settings > Privacy & Security to the app that runs myDive (your terminal), then restart it"
-        );
+        println!("  {PERMISSIONS_HELP}");
     }
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&hidden_apps(hide_apps)));
+    let platform: Arc<dyn Platform> =
+        Arc::new(NativePlatform::new().hiding(&hidden_apps(hide_apps)));
     let screen = Screen::new(platform.clone(), 1280)?;
     println!(
         "display: {:.0}x{:.0} points, model sees {}x{}",

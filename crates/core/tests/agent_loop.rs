@@ -55,6 +55,8 @@ struct Fake {
     /// The list has a scroll bar that can be read.
     list_bar: bool,
     elsewhere: Vec<OtherWindow>,
+    /// An app by the name it shows in the system's language, and its path.
+    translated: Option<(&'static str, &'static str)>,
     /// Another system than macOS.
     os: Option<&'static Os>,
 }
@@ -181,6 +183,9 @@ impl Platform for Fake {
         Ok(())
     }
     fn app_path(&self, name: &str) -> Option<String> {
+        if let Some((_, path)) = self.translated.filter(|(shown, _)| *shown == name) {
+            return Some(path.into());
+        }
         Some(format!("/Applications/{name}.app"))
     }
     fn front_app(&self) -> Option<String> {
@@ -645,6 +650,20 @@ fn keystrokes_into_the_host_app_and_terminals_are_blocked() {
             .iter()
             .any(|c| c.starts_with("type") || c == "open Terminal")
     );
+}
+
+#[test]
+fn a_terminal_is_not_opened_by_its_translated_name_either() {
+    for name in ["Terminale", "Terminale.app"] {
+        let fake = Fake {
+            translated: Some((name, "/System/Applications/Utilities/Terminal.app")),
+            ..Fake::default()
+        };
+        let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+        let r = act(&mut ex, Action::OpenApp { app: name.into() }).unwrap();
+        assert!(r.text.starts_with("Blocked"), "{name}: {r:?}");
+        assert_eq!(fake.calls(), Vec::<String>::new(), "{name}");
+    }
 }
 
 #[test]

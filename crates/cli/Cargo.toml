@@ -11,7 +11,6 @@ path = "src/main.rs"
 
 [dependencies]
 mydive-core.workspace = true
-mydive-macos.workspace = true
 mydive-store.workspace = true
 mydive-mcp.workspace = true
 tokio.workspace = true
@@ -19,3 +18,9 @@ anyhow.workspace = true
 serde_json.workspace = true
 clap.workspace = true
 ctrlc = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mydive-macos.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+mydive-windows.workspace = true
