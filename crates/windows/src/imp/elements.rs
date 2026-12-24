@@ -40,8 +40,13 @@ pub fn question(r: &Reader, window: isize) -> Option<String> {
     let mut parts = vec![root.name.clone()];
     let texts = r.inside(&root, &[UIA_TextControlTypeId]);
     parts.extend(texts.into_iter().take(12).map(|t| t.name));
-    parts.retain(|p| !p.trim().is_empty());
-    Some(parts.join(". ").chars().take(QUESTION_MAX).collect())
+    // On one line, without the marks that say which way dates are written.
+    let plain = |p: &String| {
+        let p = p.replace(['\u{200e}', '\u{200f}'], "");
+        p.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let parts: Vec<String> = parts.iter().map(plain).filter(|p| !p.is_empty()).collect();
+    Some(parts.join(" | ").chars().take(QUESTION_MAX).collect())
 }
 
 fn target(r: &Reader, n: &Node, window: isize) -> UiTarget {
@@ -180,11 +185,32 @@ fn is_folder(text: &str) -> bool {
 
 pub fn return_runs() -> Option<String> {
     let app = bundle_name(&window_list::app_of(window_list::foreground()?)?);
-    let text = ask(move |r| {
-        let n = r.focused()?;
-        is_address_bar(r, &n, &app).then(|| n.value.unwrap_or(n.name))
-    })??;
+    let text = settled(|| {
+        let app = app.clone();
+        ask(move |r| {
+            let n = r.focused()?;
+            is_address_bar(r, &n, &app).then(|| n.value.unwrap_or(n.name))
+        })?
+    })?;
     (!text.trim().is_empty() && !is_folder(&text)).then_some(text)
+}
+
+/// What a field holds once it stops changing. The keys just typed arrive one by one: read too
+/// soon, "C:\\ & cmd" is still the folder "C:\\".
+fn settled(read: impl Fn() -> Option<String>) -> Option<String> {
+    let mut last = read()?;
+    let mut still = 0;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(60));
+        let now = read()?;
+        still = if now == last { still + 1 } else { 0 };
+        last = now;
+        if still == 4 {
+            return Some(last);
+        }
+    }
+    // Never still: not a folder to vouch for.
+    Some(format!("{last}…"))
 }
 
 pub fn focused_text() -> Option<(String, (usize, usize))> {
@@ -242,6 +268,28 @@ pub fn scroll_position(x: f64, y: f64, horizontal: bool) -> Option<f64> {
     })?
 }
 
+/// Waits until what the wheel moved has stopped: apps take the notches one by one, and a long
+/// document is still on its way when the last one is sent.
+pub fn scroll_settles(x: f64, y: f64, horizontal: bool, from: Option<f64>) {
+    let Some(from) = from else {
+        return;
+    };
+    let mut last = from;
+    let mut still = 0;
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(60));
+        let Some(now) = scroll_position(x, y, horizontal) else {
+            return;
+        };
+        still = if now == last { still + 1 } else { 0 };
+        last = now;
+        // Longer before the first move than between two.
+        if still >= if now == from { 8 } else { 3 } {
+            return;
+        }
+    }
+}
+
 /// The app a click at this point starts: a taskbar button's, or that of a file or program shown
 /// in File Explorer or on the desktop.
 pub fn opens_at(x: f64, y: f64) -> Option<String> {
@@ -270,8 +318,40 @@ pub fn opens_at(x: f64, y: f64) -> Option<String> {
 
 /// Whether a control has the focus, and not the window as a whole.
 pub fn has_focus() -> bool {
+    ask(on_a_control).unwrap_or(false)
+}
+
+fn on_a_control(r: &mut Reader) -> bool {
     let frame = [UIA_WindowControlTypeId, UIA_PaneControlTypeId];
-    ask(move |r| r.focused().is_some_and(|n| !frame.contains(&n.kind))).unwrap_or(false)
+    r.focused().is_some_and(|n| !frame.contains(&n.kind))
+}
+
+/// Gives the focus to the window's list or text when its frame has it: File Explorer brought back
+/// to the front can stay so, and then takes no shortcut.
+pub fn focus_inside(window: HWND) {
+    let window = window.0 as isize;
+    ask(move |r| {
+        if on_a_control(r) {
+            return;
+        }
+        let Some(root) = r.window(window) else {
+            return;
+        };
+        let inside = r.inside(
+            &root,
+            &[
+                UIA_ListControlTypeId,
+                UIA_DataGridControlTypeId,
+                UIA_DocumentControlTypeId,
+                UIA_EditControlTypeId,
+            ],
+        );
+        for n in inside.iter().filter(|n| n.enabled && !n.offscreen) {
+            if unsafe { n.el.SetFocus() }.is_ok() && on_a_control(r) {
+                return;
+            }
+        }
+    });
 }
 
 /// Waits for what an action changed to be readable.

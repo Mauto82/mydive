@@ -316,8 +316,8 @@ fn start(what: &str) -> Result<()> {
 /// Assigned to no key.
 const NO_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
-/// Windows lets only the program that got the last input change the window in front; a press of
-/// Alt, alone, makes it this one.
+/// Windows lets only the program that got the last input change the window in front: a press of a
+/// key that means nothing makes it this one, and Alt where that is not enough.
 fn to_front(hwnd: HWND) {
     let there = || window_list::foreground() == Some(hwnd);
     unsafe {
@@ -326,31 +326,51 @@ fn to_front(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
-    for _ in 0..3 {
+    for way in [Tap::Nothing, Tap::Alt, Tap::Alt] {
         sleep(Duration::from_millis(100));
         if there() {
-            return;
+            break;
         }
-        let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    dwFlags: if up {
-                        KEYEVENTF_KEYUP
-                    } else {
-                        Default::default()
-                    },
-                    ..Default::default()
-                },
-            },
-        };
-        // Alt pressed and released alone opens the window's menus, and the next keys would go
-        // there: a key that means nothing, in between, prevents it.
-        let _ = send(&[key(VK_LMENU, false), key(NO_KEY, false), key(NO_KEY, true)]);
+        tap(way);
         let _ = unsafe { SetForegroundWindow(hwnd) };
-        let _ = send(&[key(VK_LMENU, true)]);
     }
+    sleep(Duration::from_millis(100));
+    elements::focus_inside(hwnd);
+}
+
+#[derive(Clone, Copy)]
+pub enum Tap {
+    Nothing,
+    Alt,
+}
+
+pub fn tap(what: Tap) {
+    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    };
+    let nothing = [key(NO_KEY, false), key(NO_KEY, true)];
+    let _ = match what {
+        Tap::Nothing => send(&nothing),
+        // Alt pressed and released alone opens the window's menus, and the next keys would go
+        // there: a key in between prevents it.
+        Tap::Alt => send(&[
+            key(VK_LMENU, false),
+            nothing[0],
+            nothing[1],
+            key(VK_LMENU, true),
+        ]),
+    };
 }
 
 #[cfg(test)]
