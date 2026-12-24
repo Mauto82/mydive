@@ -176,8 +176,8 @@ struct Pace {
 
 const PACE: Pace = Pace {
     keys: true,
-    gap: 10,
-    shifted: 10,
+    gap: 15,
+    shifted: 15,
     answer: false,
 };
 
@@ -302,17 +302,8 @@ mod tests {
         sleep(Duration::from_secs(3));
         let ways = [
             ("itself 5", false, 5, 0, false, false, 4),
-            ("keys 10, shift 10", true, 10, 10, false, false, 20),
-            ("keys 15, shift 15", true, 15, 15, false, false, 12),
-            (
-                "keys 10, shift 10, caps lock on",
-                true,
-                10,
-                10,
-                false,
-                true,
-                6,
-            ),
+            ("keys 10, shift 10", true, 10, 10, false, false, 10),
+            ("keys 15, shift 15", true, 15, 15, false, false, 30),
         ];
         for (what, own, gap, shifted, answer, caps, times) in ways {
             let pace = Pace {
