@@ -295,11 +295,15 @@ mod tests {
         let (w, h) = crate::imp::screen::size().unwrap();
         let mut last = String::new();
         for x in (0..w as i32).step_by(16) {
-            let n = ask(move |r| r.at(x as f64, h - 20.0)).flatten().unwrap();
-            let line = format!(
-                "{} class={:?} id={:?} {:?}",
-                n.kind.0, n.class, n.id, n.name
-            );
+            let line = ask(move |r| {
+                let n = r.at(x as f64, h - 20.0)?;
+                Some(format!(
+                    "{} class={:?} id={:?} {:?}",
+                    n.kind.0, n.class, n.id, n.name
+                ))
+            })
+            .flatten()
+            .unwrap_or_default();
             if line != last {
                 println!("    x {x}: {line}");
             }
