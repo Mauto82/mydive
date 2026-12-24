@@ -542,31 +542,40 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     close_apps();
 }
 
-/// The panel adds .txt to a name unless it knows that another type was chosen.
+/// A panel can show a type that the app was not told of: the file itself says.
 #[test]
 #[ignore = "takes over the desktop"]
 fn h_a_type_chosen_in_a_save_panel_counts() {
     close_apps();
-    let file = folder().join("no extension");
+    let file = folder().join("chosen.jpg");
     let _ = std::fs::remove_file(&file);
-    let _ = std::fs::remove_file(file.with_extension("txt"));
     let mut d = Desk::new();
-    assert!(d.open("notepad").ok);
-    assert!(d.type_text("any type").ok);
-    assert!(d.key("ctrl+shift+s").ok);
-    sleep(Duration::from_secs(2));
+    assert!(d.open("Paint").ok);
+    sleep(Duration::from_secs(1));
+    // Windows Server's Paint has only the second.
+    for keys in ["ctrl+shift+s", "F12"] {
+        let _ = d.key(keys);
+        sleep(Duration::from_secs(2));
+        let v = d.controls();
+        if v.controls
+            .iter()
+            .any(|c| c.label.starts_with("Save as type"))
+        {
+            break;
+        }
+    }
     d.show();
     let kind = d.number("combo box", "Save as type");
     let r = d.act(Action::SetValue {
         element: kind,
         text: "Holiday pictures".into(),
     });
-    assert!(!r.ok && r.text.contains("Text"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("PNG"), "{}", r.text);
     let set = d.must(Action::SetValue {
         element: kind,
-        text: "All files".into(),
+        text: "JPEG".into(),
     });
-    assert!(set.contains("All files"), "{set}");
+    assert!(set.contains("JPEG ("), "{set}");
     let name = d.number("text field", "File name");
     d.must(Action::SetValue {
         element: name,
@@ -576,8 +585,9 @@ fn h_a_type_chosen_in_a_save_panel_counts() {
     let button = d.number("button", "Save");
     d.must(Action::Press { element: button });
     sleep(Duration::from_secs(2));
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "any type");
-    assert!(!file.with_extension("txt").exists());
+    save("save-type-after", &d.platform.capture().unwrap());
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(bytes[..2], [0xff, 0xd8], "not a JPEG");
     close_apps();
 }
 
@@ -709,6 +719,22 @@ fn j_a_renamed_file_keeps_one_extension() {
         .map(|f| f.unwrap().file_name().to_string_lossy().into())
         .collect();
     assert_eq!(names, ["new-name.txt"]);
+    // The same, by the field's number.
+    assert!(d.key("F2").ok);
+    sleep(Duration::from_secs(1));
+    let has = |c: &&mydive_core::ui::Control| {
+        c.role == "text field" && c.value.as_deref() == Some("new-name")
+    };
+    let view = d.controls();
+    let field = view.controls.iter().find(has).expect("no name field").id;
+    let set = d.must(Action::SetValue {
+        element: field,
+        text: "third-name.txt".into(),
+    });
+    assert!(set.contains("hidden"), "{set}");
+    assert!(d.key("Return").ok);
+    sleep(Duration::from_secs(1));
+    assert!(dir.join("third-name.txt").exists());
     close_apps();
 }
 

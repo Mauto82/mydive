@@ -13,7 +13,7 @@ use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, trun
 use crate::keys::{MODIFIERS, has, parse_combo};
 use crate::notice::{self, Notice};
 use crate::os::Os;
-use crate::platform::{Platform, UiTarget, WindowSig, bundle_name};
+use crate::platform::{Platform, UiTarget, WindowSig, bundle_name, without_extension};
 use crate::screen::Screen;
 use crate::ui;
 
@@ -507,13 +507,11 @@ impl Executor {
     /// A file name to type where its extension is hidden and added again, without the extension.
     fn without_hidden_extension(&self, text: &str) -> Option<String> {
         let name = text.trim_end_matches('\n');
-        let (stem, ext) = name.rsplit_once('.')?;
-        if stem.is_empty() || name.contains('\n') {
+        if name.contains('\n') || !name.contains('.') {
             return None;
         }
-        let hidden = self.platform.hidden_extension()?;
-        (ext.to_lowercase() == hidden.to_lowercase())
-            .then(|| format!("{stem}{}", &text[name.len()..]))
+        let stem = without_extension(name, &self.platform.hidden_extension()?)?;
+        Some(format!("{stem}{}", &text[name.len()..]))
     }
 
     /// The focused field holds a file name with only its stem selected, and the text to type ends

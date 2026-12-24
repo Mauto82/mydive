@@ -216,6 +216,12 @@ pub struct Display {
     pub main: bool,
 }
 
+/// A file name without this extension, when it has it and something before it.
+pub fn without_extension<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
+    let (stem, own) = name.rsplit_once('.')?;
+    (!stem.is_empty() && own.to_lowercase() == ext.to_lowercase()).then_some(stem)
+}
+
 /// Last path component of an app path, lowercase: "/Applications/Safari.app" -> "safari.app".
 /// Safari launches from a Cryptex path but its windows report /Applications/Safari.app, so apps
 /// are compared by bundle name.

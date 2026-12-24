@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mydive_core::platform::{UiTarget, bundle_name};
+use mydive_core::platform::{UiTarget, bundle_name, without_extension};
 use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, UiView};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::*;
@@ -11,7 +11,7 @@ use windows::core::BSTR;
 
 use super::elements::{is_address_bar, question, settle};
 use super::uia::{Node, Reader, ask};
-use super::{keyboard, menus, window_list};
+use super::{keyboard, menus, shell_items, window_list};
 
 /// The whole list stops here: a step must not wait for an app with thousands of elements.
 const READ_LIMIT: Duration = Duration::from_millis(1500);
@@ -422,48 +422,54 @@ fn choice(names: &[String], text: &str) -> Option<usize> {
         .or_else(|| first(&|n| n.contains(&text)))
 }
 
-/// The arrows that bring a classic drop-down list to a choice, once it has the focus. Set through
-/// accessibility it shows the choice and the app is not told: Paint wrote another format in a file
-/// called .jpg. `None` when it is not such a list.
-fn arrows_to_choice(id: u32, text: &str) -> Result<Option<usize>> {
+/// Chooses in a drop-down list by opening it and selecting, as a person does. Set as a value it
+/// shows the choice and the app is not told: Paint wrote another format in a file called .jpg.
+/// `None` when its choices cannot be read, or when it takes any text.
+fn choose(id: u32, text: &str) -> Option<Result<String>> {
     let text = text.to_string();
-    let found = ask(move |r| {
+    ask(move |r| {
         let h = r.held.get(&id)?;
-        let classic =
-            h.node.class == "ComboBox" || window_list::class(HWND(h.window as *mut _)) == "#32770";
-        if h.node.kind != UIA_ComboBoxControlTypeId || !classic || !h.node.enabled {
+        let now = r.read(&h.node.el)?;
+        if now.kind != UIA_ComboBoxControlTypeId
+            || !now.enabled
+            || !r.inside(&now, &[UIA_EditControlTypeId]).is_empty()
+        {
             return None;
         }
         let list: IUIAutomationExpandCollapsePattern =
-            unsafe { h.node.el.GetCurrentPatternAs(UIA_ExpandCollapsePatternId) }.ok()?;
-        unsafe { h.node.el.SetFocus() }.ok()?;
-        if !has_keys(r, h, UIA_ComboBoxControlTypeId) {
-            return None;
-        }
+            unsafe { now.el.GetCurrentPatternAs(UIA_ExpandCollapsePatternId) }.ok()?;
         // Some lists have their choices only while open.
         let _ = unsafe { list.Expand() };
         settle();
-        let names: Vec<String> = r
-            .inside(&h.node, &[UIA_ListItemControlTypeId])
-            .into_iter()
-            .map(|n| n.name)
-            .collect();
+        let items = r.inside(&now, &[UIA_ListItemControlTypeId]);
+        let names: Vec<String> = items.iter().map(|n| n.name.clone()).collect();
+        let what = format!("e{id} {} {:?}", h.role, h.label);
+        let chosen = choice(&names, &text).map(|i| {
+            unsafe {
+                items[i]
+                    .el
+                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    )
+                    .and_then(|p| p.Select())
+            }
+            .map_err(|e| anyhow!("choosing in {what} failed: {e}: open it and click the choice"))
+        });
+        settle();
         let _ = unsafe { list.Collapse() };
         settle();
-        if names.is_empty() || !has_keys(r, h, UIA_ComboBoxControlTypeId) {
-            return None;
+        match chosen {
+            _ if names.is_empty() => None,
+            Some(done) => Some(done.map(|()| value_now(r, &now.el, &what, &text))),
+            None => {
+                let shown: Vec<_> = names.iter().take(30).map(|n| format!("{n:?}")).collect();
+                let shown = shown.join(", ");
+                Some(Err(anyhow!(
+                    "{what} has no choice {text:?}: it has {shown}"
+                )))
+            }
         }
-        Some(choice(&names, &text).ok_or_else(|| {
-            let shown: Vec<_> = names.iter().take(30).map(|n| format!("{n:?}")).collect();
-            anyhow!(
-                "e{id} ({} {:?}) has no choice {text:?}: it has {}",
-                h.role,
-                h.label,
-                shown.join(", ")
-            )
-        }))
-    });
-    found.flatten().transpose()
+    })?
 }
 
 /// What a control says after a value was given to it.
@@ -478,17 +484,23 @@ fn value_now(r: &Reader, el: &IUIAutomationElement, what: &str, text: &str) -> S
 }
 
 pub fn set_value(id: u32, text: &str) -> Result<String> {
+    // The name of a file being renamed, where its extension is hidden and added again.
+    if text.contains('.')
+        && let Some(ext) = shell_items::hidden_extension()
+        && let Some(stem) = without_extension(text, &ext)
+        && ask(move |r| has_keys(r, r.held.get(&id)?, UIA_EditControlTypeId).then_some(()))
+            .flatten()
+            .is_some()
+    {
+        return Ok(format!(
+            "{} (extensions are hidden here and the file's own is added: myDive left it out, so \
+             it is not doubled)",
+            set_value(id, stem)?
+        ));
+    }
     let text = text.to_string();
-    if let Some(down) = arrows_to_choice(id, &text)? {
-        keyboard::combo(&["home".into()])?;
-        for _ in 0..down {
-            keyboard::combo(&["down".into()])?;
-        }
-        return on_control(id, move |r, h, now| {
-            settle();
-            let what = format!("e{id} {} {:?}", h.role, h.label);
-            Ok(value_now(r, &now.el, &what, &text))
-        });
+    if let Some(chosen) = choose(id, &text) {
+        return chosen;
     }
     // A line break would press the panel's button.
     if !text.contains(char::is_control) && focus_typed_field(id) {
