@@ -32,10 +32,15 @@ jobs:
         run: rustup update stable --no-self-update
       - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-windows -p mydive-mcp
 
-  # The Windows adapter on a real desktop: the runner's own, thrown away afterwards.
+  # The Windows adapter on real desktops: the runners' own, thrown away afterwards. The first is
+  # Windows Server, the second Windows 11 (on Arm).
   windows-desktop:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     env:
       MYDIVE_DESKTOP_TEST: ${{ github.workspace }}\desktop-test
     steps:
@@ -80,6 +85,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-test
+          name: desktop-test-${{ matrix.os }}
           path: desktop-test
           retention-days: 7
