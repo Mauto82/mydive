@@ -589,6 +589,9 @@ def reset_apps() -> None:
         subprocess.run(["powershell", "-NoProfile", "-Command",
                         "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }"],
                        capture_output=True, timeout=30)
+        # A task may have turned them on, and the next ones would be easier.
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        "scripts/hide-extensions.ps1"], capture_output=True, timeout=30)
         time.sleep(1.0)
         return
     for app in RESET_APPS:

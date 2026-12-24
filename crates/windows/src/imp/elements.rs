@@ -191,7 +191,7 @@ pub fn key_button(keys: &[String]) -> Option<UiTarget> {
 
 /// Whether a field is an address bar of the shell: File Explorer's, or that of an Open or Save
 /// panel. What is typed there and is no folder is run.
-fn is_address_bar(r: &Reader, n: &Node, app: &str) -> bool {
+pub fn is_address_bar(r: &Reader, n: &Node, app: &str) -> bool {
     if ![UIA_EditControlTypeId, UIA_ComboBoxControlTypeId].contains(&n.kind) {
         return false;
     }

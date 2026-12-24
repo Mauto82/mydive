@@ -3,13 +3,13 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mydive_core::platform::UiTarget;
+use mydive_core::platform::{UiTarget, bundle_name};
 use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, UiView};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::*;
 use windows::core::BSTR;
 
-use super::elements::{question, settle};
+use super::elements::{is_address_bar, question, settle};
 use super::uia::{Node, Reader, ask};
 use super::{keyboard, menus, window_list};
 
@@ -372,31 +372,98 @@ pub fn press(id: u32) -> Result<String> {
     })
 }
 
-/// Gives the focus to the name field of an Open or Save panel, and says whether it is one and the
-/// keys go there. The panel only believes the keyboard: a name set in any other way shows in the
-/// field, and the file is saved with the one that was there before (Windows 11's Notepad).
-fn focus_panel_name(id: u32) -> bool {
+/// Gives the focus to a field that only believes the keyboard, and says whether it is one and the
+/// keys go there: the name in an Open or Save panel (a name set in any other way shows in the
+/// field, and Windows 11's Notepad saves with the one that was there before), and an address bar
+/// (File Explorer's stays as it was).
+fn focus_typed_field(id: u32) -> bool {
     ask(move |r| {
         let h = r.held.get(&id)?;
         let window = HWND(h.window as *mut _);
         let combo = |n: &Node| n.kind == UIA_ComboBoxControlTypeId;
-        if window_list::class(window) != "#32770"
-            || h.node.password
-            || !r.around(h.node.clone(), 2).iter().any(combo)
-        {
+        let name = || {
+            window_list::class(window) == "#32770" && r.around(h.node.clone(), 2).iter().any(combo)
+        };
+        let address = || {
+            window_list::app_of(window)
+                .is_some_and(|a| is_address_bar(r, &h.node, &bundle_name(&a)))
+        };
+        if h.node.password || !(name() || address()) {
             return None;
         }
         unsafe { h.node.el.SetFocus() }.ok()?;
-        let has = r.focused()?;
-        let (x, y) = has.center()?;
-        let (left, top, right, bottom) = h.node.rect;
-        let there = (left as f64..=right as f64).contains(&x)
-            && (top as f64..=bottom as f64).contains(&y)
-            && has.kind == UIA_EditControlTypeId;
-        Some(there && window_list::foreground() == Some(window))
+        Some(has_keys(r, h, UIA_EditControlTypeId))
     })
     .flatten()
     .unwrap_or(false)
+}
+
+/// Whether the keys go to a control of this kind, where the listed one is.
+fn has_keys(r: &Reader, h: &Held, kind: UIA_CONTROLTYPE_ID) -> bool {
+    let Some(has) = r.focused().filter(|n| n.kind == kind) else {
+        return false;
+    };
+    let (left, top, right, bottom) = h.node.rect;
+    has.center().is_some_and(|(x, y)| {
+        (left as f64..=right as f64).contains(&x) && (top as f64..=bottom as f64).contains(&y)
+    }) && window_list::foreground() == Some(HWND(h.window as *mut _))
+}
+
+/// The place of the choice a text means: the whole name, then its beginning, then a part of it.
+fn choice(names: &[String], text: &str) -> Option<usize> {
+    let names: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).collect();
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let first = |is: &dyn Fn(&String) -> bool| names.iter().position(is);
+    first(&|n| *n == text)
+        .or_else(|| first(&|n| n.starts_with(&text)))
+        .or_else(|| first(&|n| n.contains(&text)))
+}
+
+/// The arrows that bring a classic drop-down list to a choice, once it has the focus. Set through
+/// accessibility it shows the choice and the app is not told: Paint wrote another format in a file
+/// called .jpg. `None` when it is not such a list.
+fn arrows_to_choice(id: u32, text: &str) -> Result<Option<usize>> {
+    let text = text.to_string();
+    let found = ask(move |r| {
+        let h = r.held.get(&id)?;
+        let classic =
+            h.node.class == "ComboBox" || window_list::class(HWND(h.window as *mut _)) == "#32770";
+        if h.node.kind != UIA_ComboBoxControlTypeId || !classic || !h.node.enabled {
+            return None;
+        }
+        let list: IUIAutomationExpandCollapsePattern =
+            unsafe { h.node.el.GetCurrentPatternAs(UIA_ExpandCollapsePatternId) }.ok()?;
+        unsafe { h.node.el.SetFocus() }.ok()?;
+        if !has_keys(r, h, UIA_ComboBoxControlTypeId) {
+            return None;
+        }
+        // Some lists have their choices only while open.
+        let _ = unsafe { list.Expand() };
+        settle();
+        let names: Vec<String> = r
+            .inside(&h.node, &[UIA_ListItemControlTypeId])
+            .into_iter()
+            .map(|n| n.name)
+            .collect();
+        let _ = unsafe { list.Collapse() };
+        settle();
+        if names.is_empty() || !has_keys(r, h, UIA_ComboBoxControlTypeId) {
+            return None;
+        }
+        Some(choice(&names, &text).ok_or_else(|| {
+            let shown: Vec<_> = names.iter().take(30).map(|n| format!("{n:?}")).collect();
+            anyhow!(
+                "e{id} ({} {:?}) has no choice {text:?}: it has {}",
+                h.role,
+                h.label,
+                shown.join(", ")
+            )
+        }))
+    });
+    found.flatten().transpose()
 }
 
 /// What a control says after a value was given to it.
@@ -412,8 +479,19 @@ fn value_now(r: &Reader, el: &IUIAutomationElement, what: &str, text: &str) -> S
 
 pub fn set_value(id: u32, text: &str) -> Result<String> {
     let text = text.to_string();
+    if let Some(down) = arrows_to_choice(id, &text)? {
+        keyboard::combo(&["home".into()])?;
+        for _ in 0..down {
+            keyboard::combo(&["down".into()])?;
+        }
+        return on_control(id, move |r, h, now| {
+            settle();
+            let what = format!("e{id} {} {:?}", h.role, h.label);
+            Ok(value_now(r, &now.el, &what, &text))
+        });
+    }
     // A line break would press the panel's button.
-    if !text.contains(char::is_control) && focus_panel_name(id) {
+    if !text.contains(char::is_control) && focus_typed_field(id) {
         keyboard::combo(&["home".into()])?;
         keyboard::combo(&["shift".into(), "end".into()])?;
         if text.is_empty() {
@@ -456,4 +534,30 @@ pub fn set_value(id: u32, text: &str) -> Result<String> {
         }
         Ok(value_now(r, el, &what, &text))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choice;
+
+    #[test]
+    fn a_choice_by_its_name_or_a_part_of_it() {
+        let names = [
+            "Paint Project File",
+            "PNG (*.png)",
+            "JPEG (*.jpg;*.jpeg)",
+            "All",
+        ];
+        let names = names.map(String::from);
+        for (text, at) in [
+            ("JPEG", Some(2)),
+            ("png (*.png)", Some(1)),
+            ("*.jpg", Some(2)),
+            ("al", Some(3)),
+            ("GIF", None),
+            (" ", None),
+        ] {
+            assert_eq!(choice(&names, text), at, "{text}");
+        }
+    }
 }

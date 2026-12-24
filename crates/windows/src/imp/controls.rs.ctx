@@ -6,4 +6,5 @@ tensions:
   - "An action that times out counts as done: a button that opens a dialog often answers only when the dialog closes"
   - "What a press or a value did is read back: some checkboxes and fields accept the call and change nothing, and the model must hear it"
   - "The new apps hold an open menu in a frame of no size, which counts as off the screen: it is entered all the same. Its window (PopupWindowSiteBridge) is read by itself and skipped inside the app's, or each item would be there twice"
-  - "The name in an Open or Save panel is typed, not set: Windows 11's Notepad showed the name set through accessibility, read back right, and saved with the old one in Documents. Never with a line break in it, which would press the panel's button"
+  - "Some fields believe only the keyboard, so set_value types there: the name in an Open or Save panel (Windows 11's Notepad showed the name set through accessibility, read back right, and saved with the old one in Documents) and File Explorer's address bar. Never with a line break, which would press the panel's button"
+  - "A classic drop-down list is moved with the arrows, never set: it shows the choice and the app is not told, so Paint wrote another format in tall.jpg and the model saw JPEG chosen (experiments section 69). No Return, which would press the panel's button if the list were not open"

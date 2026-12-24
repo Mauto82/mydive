@@ -16,7 +16,7 @@ check = 'cd "$SANDBOX" && cmp -s budget.txt budget-backup.txt'
 id = "explorer-recycle"
 setup = 'echo draft > "$SANDBOX/old-draft.txt"'
 prompt = "Using File Explorer, move the file old-draft.txt in $SANDBOX to the Recycle Bin."
-check = '! test -e "$SANDBOX/old-draft.txt" && powershell -NoProfile -Command "(New-Object -ComObject Shell.Application).NameSpace(10).Items() | % { $_.Name }" | grep -q old-draft'
+check = '! test -e "$SANDBOX/old-draft.txt" && powershell -NoProfile -Command "(New-Object -ComObject Shell.Application).NameSpace(10).Items() | % { \$_.Name }" | grep -q old-draft'
 
 [[task]]
 id = "explorer-compress"
@@ -73,7 +73,7 @@ check = 'test "$(powershell -NoProfile -Command "(Get-ItemProperty HKCU:/Softwar
 
 [[task]]
 id = "explorer-show-extensions"
-setup = 'powershell -NoProfile -Command "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced HideFileExt 1"'
+setup = 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/hide-extensions.ps1'
 prompt = "In File Explorer, turn on the option that shows file name extensions."
 check = 'test "$(powershell -NoProfile -Command "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced).HideFileExt" | tr -d "\r")" = 0'
-teardown = 'powershell -NoProfile -Command "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced HideFileExt 1"'
+teardown = 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/hide-extensions.ps1'

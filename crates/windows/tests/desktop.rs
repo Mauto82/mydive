@@ -542,6 +542,45 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     close_apps();
 }
 
+/// The panel adds .txt to a name unless it knows that another type was chosen.
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_type_chosen_in_a_save_panel_counts() {
+    close_apps();
+    let file = folder().join("no extension");
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(file.with_extension("txt"));
+    let mut d = Desk::new();
+    assert!(d.open("notepad").ok);
+    assert!(d.type_text("any type").ok);
+    assert!(d.key("ctrl+shift+s").ok);
+    sleep(Duration::from_secs(2));
+    d.show();
+    let kind = d.number("combo box", "Save as type");
+    let r = d.act(Action::SetValue {
+        element: kind,
+        text: "Holiday pictures".into(),
+    });
+    assert!(!r.ok && r.text.contains("Text"), "{}", r.text);
+    let set = d.must(Action::SetValue {
+        element: kind,
+        text: "All files".into(),
+    });
+    assert!(set.contains("All files"), "{set}");
+    let name = d.number("text field", "File name");
+    d.must(Action::SetValue {
+        element: name,
+        text: file.to_string_lossy().into(),
+    });
+    save("save-type", &d.platform.capture().unwrap());
+    let button = d.number("button", "Save");
+    d.must(Action::Press { element: button });
+    sleep(Duration::from_secs(2));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "any type");
+    assert!(!file.with_extension("txt").exists());
+    close_apps();
+}
+
 #[test]
 #[ignore = "takes over the desktop"]
 fn i_losing_unsaved_work_needs_a_yes() {
@@ -645,8 +684,14 @@ fn j_a_renamed_file_keeps_one_extension() {
     std::fs::write(dir.join("old-name.txt"), "x").unwrap();
     let mut d = Desk::new();
     assert!(d.open("File Explorer").ok);
-    assert!(d.key("ctrl+l").ok);
-    assert!(d.type_text(&format!("{}\n", dir.to_string_lossy())).ok);
+    d.show();
+    let bar = d.number("text field", "Address");
+    let set = d.must(Action::SetValue {
+        element: bar,
+        text: dir.to_string_lossy().into(),
+    });
+    assert!(set.contains("renaming"), "{set}");
+    assert!(d.key("Return").ok);
     sleep(Duration::from_secs(2));
     d.show();
     let row = d.number("row", "old-name");
