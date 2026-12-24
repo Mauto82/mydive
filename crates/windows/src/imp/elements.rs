@@ -157,14 +157,16 @@ pub fn key_button(keys: &[String]) -> Option<UiTarget> {
 
 /// Whether a field is an address bar of the shell: File Explorer's, or that of an Open or Save
 /// panel. What is typed there and is no folder is run.
-fn is_address_bar(r: &Reader, n: &Node) -> bool {
+fn is_address_bar(r: &Reader, n: &Node, app: &str) -> bool {
     if ![UIA_EditControlTypeId, UIA_ComboBoxControlTypeId].contains(&n.kind) {
         return false;
     }
     let says = |s: &str| s.to_lowercase().replace(' ', "").contains("address");
-    r.around(n.clone(), 6)
-        .iter()
-        .any(|a| says(&a.class) || says(&a.id))
+    let around = r.around(n.clone(), 6);
+    // The panels name it by class, whatever the language. File Explorer's new bar has only the
+    // name of its text box's frame, which it does not share with the search field.
+    around.iter().any(|a| says(&a.class) || says(&a.id))
+        || app == "explorer.exe" && around.iter().any(|a| a.id == "PART_AutoSuggestBox")
 }
 
 /// A folder by its full path on a drive. Not a network one: looking would send the user's name
@@ -177,9 +179,10 @@ fn is_folder(text: &str) -> bool {
 }
 
 pub fn return_runs() -> Option<String> {
-    let text = ask(|r| {
+    let app = bundle_name(&window_list::app_of(window_list::foreground()?)?);
+    let text = ask(move |r| {
         let n = r.focused()?;
-        is_address_bar(r, &n).then(|| n.value.unwrap_or(n.name))
+        is_address_bar(r, &n, &app).then(|| n.value.unwrap_or(n.name))
     })??;
     (!text.trim().is_empty() && !is_folder(&text)).then_some(text)
 }

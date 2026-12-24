@@ -498,12 +498,11 @@ fn i_losing_unsaved_work_needs_a_yes() {
 
 #[test]
 #[ignore = "takes over the desktop"]
-fn j_files_that_run_and_files_that_go() {
+fn j_an_address_bar_and_files_that_run() {
     close_apps();
     let dir = folder().join("files");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
     std::fs::write(dir.join("run me.bat"), "echo ran > ran.txt").unwrap();
     let link = format!(
         "$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); \
@@ -541,6 +540,33 @@ fn j_files_that_run_and_files_that_go() {
         println!("  selected {name}: {:?}", d.platform.selection_opens());
         assert!(!d.key("Return").ok, "{name}");
     }
+    assert!(!dir.join("ran.txt").exists());
+    d.platform
+        .key_combo(&["option".into(), "f4".into()])
+        .unwrap();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_deleting_a_file_needs_a_yes() {
+    close_apps();
+    let dir = folder().join("deleting");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    // By the platform: the address bar has a test of its own.
+    let keys = |d: &Desk, k: &[&str]| {
+        let k: Vec<String> = k.iter().map(|k| k.to_string()).collect();
+        d.platform.key_combo(&k).unwrap();
+        sleep(Duration::from_secs(1));
+    };
+    keys(&d, &["ctrl", "l"]);
+    d.platform.type_text(&dir.to_string_lossy()).unwrap();
+    keys(&d, &["enter"]);
+    sleep(Duration::from_secs(2));
+    d.show();
     let row = d.number("row", "notes");
     let at = d.point_of(row);
     d.must(click(at));
@@ -567,7 +593,6 @@ fn j_files_that_run_and_files_that_go() {
     }
     assert!(d.key("Escape").ok);
     assert!(dir.join("notes.txt").exists());
-    assert!(!dir.join("ran.txt").exists());
     d.platform
         .key_combo(&["option".into(), "f4".into()])
         .unwrap();

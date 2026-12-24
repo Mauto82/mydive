@@ -322,21 +322,21 @@ mod tests {
         keyboard::type_text("cmd /c echo").unwrap();
         sleep(Duration::from_secs(1));
         focus("its address bar");
-        assert_eq!(elements::return_runs().as_deref(), Some("cmd /c echo"));
+        let bar = elements::return_runs();
         keys(&["esc"]);
         keys(&["esc"]);
         keys(&["ctrl", "f"]);
         keyboard::type_text("report").unwrap();
         sleep(Duration::from_secs(1));
         focus("its search field");
-        assert_eq!(elements::return_runs(), None);
+        let search = elements::return_runs();
         keys(&["esc"]);
         keys(&["option", "f4"]);
         apps::open("Notepad").unwrap();
         sleep(Duration::from_secs(1));
         keys(&["ctrl", "o"]);
         focus("the name in an Open panel");
-        assert_eq!(elements::return_runs(), None);
+        let name = elements::return_runs();
         keys(&["option", "d"]);
         keyboard::type_text("cmd").unwrap();
         sleep(Duration::from_secs(1));
@@ -347,6 +347,8 @@ mod tests {
         let _ = Command::new("taskkill")
             .args(["/f", "/im", "notepad.exe"])
             .output();
+        assert_eq!(bar.as_deref(), Some("cmd /c echo"));
         assert_eq!(runs.as_deref(), Some("cmd"));
+        assert_eq!((search, name), (None, None));
     }
 }

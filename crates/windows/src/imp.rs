@@ -199,9 +199,16 @@ impl Platform for WindowsPlatform {
     fn windows_elsewhere(&self) -> Vec<OtherWindow> {
         let named = |(h, place)| {
             let app = window_list::app_of(h).filter(|a| !self.kept_out.covers(a))?;
+            let title = window_list::title(h);
+            // The frame around a packaged app keeps only its title while it is minimised.
+            let framed = bundle_name(&app) == "applicationframehost.exe";
             Some(OtherWindow {
-                app: self.os().apps.name(&bundle_name(&app)).to_string(),
-                title: window_list::title(h),
+                app: if framed {
+                    title.clone()
+                } else {
+                    self.os().apps.name(&bundle_name(&app)).to_string()
+                },
+                title,
                 place,
             })
         };

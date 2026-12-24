@@ -107,7 +107,8 @@ fn is_leaf(n: &Node) -> bool {
 /// Its name, else the text inside (web pages, WinUI), else its help.
 pub fn label_of(r: &Reader, n: &Node) -> String {
     if !n.name.trim().is_empty() {
-        return n.name.trim().to_string();
+        // Some classic buttons leave in the mark of their underlined letter.
+        return n.name.trim().trim_start_matches('&').to_string();
     }
     let inner = is_row(n) || role_of(n) == "button" || role_of(n) == "link";
     let text = inner
