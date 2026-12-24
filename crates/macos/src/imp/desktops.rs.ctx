@@ -5,6 +5,7 @@ tensions:
   - "A closed window stays in the window list with its title (Mail, Screen Sharing on the developer's Mac) but is on no desktop, so a window needs exactly one desktop to be listed; one on several is a helper. Windows without a title are helpers too: tooltips, tab strips"
   - "On a desktop in view and not on screen means minimised, or its app hidden; the two are not told apart. In view are the active desktop and, with several displays, those of the windows on screen, since each display has its own"
   - "The apps that stay out of the screenshots (myDive, its hosts, the hidden ones) are left out, and so are menu bar and background apps: a title can say as much as the window"
+  - "The window list is read through window_list.rs, as for the front window and the screenshots; only the desktops of a window are asked here"
 
 conceptualTests:
   - name: "Two desktops"

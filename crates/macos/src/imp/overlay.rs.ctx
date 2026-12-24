@@ -1,0 +1,15 @@
+purpose: "myDive's own windows over the desktop: the orb's, placed and read back, and guide mode's ring"
+
+tensions:
+  - "center_window_at (guide mode's ring) takes Core Graphics global points, the frame the model's coordinates are converted to, and flips y against the first NSScreen (the main display): Tauri's LogicalPosition scales by the window's own display and misplaces it with displays of different densities. The ring sits at window level 102, above the Dock (20) and open menus (101): at the floating level the Dock covered it when the spot was a Dock icon (VM, 2026-12-20). point_in_window tells the HUD where the spot falls in its window, so its bubble moves off a button the user must click"
+  - "The orb's window never changes size: a resize redraws the web page a frame late and the orb was seen jumping on every bubble. place_window puts it once, the orb inside the visible screen and the window opening toward the middle; the window lets clicks through except over what it shows (the app's hud.rs polls cursor_in_window)"
+  - "Where the user dropped the orb is read back in Cocoa points by orb_place, on the display that holds the orb's centre, named by localizedName as place_window looks for it: Tauri's monitor name is 'Monitor #<model>' (tao 0.38), which no NSScreen has, and the orb went back to the main display. A drag ends when left_mouse_down says the button is up, not when the moves stop: a click on the grip sends no move, and a pause while dragging is not a drop"
+  - "float_everywhere puts the orb's window on every Space and over full-screen apps (CanJoinAllSpaces, FullScreenAuxiliary) and keeps it out of Mission Control and window cycling: myDive is reachable whatever desktop the user is on"
+  - "The geometry is in plain functions over NSRect (opening, orb_corner, from_corner, inside), tested without a window; the public ones only find the window and the display. orb_place must undo place_window: the orb goes back where it was left"
+  - "Known limit: macOS stops a dragged window at the menu bar, and the window reaches 520 points up from the orb's bottom edge while it opens upward, so on a display 768 points high the orb cannot be dragged above the middle (its centre stopped at 506 from the top, in 0.2.3 too; VM, 2026-12-24)"
+
+conceptualTests:
+  - name: "The orb after a restart"
+    steps:
+      - action: "drag the orb to the left half of the second display, quit myDive, open it again"
+        expect: "the orb is where it was left, and its bubble opens to the right, inside the display"

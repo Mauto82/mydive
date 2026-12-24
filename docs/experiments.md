@@ -2018,6 +2018,34 @@ before settling is 1.5 s, and a word that comes out at the last moment stops it.
 half a second is the limit: in the clean files both misses are there. Shorter ones are taken for a
 comma. Voices and noise are synthetic: a real room and the Mac's microphone may do better or worse.
 
+## 62. The macOS code split by topic, compared with the old one (2026-12-24)
+
+`crates/macos/src/imp.rs` (1816 lines) became one file per topic. Automatic tests cannot tell whether
+the same clicks and keys still reach macOS, so two temporary programs ran on the old and the new code
+in the same disposable VM and their outputs were compared:
+
+- **Input and reading:** every event macOS received (an event tap) from clicks, drags, scrolls, key
+  combos, held keys and typed text; what is under 289 points of the screen; Finder's controls, the
+  selection, the focused text; screenshots with and without a hidden app. 574 lines, identical. Two
+  runs of the old code differed from each other by half a point in Finder's toolbar and by the Dock,
+  and the new one matched the second.
+- **myDive's own windows:** the orb placed and read back at 36 positions, the ring, a minimised
+  window. 189 lines, identical.
+
+19 deliberate faults in the new code: all caught by the tests.
+
+**Tasks.** Eight held-out tasks with the new code: 7/8. `textedit-bold` ran out of steps (Home and
+shift+End do not select a line in TextEdit) and `safari-read-heading` took 14 steps (the model typed
+a home folder that does not exist). Those two again, three times each, side by side: 6/6 with the old
+code and 6/6 with the new one, so the first run was the model's variance.
+
+**Found on the way, both older than the split:**
+
+- Guide mode draws no ring when the model answers with `press` on a numbered control: the point is
+  taken from clicks, drags and scrolls only (`show_and_wait` in `agent.rs`).
+- On a display 768 points high the orb cannot be dragged above the middle: macOS stops its window,
+  520 points high, at the menu bar. Same in 0.2.3.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

@@ -1,0 +1,9 @@
+purpose: "Accessibility elements: reading one, finding the one at a point, the selection, the focused text and window"
+
+tensions:
+  - "app_at uses Accessibility's hit test (AXUIElementCopyElementAtPosition), not the window list: the Dock and Notification Center keep transparent full-screen windows above everything (layers 20 and 21), so the window list names them for every point. The hit test gives the frontmost app for its menu bar; if it fails, the topmost layer-0 window is used"
+  - "opens_at and selection_opens read the AXURL of an item (Finder hands out file reference URLs, turned into paths) and ask Launch Services for its default app; an .app is its own. Only small item containers (group, cell, row, Dock item) are searched, so an empty spot in a folder does not name a file in it."
+  - "focused_text reads the system-wide AXFocusedUIElement (value and AXSelectedTextRange), not the front app's: the Save panel runs in another process"
+  - "button_at and default_button answer for whatever app is there, hidden and host apps too: they feed the question to the user, never the model's list of controls"
+  - "scroll_position climbs from the hit test to the first element with a scroll bar for that direction; also a web page's inner list has one in Safari. Where none can be read the executor has the pixels alone"
+  - "Every read starts from of_app or system_wide, which set a messaging timeout (0.2 to 0.5 s): an app that does not answer must not stall a step"

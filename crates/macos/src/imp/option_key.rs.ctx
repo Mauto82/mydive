@@ -1,0 +1,4 @@
+purpose: "The hold-to-talk key: the right Option key, watched in every app"
+
+tensions:
+  - "watch_right_option watches NSEvent flagsChanged, key down and mouse down with both a global monitor (another app is active) and a local one (myDive is, after a click on the orb), and only key code 61: the executor's own option is the left key (58), so a run can never start talking. Down and up come from the right key's device bit (NX_DEVICERALTKEYMASK, 0x40), not the Option flag, which stays set while the left key is held and hid the right key's release. Any other key, modifier or click while it is down is reported as Other: the key is being used to type (⌥ò is @). Global monitors of key events need Accessibility, which myDive has anyway"
