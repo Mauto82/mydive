@@ -1333,6 +1333,62 @@ fn in_guide_mode_a_change_on_screen_moves_on_and_typing_is_shown_as_text() {
 }
 
 #[test]
+fn in_guide_mode_a_control_by_number_is_shown_where_it_is() {
+    let (fake, res, _, events) = guided(
+        Fake {
+            controls: vec![
+                (101, TEXTEDIT, "Continue", (700.0, 600.0)),
+                (102, TEXTEDIT, "Name", (300.0, 200.0)),
+            ],
+            ..Fake::default()
+        },
+        vec![
+            decide(
+                vec![Action::Press { element: 101 }],
+                false,
+                "Premi Continua",
+            ),
+            decide(
+                vec![Action::SetValue {
+                    element: 102,
+                    text: "Anna".into(),
+                }],
+                false,
+                "Scrivi il nome",
+            ),
+            decide(vec![Action::Press { element: 999 }], false, "Premi OK"),
+            decide(vec![], true, "Fatto"),
+        ],
+        true,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{res:?}");
+    let shown: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Guide { at, typed, .. } => Some((*at, typed.as_deref())),
+            _ => None,
+        })
+        .collect();
+    // In logical points, as the platform gives them; an unknown number has no place.
+    assert_eq!(
+        shown,
+        vec![
+            (Some([700.0, 600.0]), None),
+            (Some([300.0, 200.0]), Some("Anna")),
+            (None, None)
+        ]
+    );
+    // Shown, not pressed or set.
+    let calls = fake.calls();
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("press ") || c.starts_with("set ")),
+        "{calls:?}"
+    );
+}
+
+#[test]
 fn in_guide_mode_a_zoom_is_done_by_mydive_and_nothing_is_shown() {
     let (_, res, seen, events) = guided(
         Fake::default(),

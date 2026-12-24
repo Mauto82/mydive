@@ -11,6 +11,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 /// Above the Dock (20) and open menus (101): the spot can be a Dock icon or a menu item.
 const RING_LEVEL: isize = 102;
+/// Just above the menu bar (24): below that macOS moves a window down until its top is under the
+/// menu bar, whoever places it, and the orb's reaches far over the orb.
+const ORB_LEVEL: isize = 25;
 
 /// Keeps a window (the orb) on every desktop (Space), over full-screen apps too, and out of
 /// Mission Control and cmd-` cycling. `ns_window` is the window's NSWindow. Main thread only.
@@ -54,6 +57,7 @@ pub fn place_window(
         orb,
         size,
     );
+    window.setLevel(ORB_LEVEL);
     window.setFrame_display(frame, true);
     Some(way)
 }
@@ -114,6 +118,32 @@ pub fn cursor_in_window(ns_window: *mut c_void) -> Option<(f64, f64)> {
     Some((at.x - f.origin.x, f.origin.y + f.size.height - at.y))
 }
 
+/// One step of a drag of the orb's window: the point `held` of it (from its top-left corner, as
+/// cursor_in_window gave it when the drag began) goes under the mouse, and the orb, in the corner
+/// its window opens from, stays below the menu bar. Not macOS's own drag: that keeps the whole
+/// window below it, also the empty part over the orb. Main thread only.
+pub fn drag_window(ns_window: *mut c_void, held: (f64, f64), way: (bool, bool), orb: f64) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(window) = (unsafe { (ns_window as *const NSWindow).as_ref() }) else {
+        return;
+    };
+    let at = NSEvent::mouseLocation();
+    let mouse = (at.x, at.y);
+    let screens = NSScreen::screens(mtm);
+    let Some(display) = screens
+        .iter()
+        .find(|s| holds(s.frame(), mouse))
+        .or_else(|| window.screen())
+    else {
+        return;
+    };
+    let v = display.visibleFrame();
+    let top = v.origin.y + v.size.height;
+    window.setFrameOrigin(dragged(window.frame(), mouse, held, way, orb, top));
+}
+
 /// The height of the main display (the first screen), against which y is flipped.
 fn main_height(mtm: MainThreadMarker) -> Option<f64> {
     Some(NSScreen::screens(mtm).firstObject()?.frame().size.height)
@@ -140,6 +170,22 @@ fn opening(
     let y = if up { orb_y } else { orb_y + orb - h };
     let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
     (frame, (left, up))
+}
+
+/// Where the bottom-left corner of a window with frame `f` goes when its point `held` (from the
+/// top-left corner) is under the mouse, the orb's top edge no higher than `top`.
+fn dragged(
+    f: NSRect,
+    mouse: (f64, f64),
+    held: (f64, f64),
+    way: (bool, bool),
+    orb: f64,
+    top: f64,
+) -> NSPoint {
+    let x = mouse.0 - held.0;
+    let y = mouse.1 + held.1 - f.size.height;
+    let over_y = orb_corner(f, way, orb).1 + orb - f.origin.y;
+    NSPoint::new(x, y.min(top - over_y))
 }
 
 /// The orb's bottom-left corner in a window with frame `f` that opens this way.
@@ -232,6 +278,33 @@ mod tests {
             assert!(x >= v.origin.x && x + ORB <= v.origin.x + v.size.width);
             assert!(y >= v.origin.y && y + ORB <= v.origin.y + v.size.height);
         }
+    }
+
+    #[test]
+    fn a_drag_takes_the_orb_up_to_the_menu_bar() {
+        // A display 768 points high, 30 of them the menu bar; the window reaches 420 up from the
+        // orb's bottom edge while it opens upward.
+        let f = rect(600.0, 100.0, SIZE.0, SIZE.1);
+        let (top, up, down) = (738.0, (true, true), (true, false));
+        // Held 10 points in from the left and 400 down: on the orb.
+        let held = (330.0, 400.0);
+        let to = |mouse, way| {
+            let p = dragged(f, mouse, held, way, ORB, top);
+            let moved = rect(p.x, p.y, SIZE.0, SIZE.1);
+            (p, orb_corner(moved, way, ORB).1 + ORB)
+        };
+        // The point held stays under the mouse.
+        let (p, _) = to((500.0, 300.0), up);
+        assert_eq!((p.x + held.0, p.y + SIZE.1 - held.1), (500.0, 300.0));
+        // High up: the orb follows, its window past the top of the display.
+        let (p, orb_top) = to((500.0, 690.0), up);
+        assert_eq!(orb_top, 726.0);
+        assert!(p.y + SIZE.1 > 768.0);
+        // Over the menu bar: the orb stops below it, whichever way its window opens.
+        assert_eq!(to((500.0, 760.0), up).1, top);
+        assert_eq!(to((500.0, 9000.0), down).1, top);
+        // Down and sideways nothing stops it; place_window brings it back inside when dropped.
+        assert_eq!(to((-50.0, -20.0), up).0, NSPoint::new(-380.0, -40.0));
     }
 
     #[test]
