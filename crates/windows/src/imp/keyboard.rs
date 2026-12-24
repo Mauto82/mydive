@@ -176,8 +176,8 @@ struct Pace {
 
 const PACE: Pace = Pace {
     keys: true,
-    gap: 15,
-    shifted: 0,
+    gap: 10,
+    shifted: 10,
     answer: false,
 };
 
@@ -302,12 +302,17 @@ mod tests {
         sleep(Duration::from_secs(3));
         let ways = [
             ("itself 5", false, 5, 0, false, false, 4),
-            ("keys 15", true, 15, 0, false, false, 12),
-            ("keys 10", true, 10, 0, false, false, 8),
-            ("keys 5, shift 15", true, 5, 15, false, false, 8),
-            ("keys 5, shift 5, answer", true, 5, 5, true, false, 8),
-            ("keys 10, shift 10", true, 10, 10, false, false, 8),
-            ("keys 15, caps lock on", true, 15, 0, false, true, 4),
+            ("keys 10, shift 10", true, 10, 10, false, false, 20),
+            ("keys 15, shift 15", true, 15, 15, false, false, 12),
+            (
+                "keys 10, shift 10, caps lock on",
+                true,
+                10,
+                10,
+                false,
+                true,
+                6,
+            ),
         ];
         for (what, own, gap, shifted, answer, caps, times) in ways {
             let pace = Pace {
@@ -316,7 +321,7 @@ mod tests {
                 shifted,
                 answer,
             };
-            let mut wrong = 0;
+            let (mut wrong, mut late) = (0, 0);
             let mut example = String::new();
             let mut took = Duration::ZERO;
             for _ in 0..times {
@@ -332,14 +337,20 @@ mod tests {
                 if caps {
                     keys(&["capslock"]);
                 }
-                let got = document();
-                if got != text {
-                    wrong += 1;
-                    example = got;
+                if document() != text {
+                    // Behind, or really wrong?
+                    sleep(Duration::from_secs(3));
+                    let got = document();
+                    if got == text {
+                        late += 1;
+                    } else {
+                        wrong += 1;
+                        example = got;
+                    }
                 }
             }
             println!(
-                "TYPED {what}: wrong {wrong} of {times}, {:?} each {example:?}",
+                "TYPED {what}: wrong {wrong} and late {late} of {times}, {:?} each {example:?}",
                 took / times
             );
         }
