@@ -36,7 +36,8 @@ pub use inputs::{Input, audio_inputs};
 pub use mouse::left_mouse_down;
 pub use option_key::{OptionKey, right_option, watch_right_option};
 pub use overlay::{
-    center_window_at, cursor_in_window, float_everywhere, orb_place, place_window, point_in_window,
+    center_window_at, cursor_in_window, drag_window, float_everywhere, orb_place, place_window,
+    point_in_window,
 };
 pub use permissions::{Permissions, permissions, request_screen_capture};
 pub use processes::{ancestors, apps_in, exe_of};

@@ -2041,9 +2041,9 @@ code and 6/6 with the new one, so the first run was the model's variance.
 
 **Found on the way, both older than the split:**
 
-- Guide mode draws no ring when the model answers with `press` on a numbered control: the point is
+- (Fixed in section 64.) Guide mode draws no ring when the model answers with `press` on a numbered control: the point is
   taken from clicks, drags and scrolls only (`show_and_wait` in `agent.rs`).
-- On a display 768 points high the orb cannot be dragged above the middle: macOS stops its window,
+- (Fixed in section 64.) On a display 768 points high the orb cannot be dragged above the middle: macOS stops its window,
   520 points high, at the menu bar. Same in 0.2.3.
 
 ## 63. The settings split by pane, compared with the old one (2026-12-24)
@@ -2066,6 +2066,30 @@ compared every call to the app and every change on the page.
   became 100; the language changed in place; a model name typed just before closing the window was
   saved; a new profile was written; all of it was there after a restart. Not tried there: saving a key,
   the microphone test, connecting Claude.
+
+## 64. Two older defects: the guide's ring and the orb on low displays (2026-12-24)
+
+Both found while comparing the macOS code (section 62).
+
+**No ring for a numbered control.** Since the model can name a control by number (`press`,
+`set_value`), guide mode had words and no ring: the point came only from clicks, drags and scrolls. It
+now comes from the control too, and the text of a `set_value` shows as text to type. In a disposable
+VM, "compute 7 plus 5" in guide mode with `glm-5.4:cloud`: four steps, all `press`, the ring on 7, +,
+5 and =; clicking the centre of each ring gave 12.
+
+**The orb stopped halfway up on a display 768 points high.** The first fix, following the mouse from
+the app instead of using macOS's window drag, moved it sideways but not up: macOS keeps the top of
+any window under the menu bar, also when the app places it. So it was not only the drag: an orb saved
+300 points from the bottom came back at 218. The guide's ring, at a window level above the menu bar,
+was never moved. With the orb's window at level 25 (the menu bar is 24):
+
+| | Before | After |
+|---|---|---|
+| Orb saved 300 points from the bottom, app restarted | 218 | 300 |
+| Dragged to the top | stops at 218 | stops below the menu bar (650) |
+| Dragged to the four corners | top ones unreachable | all four |
+
+Not tried: several displays.
 
 ## Open questions
 

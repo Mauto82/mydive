@@ -6,10 +6,17 @@ tensions:
   - "Where the user dropped the orb is read back in Cocoa points by orb_place, on the display that holds the orb's centre, named by localizedName as place_window looks for it: Tauri's monitor name is 'Monitor #<model>' (tao 0.38), which no NSScreen has, and the orb went back to the main display. A drag ends when left_mouse_down says the button is up, not when the moves stop: a click on the grip sends no move, and a pause while dragging is not a drop"
   - "float_everywhere puts the orb's window on every Space and over full-screen apps (CanJoinAllSpaces, FullScreenAuxiliary) and keeps it out of Mission Control and window cycling: myDive is reachable whatever desktop the user is on"
   - "The geometry is in plain functions over NSRect (opening, orb_corner, from_corner, inside), tested without a window; the public ones only find the window and the display. orb_place must undo place_window: the orb goes back where it was left"
-  - "Known limit: macOS stops a dragged window at the menu bar, and the window reaches 520 points up from the orb's bottom edge while it opens upward, so on a display 768 points high the orb cannot be dragged above the middle (its centre stopped at 506 from the top, in 0.2.3 too; VM, 2026-12-24)"
+  - "The orb's window sits at level 25, just above the menu bar (24): below it macOS moves any window down until its top is under the menu bar, also when the app places it, and this one reaches 520 points up from the orb while it opens upward. On a display 768 points high an orb left between 218 and 340 points from the bottom came back at 218, and could not be dragged above it (VM, 2026-12-24). place_window sets the level every time, since Tauri's always-on-top puts it at 3. System alerts still cover it"
+  - "A drag is followed here (drag_window), not left to macOS (performWindowDrag), which keeps the whole window below the menu bar. Only the orb is kept below the menu bar of the display the mouse is on; the empty part of the window may go past the top. place_window does the rest when it is let go"
 
 conceptualTests:
   - name: "The orb after a restart"
     steps:
       - action: "drag the orb to the left half of the second display, quit myDive, open it again"
         expect: "the orb is where it was left, and its bubble opens to the right, inside the display"
+  - name: "The orb goes everywhere"
+    steps:
+      - action: "on a display 768 points high, drag the orb from the bottom right to the top left corner without letting go"
+        expect: "it follows the mouse all the way and stops below the menu bar; let go, it stays there and its bubble opens down and to the right"
+      - action: "on the same display leave the orb just below the middle, quit myDive, open it again"
+        expect: "the orb is where it was left, not lower"

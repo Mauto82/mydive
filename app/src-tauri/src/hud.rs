@@ -18,6 +18,8 @@ const HUD_ORB: (f64, f64) = (88.0, 88.0);
 const HUD_MAX: (f64, f64) = (480.0, 520.0);
 /// Lets the HUD stop taking clicks before the first action of a batch runs.
 const HUD_SHRINK_SETTLE: Duration = Duration::from_millis(120);
+/// How often the orb follows the mouse in a drag: a frame of a 120 Hz display.
+const DRAG_TICK: Duration = Duration::from_millis(8);
 
 pub struct Hud {
     /// Where the orb sits (the user can drag it), and whether a drag is going on.
@@ -186,8 +188,7 @@ pub fn hud_side(state: State<AppState>) -> HudSide {
     *state.hud.side.lock().unwrap()
 }
 
-/// The grip on the orb: the window follows the mouse until it is let go (macOS moves it). The
-/// drag ends when the button comes up, moved or not: a click on the grip, or a pause while
+/// The grip on the orb: the window follows the mouse until it is let go. The drag ends when the button comes up, moved or not: a click on the grip, or a pause while
 /// dragging, is not the end of it.
 #[tauri::command]
 pub fn hud_drag(app: AppHandle) {
@@ -195,17 +196,33 @@ pub fn hud_drag(app: AppHandle) {
     if state.hud.dragging.swap(true, Ordering::SeqCst) {
         return;
     }
-    if let Some(hud) = app.get_webview_window("hud") {
-        let _ = hud.start_dragging();
-    }
+    // The page's commands run on the main thread, where the window can be read.
+    let held = app
+        .get_webview_window("hud")
+        .and_then(|hud| hud.ns_window().ok())
+        .and_then(mydive_macos::cursor_in_window);
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        while mydive_macos::left_mouse_down() {
-            std::thread::sleep(Duration::from_millis(30));
+        while let Some(held) = held
+            && mydive_macos::left_mouse_down()
+        {
+            let main = app.clone();
+            let _ = app.run_on_main_thread(move || follow(&main, held));
+            std::thread::sleep(DRAG_TICK);
         }
         let main = app.clone();
         let _ = app.run_on_main_thread(move || dropped(&main));
     });
+}
+
+/// The orb's window goes where the mouse holds it. Main thread.
+fn follow(app: &AppHandle, held: (f64, f64)) {
+    let state = app.state::<AppState>();
+    let HudSide { left, up } = *state.hud.side.lock().unwrap();
+    if let Some(hud) = app.get_webview_window("hud")
+        && let Ok(ns) = hud.ns_window()
+    {
+        mydive_macos::drag_window(ns, held, (left, up), HUD_ORB.0);
+    }
 }
 
 /// The orb was let go: where it is now is kept, on the display that holds it, and the HUD opens

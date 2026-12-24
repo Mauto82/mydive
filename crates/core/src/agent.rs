@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::action::{Action, ActionResult, PlannedAction};
+use crate::action::{Action, ActionResult, PlannedAction, Point};
 use crate::executor::{Abort, Executor};
 use crate::notice::{self, Notice};
 use crate::prompts::{follow_up_task, guide_task};
@@ -519,18 +519,23 @@ fn show_and_wait(
     on_event: &mut dyn FnMut(Event),
     id: &str,
 ) -> Result<ActionResult, End> {
-    let at = match action {
-        Some(Action::Click { at: Some(p), .. } | Action::Scroll { at: Some(p), .. }) => Some(*p),
-        Some(Action::Drag { from, .. }) => Some(*from),
-        Some(Action::MouseMove { to }) => Some(*to),
-        _ => None,
-    }
-    .map(|p| {
+    let on_shot = |p: Point| {
         let (x, y) = ex.screen.to_logical(p);
         [x, y]
-    });
+    };
+    let at = match action {
+        Some(Action::Click { at: Some(p), .. } | Action::Scroll { at: Some(p), .. }) => {
+            Some(on_shot(*p))
+        }
+        Some(Action::Drag { from, .. }) => Some(on_shot(*from)),
+        Some(Action::MouseMove { to }) => Some(on_shot(*to)),
+        Some(Action::Press { element } | Action::SetValue { element, .. }) => {
+            ex.control_center(*element).map(|(x, y)| [x, y])
+        }
+        _ => None,
+    };
     let typed = match action {
-        Some(Action::Type { text }) => Some(text.clone()),
+        Some(Action::Type { text } | Action::SetValue { text, .. }) => Some(text.clone()),
         Some(Action::Key { combo, repeat }) if *repeat > 1 => Some(format!("{combo} x{repeat}")),
         Some(Action::Key { combo, .. } | Action::HoldKey { combo, .. }) => Some(combo.clone()),
         _ => None,

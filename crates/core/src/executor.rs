@@ -606,6 +606,11 @@ impl Executor {
         }
     }
 
+    /// Where control `element` of the latest list is, in global logical points (guide mode's ring).
+    pub fn control_center(&self, element: u32) -> Option<(f64, f64)> {
+        self.platform.ui_target(element)?.center
+    }
+
     /// The button this action would press, when its label says it deletes, sends or pays: a control
     /// by number, a click on it, or a Return that presses a dialog's default button.
     fn risky_button(&self, a: &Action) -> Option<UiTarget> {
