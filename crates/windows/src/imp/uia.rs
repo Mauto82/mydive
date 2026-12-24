@@ -495,6 +495,14 @@ mod tests {
         apps::open("Notepad").unwrap();
         sleep(Duration::from_secs(1));
         keys(&["ctrl", "o"]);
+        // A busy machine can take seconds to open it: the keys would go to the document.
+        for _ in 0..50 {
+            if window_list::foreground().is_some_and(|w| window_list::class(w) == "#32770") {
+                break;
+            }
+            sleep(Duration::from_millis(200));
+        }
+        sleep(Duration::from_millis(500));
         focus("the name in an Open panel");
         let name = elements::return_runs();
         keys(&["option", "d"]);

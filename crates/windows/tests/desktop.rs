@@ -4,7 +4,7 @@
 //! with MYDIVE_DESKTOP_TEST set to a folder for the pictures.
 #![cfg(windows)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -23,6 +23,17 @@ fn folder() -> PathBuf {
         .expect("this test takes over the desktop: set MYDIVE_DESKTOP_TEST on a spare machine");
     std::fs::create_dir_all(&dir).unwrap();
     dir.into()
+}
+
+/// What a file holds, once an app has written it.
+fn written(file: &Path) -> Vec<u8> {
+    for _ in 0..20 {
+        match std::fs::read(file) {
+            Ok(b) if !b.is_empty() => return b,
+            _ => sleep(Duration::from_millis(500)),
+        }
+    }
+    panic!("nothing in {}", file.display())
 }
 
 fn save(name: &str, img: &RgbaImage) {
@@ -455,14 +466,17 @@ impl Desk {
         println!("{text}");
     }
 
-    /// The number of the control with this role whose label starts like this.
+    /// The number of the control with this role whose label starts like this, once it is there: a
+    /// busy machine can take seconds to open a panel.
     fn number(&self, role: &str, label: &str) -> u32 {
-        let v = self.controls();
         let hit = |c: &&mydive_core::ui::Control| c.role == role && c.label.starts_with(label);
-        match v.controls.iter().find(hit) {
-            Some(c) => c.id,
-            None => panic!("no {role} {label:?}"),
+        for _ in 0..20 {
+            if let Some(c) = self.controls().controls.iter().find(hit) {
+                return c.id;
+            }
+            sleep(Duration::from_millis(500));
         }
+        panic!("no {role} {label:?}")
     }
 
     fn point_of(&self, id: u32) -> Point {
@@ -542,10 +556,7 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     d.must(Action::Press { element: button });
     sleep(Duration::from_secs(2));
     save("after-saving", &d.platform.capture().unwrap());
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "written, then saved"
-    );
+    assert_eq!(written(&file), b"written, then saved");
     close_apps();
 }
 
@@ -593,7 +604,7 @@ fn h_a_type_chosen_in_a_save_panel_counts() {
     d.must(Action::Press { element: button });
     sleep(Duration::from_secs(2));
     save("save-type-after", &d.platform.capture().unwrap());
-    let bytes = std::fs::read(&file).unwrap();
+    let bytes = written(&file);
     assert_eq!(bytes[..2], [0xff, 0xd8], "not a JPEG");
     close_apps();
 }
@@ -719,7 +730,7 @@ fn j_a_renamed_file_keeps_one_extension() {
     println!("  hidden: {:?}", d.platform.hidden_extension());
     assert!(d.key("ctrl+a").ok);
     assert!(d.type_text("new-name.txt\n").ok);
-    sleep(Duration::from_secs(1));
+    sleep(Duration::from_secs(2));
     save("renamed", &d.platform.capture().unwrap());
     let names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -732,12 +743,8 @@ fn j_a_renamed_file_keeps_one_extension() {
     d.must(Action::Press { element: row });
     assert!(d.key("F2").ok);
     sleep(Duration::from_secs(1));
-    let has = |c: &&mydive_core::ui::Control| {
-        c.role == "text field" && (c.label == "new-name" || c.value.as_deref() == Some("new-name"))
-    };
     d.show();
-    let view = d.controls();
-    let field = view.controls.iter().find(has).expect("no name field").id;
+    let field = d.number("text field", "new-name");
     let set = d.must(Action::SetValue {
         element: field,
         text: "third-name.txt".into(),
@@ -745,7 +752,7 @@ fn j_a_renamed_file_keeps_one_extension() {
     assert!(set.contains("hidden"), "{set}");
     assert!(d.key("Return").ok);
     sleep(Duration::from_secs(1));
-    assert!(dir.join("third-name.txt").exists());
+    written(&dir.join("third-name.txt"));
     close_apps();
 }
 
