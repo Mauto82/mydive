@@ -2138,8 +2138,8 @@ glm-5.4 through Ollama cloud, `--verify 2`, a disposable VM:
   the verification passed it. Six more runs of that task: 6/6.
 
 **Windows and Linux.** Core, store and MCP server, tests included, pass the compiler's checks for both
-(`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`), from the Mac, without linking. Their tests have
-not run there yet: `.github/workflows/portable.yml` does it. Nothing sees the screen or moves the
+(`x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`), from the Mac, without linking. Their tests ran
+on GitHub's machines (`.github/workflows/portable.yml`): 131 of 131 on each. Nothing sees the screen or moves the
 mouse on those systems yet, and the MCP tool descriptions still speak of cmd and System Settings.
 
 ## Open questions

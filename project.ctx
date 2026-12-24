@@ -20,8 +20,8 @@ tensions:
 workflows:
   change_behavior: "edit prompts/executor → cargo test → make cli → spike/scripts/vm-eval.sh with MYDIVE_BIN on tasks-heldout.toml (and tasks-hard.toml) → compare with docs/experiments.md → record the numbers there"
   publish_release: "bump version in app/src-tauri/tauri.conf.json → make dmg SIGN=\"myDive Dev\" → open the DMG as a download in a disposable VM (Gatekeeper on) → gh release create vX.Y.Z with the DMG and its .sha256"
-  release_check: "make check (fmt, clippy, tests, frontend type check, ContextDoc lint and drift); .github/workflows/portable.yml runs the tests of core, store and mcp on Windows and Linux"
-  new_platform: "fill in an Os (core os.rs) in a new crate (mydive-windows, mydive-linux) → implement Platform there → the agent_loop tests already cover the core → doctor command for permissions → measure its prompt words in a disposable VM"
+  release_check: "make check (fmt, clippy, tests, frontend type check, ContextDoc lint and drift); .github/workflows/portable.yml runs the tests of core, store and mcp on Windows and Linux, and drives the Windows runner's own desktop (crates/windows/tests/desktop.rs, pictures kept 7 days). Pushing to a try/ branch runs it without a pull request"
+  new_platform: "fill in an Os (core os.rs) in a new crate (mydive-windows is one, with input and capture but no controls yet) → implement Platform there → the agent_loop tests already cover the core → doctor command for permissions → measure its prompt words in a disposable VM"
 
 conceptualTests:
   - name: "The model cannot type into myDive's own window or a terminal"

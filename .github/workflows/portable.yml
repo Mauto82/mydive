@@ -68,7 +68,7 @@ jobs:
           ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                 "clientInfo": {"name": "ci", "version": "0"}})
           call = lambda n, tool, **a: ask(n, "tools/call", {"name": tool, "arguments": a})
-          opened = call(2, "open_app", app="Notepad")
+          opened = call(2, "open_app", name="Notepad")
           typed = call(3, "type_text", text="from the MCP server")
           p.stdin.close()
           p.wait(20)
