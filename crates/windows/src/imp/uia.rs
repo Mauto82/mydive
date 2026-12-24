@@ -383,6 +383,66 @@ mod tests {
         }
     }
 
+    /// Where the new apps put an open menu and a question: only printed.
+    #[test]
+    #[ignore = "takes over the desktop"]
+    fn what_new_apps_open() {
+        let windows = |when: &str| {
+            println!("OPEN {when}");
+            for h in window_list::on_screen() {
+                let id = h.0 as isize;
+                let kids = ask(move |r| {
+                    let root = r.window(id)?;
+                    let inside = r.children(&root);
+                    let all: Vec<String> = inside
+                        .iter()
+                        .map(|n| {
+                            format!(
+                                "{} {:?} {:?} off {}",
+                                n.kind.0, n.class, n.name, n.offscreen
+                            )
+                        })
+                        .collect();
+                    let items = r.inside(&root, &[UIA_MenuItemControlTypeId]).len();
+                    Some(format!("{items} menu items, children {all:?}"))
+                });
+                println!(
+                    "OPEN   {id} pid {} {:?} {:?} {:?} opaque {} {:?}",
+                    window_list::pid_of(h),
+                    window_list::class(h),
+                    window_list::title(h),
+                    window_list::rect_of(h, false),
+                    window_list::is_opaque(h),
+                    kids.flatten().unwrap_or_default()
+                );
+            }
+            println!("OPEN   in front {:?}", window_list::foreground());
+            ask(|r| {
+                let chain = r.focused().map(|n| r.around(n, 12)).unwrap_or_default();
+                for n in chain {
+                    println!(
+                        "OPEN     {} {:?} {:?} {:?} {:?}",
+                        n.kind.0, n.class, n.id, n.name, n.rect
+                    );
+                }
+            });
+        };
+        kill_notepad();
+        apps::open("Notepad").unwrap();
+        sleep(Duration::from_secs(2));
+        keyboard::type_text("not saved").unwrap();
+        keys(&["option", "f"]);
+        windows("the File menu, by alt+f");
+        keys(&["esc"]);
+        keys(&["esc"]);
+        keys(&["ctrl", "w"]);
+        windows("the question of a closed tab");
+        keys(&["tab"]);
+        focus("one tab further");
+        keys(&["esc"]);
+        kill_notepad();
+    }
+
     #[test]
     #[ignore = "looks at the desktop"]
     fn what_the_taskbar_names() {

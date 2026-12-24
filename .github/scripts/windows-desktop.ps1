@@ -22,13 +22,21 @@ foreach ($i in 1..30) {
     $did = @()
     Get-Process WWAHost -ErrorAction SilentlyContinue | ForEach-Object { $did += "first-run page"; $_ | Stop-Process -Force }
     Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" | Where-Object CommandLine -match "--update" |
-        ForEach-Object { $did += "WSL update"; Stop-Process -Id $_.ProcessId -Force }
+        ForEach-Object {
+            $by = (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue).ProcessName
+            $did += "WSL update, started by $by"; Stop-Process -Id $_.ProcessId -Force
+        }
     if ($before -in "SearchHost", "StartMenuExperienceHost") { $did += "Start menu"; [Windows.Forms.SendKeys]::SendWait("{ESC}") }
     if ($did) { "closed: $($did -join ', ')"; $quiet = 0 } else { $quiet++ }
     # The WSL window comes some seconds after the shell.
     if ($quiet -ge 10) { break }
     Start-Sleep 1
 }
+# That window can come back minutes later, in the middle of a task.
+$watch = 'foreach ($i in 1..1800) { Get-CimInstance Win32_Process -Filter "Name = ''wsl.exe''" | ' +
+    'Where-Object CommandLine -match "--update" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2 }'
+Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile", "-EncodedCommand",
+    ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watch)))
 (New-Object -ComObject Shell.Application).MinimizeAll()
 Start-Sleep 1
 "in front: $(InFront)"
