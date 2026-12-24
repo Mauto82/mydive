@@ -1,0 +1,5 @@
+purpose: "The displays and their pictures, without the windows of the apps that are kept out"
+
+tensions:
+  - "capture_area draws the window list over any rectangle of the desktop (CGWindowListCreateImageFromArray), the hosts' and the hidden apps' windows left out as on the main display: with several displays it covers all of them in one image. displays() reads Core Graphics only (CGGetActiveDisplayList): names are built-in or external N, since NSScreen wants the main thread"
+  - "capture leaves out the windows of the apps running myDive (host_apps, read once) and of the apps the user hides (--hide-app): it composes the on-screen windows minus theirs (CGWindowListCreateImageFromArray), so what was behind them shows. The model does not need its own chat or shell, and they can hold secrets. When none of them has a window on screen the plain capture runs (xcap). Hidden apps stay clickable: the executor still guards the hosts, and a hidden app the user chose is only out of sight"

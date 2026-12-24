@@ -1,0 +1,6 @@
+purpose: "The window server's list of windows, and what is read from it: the front window's owner, the owner at a point, Spotlight's panel"
+
+tensions:
+  - "front_app is the owner of the frontmost layer-0 window: panels such as Spotlight sit above layer 0, so the app underneath is reported"
+  - "keyboard_panel is a Spotlight window on screen above layer 0: system-wide AXFocusedApplication fails under tart exec, the window list does not"
+  - "One reader for the list (windows, Window): the numbers come as CFNumber and the call can fail, which means no answer, not no windows"

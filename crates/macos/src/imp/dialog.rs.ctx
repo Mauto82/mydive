@@ -1,0 +1,4 @@
+purpose: "The yes or no question to the user as a native dialog, for the CLI and the MCP server"
+
+tensions:
+  - "DialogConfirmer is an osascript dialog with Deny as the default button; no answer in 60 s is a no. confirm frames the action (myDive wants to run: ...), ask shows the question as written. Text is capped at 1200 characters, enough for 200 typed characters with escapes and the (+N more characters) note"

@@ -10,6 +10,7 @@ tensions:
   - "set_value focuses the element, sets AXValue (a number for sliders and numeric fields), sends AXConfirm when offered (a field applies its value on Return), then reads the value back and says when it differs: setting hex to 34C759 in Freeform's colour sliders turned the circle green (experiments section 52)"
   - "Menu paths match level by level: the exact title, else the one title starting with the given text, else the one containing it; case, spaces and a trailing ellipsis are ignored. A miss lists the titles at that level (at most 30), so the model can retry without a screenshot. The Apple menu is left out: restart, shut down and log out are not for myDive. A path ending on a submenu is refused with its items"
   - "Menu items report their command from AXIdentifier when it is a Cocoa selector (ends with ':') and their shortcut from AXMenuItemCmdChar and the modifier mask (command unless kAXMenuItemModifierNoCommand), for the executor's risk check"
+  - "Built on elements.rs: of_app, attr, children and struct_value are shared with the reads at a point, and the 0.25 s timeout is passed to of_app"
 
 conceptualTests:
   - name: "Freeform through accessibility"

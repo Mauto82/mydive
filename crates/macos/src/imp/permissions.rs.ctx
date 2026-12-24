@@ -1,0 +1,4 @@
+purpose: "The two permissions myDive needs: Accessibility and Screen Recording"
+
+tensions:
+  - "Permissions belong to the responsible process: the terminal for the CLI, myDive.app for the app and for Claude through the app's socket, tart-guest-agent in the eval VMs"

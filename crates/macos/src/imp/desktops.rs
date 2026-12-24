@@ -8,14 +8,12 @@ use std::collections::HashSet;
 use std::ffi::c_void;
 
 use core_foundation::array::{CFArray, CFArrayRef};
-use core_foundation::base::{CFType, TCFType};
-use core_foundation::dictionary::CFDictionary;
+use core_foundation::base::TCFType;
 use core_foundation::number::CFNumber;
-use core_foundation::string::CFString;
-use core_graphics::window::{
-    copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll,
-};
+use core_graphics::window::{kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
 use mydive_core::ui::{Elsewhere, OtherWindow};
+
+use super::window_list::windows;
 
 type MainConnection = unsafe extern "C" fn() -> i32;
 type ActiveSpace = unsafe extern "C" fn(i32) -> u64;
@@ -72,34 +70,21 @@ pub fn windows_elsewhere(app_name: &dyn Fn(i32) -> Option<String>) -> Vec<OtherW
     let Some(server) = WindowServer::get() else {
         return Vec::new();
     };
-    let Some(list) = copy_window_info(
-        kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
-        kCGNullWindowID,
-    ) else {
+    let Some(list) = windows(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements) else {
         return Vec::new();
     };
-    let list: CFArray<*const c_void> =
-        unsafe { CFArray::wrap_under_get_rule(list.as_concrete_TypeRef()) };
     // The desktops in view: the active one, and with several displays those of the windows on
     // screen (each display has its own).
     let mut in_view = HashSet::from([server.active()]);
     let mut off = Vec::new();
-    for item in list.iter() {
-        let dict: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_get_rule(*item as _) };
-        let get = |k: &'static str| dict.find(CFString::from_static_string(k));
-        let num = |k: &'static str| {
-            get(k)
-                .and_then(|v| v.downcast::<CFNumber>())
-                .and_then(|n| n.to_i64())
-        };
-        if num("kCGWindowLayer") != Some(0) {
+    for w in list {
+        if w.int("kCGWindowLayer") != Some(0) {
             continue;
         }
-        let (Some(pid), Some(id)) = (num("kCGWindowOwnerPID"), num("kCGWindowNumber")) else {
+        let (Some(pid), Some(id)) = (w.int("kCGWindowOwnerPID"), w.int("kCGWindowNumber")) else {
             continue;
         };
-        if get("kCGWindowIsOnscreen").is_some() {
+        if w.has("kCGWindowIsOnscreen") {
             // One on every desktop at once says nothing about which are in view.
             if let [space] = server.spaces_of(id)[..] {
                 in_view.insert(space);
@@ -107,10 +92,7 @@ pub fn windows_elsewhere(app_name: &dyn Fn(i32) -> Option<String>) -> Vec<OtherW
             continue;
         }
         // Helper windows (tooltips, a tab strip) have no title.
-        let title = get("kCGWindowName")
-            .and_then(|v| v.downcast::<CFString>())
-            .map(|t| t.to_string())
-            .filter(|t| !t.trim().is_empty());
+        let title = w.text("kCGWindowName").filter(|t| !t.trim().is_empty());
         let (Some(title), Some(app)) = (title, app_name(pid as i32)) else {
             continue;
         };

@@ -17,7 +17,7 @@ use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::geometry::{CGPoint, CGSize};
 use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, MenuItem, UiView};
 
-use super::{AXUIElementCreateApplication, AXUIElementSetMessagingTimeout, AXValueGetValue};
+use super::elements::{attr, children, list, of_app, role, set_timeout, struct_value};
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -140,7 +140,7 @@ struct Node {
 }
 
 fn timeout(el: &CFType) {
-    unsafe { AXUIElementSetMessagingTimeout(el.as_CFTypeRef(), ELEMENT_TIMEOUT) };
+    set_timeout(el, ELEMENT_TIMEOUT);
 }
 
 /// A value from AXUIElementCopyMultipleAttributeValues: absent attributes come back as an AXValue
@@ -172,40 +172,15 @@ fn boolean(v: &Option<CFType>) -> Option<bool> {
 }
 
 fn point(v: &Option<CFType>) -> Option<(f64, f64)> {
-    let mut p = CGPoint::new(0.0, 0.0);
     const K_AX_VALUE_CGPOINT_TYPE: u32 = 1;
-    let ok = unsafe {
-        AXValueGetValue(
-            v.as_ref()?.as_CFTypeRef(),
-            K_AX_VALUE_CGPOINT_TYPE,
-            &mut p as *mut CGPoint as *mut c_void,
-        )
-    };
-    ok.then_some((p.x, p.y))
+    let p: CGPoint = struct_value(v.as_ref()?, K_AX_VALUE_CGPOINT_TYPE)?;
+    Some((p.x, p.y))
 }
 
 fn size(v: &Option<CFType>) -> Option<(f64, f64)> {
-    let mut s = CGSize::new(0.0, 0.0);
     const K_AX_VALUE_CGSIZE_TYPE: u32 = 2;
-    let ok = unsafe {
-        AXValueGetValue(
-            v.as_ref()?.as_CFTypeRef(),
-            K_AX_VALUE_CGSIZE_TYPE,
-            &mut s as *mut CGSize as *mut c_void,
-        )
-    };
-    ok.then_some((s.width, s.height))
-}
-
-fn children_of(v: &Option<CFType>) -> Vec<CFType> {
-    let Some(arr) = v.as_ref().and_then(|v| v.downcast::<CFArray>()) else {
-        return Vec::new();
-    };
-    let arr: CFArray<*const c_void> =
-        unsafe { CFArray::wrap_under_get_rule(arr.as_concrete_TypeRef()) };
-    arr.iter()
-        .map(|k| unsafe { CFType::wrap_under_get_rule(*k as CFTypeRef) })
-        .collect()
+    let s: CGSize = struct_value(v.as_ref()?, K_AX_VALUE_CGSIZE_TYPE)?;
+    Some((s.width, s.height))
 }
 
 fn read(el: &CFType) -> Option<Node> {
@@ -251,7 +226,7 @@ fn read(el: &CFType) -> Option<Node> {
         focused: boolean(&v[8]).unwrap_or(false),
         selected: boolean(&v[9]).unwrap_or(false),
         frame,
-        children: children_of(&v[12]),
+        children: list(v[12].clone()),
         title_element: v[13].clone(),
     })
 }
@@ -399,13 +374,13 @@ pub fn button(el: &CFType) -> Option<Button> {
 /// The button Return presses in the app's focused window, or in the sheet or alert over it.
 pub fn default_button(pid: i32) -> Option<Button> {
     let app = app_element(pid)?;
-    let win = super::ax_attr(app.as_CFTypeRef(), "AXFocusedWindow")?;
+    let win = attr(app.as_CFTypeRef(), "AXFocusedWindow")?;
     timeout(&win);
-    let of = |w: &CFType| super::ax_attr(w.as_CFTypeRef(), "AXDefaultButton");
+    let of = |w: &CFType| attr(w.as_CFTypeRef(), "AXDefaultButton");
     // A sheet is a child of its window, and the keys go to it.
-    let sheet = children_of(&super::ax_attr(win.as_CFTypeRef(), "AXChildren"))
+    let sheet = children(win.as_CFTypeRef())
         .into_iter()
-        .find(|k| super::role(k.as_CFTypeRef()).as_deref() == Some("AXSheet"));
+        .find(|k| role(k.as_CFTypeRef()).as_deref() == Some("AXSheet"));
     let el = match &sheet {
         Some(s) => of(s),
         None => of(&win),
@@ -533,21 +508,15 @@ impl Walk {
 }
 
 fn app_element(pid: i32) -> Option<CFType> {
-    let app = unsafe { AXUIElementCreateApplication(pid) };
-    if app.is_null() {
-        return None;
-    }
-    let app = unsafe { CFType::wrap_under_create_rule(app) };
-    timeout(&app);
-    Some(app)
+    of_app(pid, ELEMENT_TIMEOUT)
 }
 
 /// The focused window and the panels floating over it (a colour panel, an inspector), the
 /// focused one first, at most 4.
 fn windows(app: &CFType) -> Vec<CFType> {
-    let focused = super::ax_attr(app.as_CFTypeRef(), "AXFocusedWindow");
+    let focused = attr(app.as_CFTypeRef(), "AXFocusedWindow");
     let mut out: Vec<CFType> = focused.iter().cloned().collect();
-    for w in children_of(&super::ax_attr(app.as_CFTypeRef(), "AXWindows")) {
+    for w in list(attr(app.as_CFTypeRef(), "AXWindows")) {
         if out.len() >= 4 {
             break;
         }
@@ -555,7 +524,7 @@ fn windows(app: &CFType) -> Vec<CFType> {
         if out.iter().any(|o| o == &w) {
             continue;
         }
-        let sub = super::ax_attr(w.as_CFTypeRef(), "AXSubrole")
+        let sub = attr(w.as_CFTypeRef(), "AXSubrole")
             .and_then(|s| s.downcast::<CFString>())
             .map(|s| s.to_string())
             .unwrap_or_default();
@@ -572,16 +541,16 @@ fn windows(app: &CFType) -> Vec<CFType> {
 /// The menu bar's items: the app's menus, the Apple menu left out (restart, shut down, log out
 /// are not for myDive).
 fn menu_bar_items(app: &CFType) -> Vec<CFType> {
-    let Some(bar) = super::ax_attr(app.as_CFTypeRef(), "AXMenuBar") else {
+    let Some(bar) = attr(app.as_CFTypeRef(), "AXMenuBar") else {
         return Vec::new();
     };
-    let mut items = children_of(&super::ax_attr(bar.as_CFTypeRef(), "AXChildren")).into_iter();
+    let mut items = children(bar.as_CFTypeRef()).into_iter();
     items.next();
     items.collect()
 }
 
 fn title(el: &CFType) -> String {
-    super::ax_attr(el.as_CFTypeRef(), "AXTitle")
+    attr(el.as_CFTypeRef(), "AXTitle")
         .and_then(|t| t.downcast::<CFString>())
         .map(|t| t.to_string())
         .unwrap_or_default()
@@ -791,17 +760,14 @@ fn find_item(app: &CFType, path: &[String]) -> Result<(CFType, Vec<String>)> {
     for (i, want) in path.iter().enumerate() {
         if i > 0 {
             let parent = item.take().expect("set at the previous level");
-            let Some(menu) = children_of(&super::ax_attr(parent.as_CFTypeRef(), "AXChildren"))
-                .into_iter()
-                .next()
-            else {
+            let Some(menu) = children(parent.as_CFTypeRef()).into_iter().next() else {
                 bail!(
                     "{:?} has no submenu: the path ends at {:?}",
                     resolved.last().cloned().unwrap_or_default(),
                     resolved.join(" > ")
                 );
             };
-            level = children_of(&super::ax_attr(menu.as_CFTypeRef(), "AXChildren"));
+            level = children(menu.as_CFTypeRef());
         }
         let titles: Vec<String> = level.iter().map(title).collect();
         let w = norm(want);
@@ -835,11 +801,11 @@ fn find_item(app: &CFType, path: &[String]) -> Result<(CFType, Vec<String>)> {
 
 /// Cocoa's menu shortcut modifiers (kAXMenuItemModifier*): command unless NoCommand.
 fn shortcut(item: &CFType) -> Option<String> {
-    let key = super::ax_attr(item.as_CFTypeRef(), "AXMenuItemCmdChar")
+    let key = attr(item.as_CFTypeRef(), "AXMenuItemCmdChar")
         .and_then(|c| c.downcast::<CFString>())
         .map(|c| c.to_string().to_lowercase())
         .filter(|c| !c.trim().is_empty())?;
-    let mods = super::ax_attr(item.as_CFTypeRef(), "AXMenuItemCmdModifiers")
+    let mods = attr(item.as_CFTypeRef(), "AXMenuItemCmdModifiers")
         .and_then(|m| m.downcast::<CFNumber>())
         .and_then(|m| m.to_i64())
         .unwrap_or(0);
@@ -869,9 +835,9 @@ pub fn menu_item(pid: i32, path: &[String]) -> Result<MenuItem> {
         bail!("cannot read the front app's menus");
     };
     let (item, resolved) = find_item(&app, path)?;
-    let kids = children_of(&super::ax_attr(item.as_CFTypeRef(), "AXChildren"));
+    let kids = children(item.as_CFTypeRef());
     if let Some(menu) = kids.first() {
-        let options: Vec<String> = children_of(&super::ax_attr(menu.as_CFTypeRef(), "AXChildren"))
+        let options: Vec<String> = children(menu.as_CFTypeRef())
             .iter()
             .map(title)
             .filter(|t| !t.is_empty())
@@ -882,11 +848,11 @@ pub fn menu_item(pid: i32, path: &[String]) -> Result<MenuItem> {
             resolved.join(" > ")
         );
     }
-    let command = super::ax_attr(item.as_CFTypeRef(), "AXIdentifier")
+    let command = attr(item.as_CFTypeRef(), "AXIdentifier")
         .and_then(|i| i.downcast::<CFString>())
         .map(|i| i.to_string())
         .filter(|i| i.ends_with(':'));
-    let enabled = super::ax_attr(item.as_CFTypeRef(), "AXEnabled")
+    let enabled = attr(item.as_CFTypeRef(), "AXEnabled")
         .map(|e| boolean(&Some(e)).unwrap_or(true))
         .unwrap_or(true);
     Ok(MenuItem {

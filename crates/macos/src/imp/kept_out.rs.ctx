@@ -1,0 +1,6 @@
+purpose: "Which apps stay out of what the model sees: myDive, the apps running it, those the user hides"
+
+tensions:
+  - "One rule (covers) for the screenshots, the controls list and the windows elsewhere: a window left out of the picture must not come back as text"
+  - "host_apps walks the parent processes for .app bundles (processes.rs: ancestors, apps_in) and adds myDive's own executable, so a development build outside a bundle is protected too. with_hosts adds the apps behind a client of the app's MCP socket, whose chain is not myDive's own"
+  - "Hosts are compared by path, hidden apps by bundle name wherever they are: the user types a name. The executor asks for the hosts alone (host_apps) to refuse clicks and keys"

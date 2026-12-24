@@ -1,0 +1,4 @@
+purpose: "Opens System Settings at a pane, by the names the model knows"
+
+tensions:
+  - "open_settings opens x-apple.systempreferences:<extension id>. All 29 ids were opened one by one in a disposable VM (macOS 26.6), reading the window title: trackpad fell back to Mouse there because the VM has no trackpad; General has no id that shows a title, so it is left out (its subpanes are in the list); Control Center is Menu Bar since macOS 26"
