@@ -11,7 +11,7 @@ use windows::core::BSTR;
 
 use super::elements::{question, settle};
 use super::uia::{Node, Reader, ask};
-use super::{menus, window_list};
+use super::{keyboard, menus, window_list};
 
 /// The whole list stops here: a step must not wait for an app with thousands of elements.
 const READ_LIMIT: Duration = Duration::from_millis(1500);
@@ -372,8 +372,60 @@ pub fn press(id: u32) -> Result<String> {
     })
 }
 
+/// Gives the focus to the name field of an Open or Save panel, and says whether it is one and the
+/// keys go there. The panel only believes the keyboard: a name set in any other way shows in the
+/// field, and the file is saved with the one that was there before (Windows 11's Notepad).
+fn focus_panel_name(id: u32) -> bool {
+    ask(move |r| {
+        let h = r.held.get(&id)?;
+        let window = HWND(h.window as *mut _);
+        let combo = |n: &Node| n.kind == UIA_ComboBoxControlTypeId;
+        if window_list::class(window) != "#32770"
+            || h.node.password
+            || !r.around(h.node.clone(), 2).iter().any(combo)
+        {
+            return None;
+        }
+        unsafe { h.node.el.SetFocus() }.ok()?;
+        let has = r.focused()?;
+        let (x, y) = has.center()?;
+        let (left, top, right, bottom) = h.node.rect;
+        let there = (left as f64..=right as f64).contains(&x)
+            && (top as f64..=bottom as f64).contains(&y)
+            && has.kind == UIA_EditControlTypeId;
+        Some(there && window_list::foreground() == Some(window))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
+/// What a control says after a value was given to it.
+fn value_now(r: &Reader, el: &IUIAutomationElement, what: &str, text: &str) -> String {
+    let plain = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
+    let now = r.read(el);
+    match now.and_then(|n| n.value.or(n.range.map(|v| v.to_string()))) {
+        Some(v) if plain(&v) == plain(text) => format!("set {what} to {text:?}"),
+        Some(v) => format!("set {what}: it now says {v:?}"),
+        None => format!("set {what}"),
+    }
+}
+
 pub fn set_value(id: u32, text: &str) -> Result<String> {
     let text = text.to_string();
+    // A line break would press the panel's button.
+    if !text.contains(char::is_control) && focus_panel_name(id) {
+        keyboard::combo(&["home".into()])?;
+        keyboard::combo(&["shift".into(), "end".into()])?;
+        if text.is_empty() {
+            keyboard::combo(&["delete".into()])?;
+        }
+        keyboard::type_text(&text)?;
+        return on_control(id, move |r, h, now| {
+            settle();
+            let what = format!("e{id} {} {:?}", h.role, h.label);
+            Ok(value_now(r, &now.el, &what, &text))
+        });
+    }
     on_control(id, move |r, h, now| {
         let el = &now.el;
         let _ = unsafe { el.SetFocus() };
@@ -402,16 +454,6 @@ pub fn set_value(id: u32, text: &str) -> Result<String> {
         if now.password {
             return Ok(format!("set {what}"));
         }
-        let after = r.read(el);
-        let now = after.and_then(|n| n.value.or(n.range.map(|v| v.to_string())));
-        Ok(match now {
-            Some(v)
-                if v.replace("\r\n", "\n").trim_end() == text.replace("\r\n", "\n").trim_end() =>
-            {
-                format!("set {what} to {text:?}")
-            }
-            Some(v) => format!("set {what}: it now says {v:?}"),
-            None => format!("set {what}"),
-        })
+        Ok(value_now(r, el, &what, &text))
     })
 }
