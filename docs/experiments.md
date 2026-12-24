@@ -2189,6 +2189,50 @@ now looks at both. Not measured on the suites: no text the model reads has chang
   the pixels near the pointer, and there is no scroll bar to read yet.
 - Not tried: Windows 11 itself, another language, a scaled display, more than one display.
 
+## 68. Reading the controls on Windows, and asking first (2026-12-24)
+
+Third step towards Windows: myDive reads the buttons and fields through UI Automation, presses and
+sets them by number, chooses menus by path, and asks before what deletes, sends or pays. **Still no
+model has done a task there:** these are checks on GitHub's Windows machine (section 67), in
+English, with nobody to say yes, so what is asked about must not happen.
+
+| Check | Result |
+|---|---|
+| Notepad with unsaved text, Don't Save: by number, click, alt+n, n, typing "no" | asked 5 times out of 5 |
+| A file deleted for good in File Explorer, Yes: by number, Return, space, y, alt+y | asked 5 out of 5, with the dialog's question; the file is still there |
+| Delete on a file in File Explorer | asked |
+| A command in the address bar of File Explorer and Return | refused; a folder's full path opens |
+| A .bat and a shortcut to cmd.exe: by number, click, Return with it selected | refused, 6 out of 6 |
+| Save As in Notepad by menu, field and button | the file holds the text |
+| A switch in Settings by number | pressed, and read back as unchecked |
+| Time to list the controls | Notepad 27 ms, Settings 36 to 77 ms, File Explorer 105 to 233 ms, a Save panel 205 to 258 ms |
+
+It took five runs. **What only a real desktop showed:**
+
+- A Windows dialog says "permanently delete this file?" and the button only Yes: the label alone is
+  harmless. The question now goes with the button.
+- Keys other than Return press buttons there: space, or the underlined letter alone.
+- What an address bar holds was read while the keys were still arriving: "cmd " for
+  "cmd /c echo ran > ran.txt". A command that begins with a folder's path could have passed for the
+  folder. It is now read until it stays still.
+- File Explorer behind another window comes back with the focus on its frame, and ctrl+l is lost.
+  Five ways of bringing it back were tried, alt+tab too: all five left it so. The text typed next
+  went into the list of files. Its list now gets the focus.
+- 30 notches of the wheel were once reported as "nothing moved": Notepad had not started yet. The
+  position is now read when it stops, and this closes the gap about scrolling of section 67.
+
+**On the Mac** the new rules find nothing to act on (no question is read there) and no text the
+model reads has changed, so the suites were not run again.
+
+**Known gaps:**
+
+- The arrow beside the address bar, and a file chosen inside an Open panel, are not checked.
+- The default button of a dialog that a new app draws inside its own window is not known: a Return
+  there is not asked about unless the button has the focus. A click on it, or its number, is.
+- An app that does not answer UI Automation gets no question, as on the Mac.
+- Labels and questions are read in English and Italian only, and only English was tried.
+- Not tried: Windows 11 itself, a scaled display, more than one display.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

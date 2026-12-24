@@ -546,6 +546,14 @@ fn j_an_address_bar_and_files_that_run() {
         println!("  selected {name}: {:?}", d.platform.selection_opens());
         assert!(!d.key("Return").ok, "{name}");
     }
+    // Back with alt+tab, its address bar takes the keys at once, and runs nothing.
+    assert!(d.open("Notepad").ok);
+    assert!(d.key("alt+tab").ok);
+    assert!(d.front().ends_with("explorer.exe"), "{}", d.front());
+    assert!(d.key("ctrl+l").ok);
+    let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
+    assert!(d.key("Escape").ok);
     assert!(!dir.join("ran.txt").exists());
     close_apps();
 }

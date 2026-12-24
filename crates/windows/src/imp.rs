@@ -120,7 +120,15 @@ impl Platform for WindowsPlatform {
     }
 
     fn key_combo(&self, keys: &[String]) -> Result<()> {
-        keyboard::combo(keys)
+        keyboard::combo(keys)?;
+        let has = |k: &str| keys.iter().any(|x| x == k);
+        if has("option") && has("tab") {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Some(front) = window_list::foreground() {
+                elements::focus_inside(front);
+            }
+        }
+        Ok(())
     }
 
     fn key_hold(&self, keys: &[String], secs: f64) -> Result<()> {
