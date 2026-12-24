@@ -183,7 +183,7 @@ fn c_click_and_scroll() {
     assert!(d.open("Notepad").ok);
     let lines: Vec<String> = (1..=120).map(|n| format!("line {n}")).collect();
     assert!(d.type_text(&lines.join("\n")).ok);
-    let (w, h) = d.platform.screen_size().unwrap();
+    let (w, _) = d.platform.screen_size().unwrap();
     // The picture is as large as this display, so its pixels are the screen's.
     assert!(
         w <= 1280.0,
