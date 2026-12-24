@@ -2142,6 +2142,53 @@ glm-5.4 through Ollama cloud, `--verify 2`, a disposable VM:
 on GitHub's machines (`.github/workflows/portable.yml`): 131 of 131 on each. Nothing sees the screen or moves the
 mouse on those systems yet, and the MCP tool descriptions still speak of cmd and System Settings.
 
+## 67. The command line on a Windows desktop (2026-12-24)
+
+Second step towards Windows: a new crate, `crates/windows`, sees the screen, uses the mouse and the
+keyboard, finds and opens apps, reads the windows and the clipboard. **No model has done a task there
+yet:** these are checks of the hands and the eyes, not of the agent.
+
+**Where.** Written on the Mac, type-checked there for `x86_64-pc-windows-msvc`, and run on GitHub's
+`windows-latest` machine, which turned out to have a real desktop with the user signed in: Windows
+Server 2025 (build 26100), 1024x768, in English. `crates/windows/tests/desktop.rs` opens apps, types
+and clicks on it, through the same executor the agent uses, and keeps the pictures.
+
+| Check | Result |
+|---|---|
+| Text with accents, €, an emoji and three lines, typed in Notepad and copied back | identical |
+| Notepad in front after `open_app` | 1.2 to 2.4 s |
+| Back to the same Notepad after File Explorer | yes |
+| Command Prompt, PowerShell, the Run dialog, the Start menu, a console window | refused |
+| alt+f4 with nobody to say yes | not pressed, the run stops |
+| The settings pages by name | 27 of 27 open: 24 the right page, 3 the nearest one (no Wi-Fi, touchpad or night light on that machine) |
+| Capture alone | 81 to 136 ms |
+| Screenshot, resize and JPEG (`mydive doctor`) | median 205 to 252 ms |
+| Open an app and type through the MCP server | works |
+
+The last run: 9 of 9 desktop checks, 142 other tests on Windows and 140 on Linux.
+
+**What only a real desktop showed:**
+
+- File Explorer was not found: its entry points to a folder of the shell, not to a program.
+- An app that a running process opens (File Explorer again) stays behind and blinks in the taskbar:
+  Windows lets only the program with the last input change the window in front. It is now brought
+  there.
+- Windows Terminal is not among the parents of what runs in it, so it would have been in the
+  screenshots: it is found as the owner of the console's window.
+
+**Also on the Mac.** `open_app` checked a name ending in .app as written, while opening it looks the
+name up in every language: by reading the code, "Terminale.app" would have opened Terminal. The check
+now looks at both. Not measured on the suites: no text the model reads has changed.
+
+**Known gaps:**
+
+- Buttons are not read, so myDive does not ask before one that deletes, sends or pays. The command
+  line says so at the start.
+- File Explorer's address bar runs a command typed into it.
+- After a scroll over a blank part of a document the result says that nothing moved: it looks only at
+  the pixels near the pointer, and there is no scroll bar to read yet.
+- Not tried: Windows 11 itself, another language, a scaled display, more than one display.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

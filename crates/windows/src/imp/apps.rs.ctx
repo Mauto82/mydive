@@ -4,4 +4,4 @@ tensions:
   - "Names come from the shell's apps folder: installed programs and packaged apps in one list, in the system's language. The English name and the program's work too (Calculator on an Italian Windows, from Microsoft.WindowsCalculator)"
   - "Each app is known by its program (.exe), the one its windows report: the executor waits for it, and keeps terminals out by it. A packaged app's program is read from its manifest. An entry without a program (a document, a link, a script) is not listed, so open_app cannot open one"
   - "An app that already has a window is brought to the front, as on the Mac: starting Notepad again would open a second one, and the text would go there"
-  - "Windows refuses to change the window in front for a program that did not get the last input: Alt is pressed around the request"
+  - "Windows refuses to change the window in front for a program that did not get the last input: Alt is pressed around the request. The same for an app just started: a window that a running process opens (File Explorer's) stays behind and blinks in the taskbar"
