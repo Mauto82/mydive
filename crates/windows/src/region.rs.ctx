@@ -1,0 +1,5 @@
+purpose: "Which parts of the screen to paint over so that a window kept out does not show"
+
+tensions:
+  - "Windows gives no picture of the desktop without some windows, as macOS does: they are painted grey where they show, and what is behind them is not seen"
+  - "Only an opaque window above uncovers one that must stay out: some programs keep a see-through window over the whole screen"

@@ -2739,6 +2739,7 @@ dependencies = [
  "mydive-macos",
  "mydive-mcp",
  "mydive-store",
+ "mydive-windows",
  "serde_json",
  "tokio",
 ]
@@ -2806,6 +2807,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "mydive-windows"
+version = "0.2.4"
+dependencies = [
+ "anyhow",
+ "image",
+ "mydive-core",
+ "regex",
+ "windows",
 ]
 
 [[package]]

@@ -1,0 +1,154 @@
+//! Processes, asked to the kernel: the program of one, and who runs myDive.
+
+use std::collections::HashMap;
+
+use mydive_core::platform::bundle_name;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
+use windows::Win32::System::Console::GetConsoleWindow;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor};
+use windows::core::PWSTR;
+
+use super::window_list::app_of;
+
+/// The system's own processes above every program: the desktop, not an app that runs myDive.
+const SYSTEM: [&str; 11] = [
+    "explorer.exe",
+    "services.exe",
+    "svchost.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "userinit.exe",
+    "sihost.exe",
+    "smss.exe",
+    "csrss.exe",
+    "taskhostw.exe",
+    "system",
+];
+
+struct Process(HANDLE);
+
+impl Process {
+    fn open(pid: u32) -> Option<Self> {
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
+            .ok()
+            .map(Self)
+    }
+
+    fn path(&self) -> Option<String> {
+        let mut buf = vec![0u16; 32768];
+        let mut n = buf.len() as u32;
+        unsafe {
+            QueryFullProcessImageNameW(self.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
+        }
+        .ok()?;
+        Some(String::from_utf16_lossy(&buf[..n as usize]))
+    }
+
+    fn started(&self) -> Option<u64> {
+        let (mut start, mut a, mut b, mut c) = Default::default();
+        unsafe { GetProcessTimes(self.0, &mut start, &mut a, &mut b, &mut c) }.ok()?;
+        let FILETIME {
+            dwLowDateTime: low,
+            dwHighDateTime: high,
+        } = start;
+        Some((high as u64) << 32 | low as u64)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub fn exe_of(pid: u32) -> Option<String> {
+    Process::open(pid)?.path()
+}
+
+/// Every process: its parent and its program's file name.
+fn table() -> HashMap<u32, (u32, String)> {
+    let mut out = HashMap::new();
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return out;
+    };
+    let mut e = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut more = unsafe { Process32FirstW(snap, &mut e) }.is_ok();
+    while more {
+        let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+        let name = String::from_utf16_lossy(&e.szExeFile[..end]);
+        out.insert(e.th32ProcessID, (e.th32ParentProcessID, name));
+        more = unsafe { Process32NextW(snap, &mut e) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    out
+}
+
+/// The programs from `pid` up, nearest first. A parent's number can be reused once it has ended:
+/// a "parent" younger than its child is somebody else.
+pub fn ancestors(pid: u32) -> Vec<String> {
+    let table = table();
+    let mut chain = Vec::new();
+    let mut pid = pid;
+    let mut child_started = u64::MAX;
+    while let Some((parent, name)) = table.get(&pid).filter(|_| chain.len() < 64) {
+        let process = Process::open(pid);
+        let started = process.as_ref().and_then(Process::started);
+        if started.is_some_and(|s| s > child_started) {
+            break;
+        }
+        chain.push(
+            process
+                .and_then(|p| p.path())
+                .unwrap_or_else(|| name.clone()),
+        );
+        child_started = started.unwrap_or(child_started);
+        pid = *parent;
+    }
+    chain
+}
+
+/// The programs myDive runs inside, itself first: its parents, and the window its console is
+/// shown in, which is no parent when Windows hands a console to Windows Terminal.
+pub fn own_hosts() -> Vec<String> {
+    let mut hosts = ancestors(std::process::id());
+    let console = unsafe { GetConsoleWindow() };
+    if !console.is_invalid() {
+        let owner = unsafe { GetAncestor(console, GA_ROOTOWNER) };
+        for h in [console, owner] {
+            if !h.is_invalid() {
+                hosts.extend(app_of(h));
+            }
+        }
+    }
+    hosts.retain(|h| !SYSTEM.contains(&bundle_name(h).as_str()));
+    let mut seen = std::collections::HashSet::new();
+    hosts.retain(|h| seen.insert(h.to_lowercase()));
+    hosts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chain_starts_here_and_leaves_the_system_out() {
+        let me = std::env::current_exe().unwrap();
+        let hosts = own_hosts();
+        assert_eq!(
+            hosts.first().map(|h| bundle_name(h)),
+            Some(bundle_name(&me.to_string_lossy()))
+        );
+        assert!(hosts.len() > 1, "cargo runs the tests: {hosts:?}");
+        assert!(!hosts.iter().any(|h| bundle_name(h) == "explorer.exe"));
+    }
+}

@@ -4,7 +4,8 @@ name: portable
 
 on:
   push:
-    branches: [main]
+    # try/ is for a look on the real systems before a pull request.
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -29,4 +30,56 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Update Rust
         run: rustup update stable --no-self-update
-      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-mcp
+      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-windows -p mydive-mcp
+
+  # The Windows adapter on a real desktop: the runner's own, thrown away afterwards.
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      MYDIVE_DESKTOP_TEST: ${{ github.workspace }}\desktop-test
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+      - run: cargo test --locked --no-run -p mydive-windows -p mydive-cli
+      - name: Check the machine
+        run: |
+          mkdir desktop-test
+          cargo run --locked -p mydive-cli -- doctor --save desktop-test\doctor.png
+      - name: In a terminal of its own, which must not be in the picture
+        run: |
+          $doctor = "target\debug\mydive.exe doctor --save desktop-test\own-terminal.png > desktop-test\own-terminal.txt"
+          Start-Process cmd -ArgumentList "/c", $doctor -Wait
+          Get-Content desktop-test\own-terminal.txt
+      - name: Open an app and type, through the MCP server
+        shell: python
+        run: |
+          import json, subprocess
+          p = subprocess.Popen(["target/debug/mydive.exe", "mcp", "--no-delegate", "--confirm", "none"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+          def ask(n, method, params):
+              p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n")
+              p.stdin.flush()
+              reply = json.loads(p.stdout.readline())
+              text = " ".join(c.get("text", "[picture]") for c in reply.get("result", {}).get("content", []))
+              print(method, params.get("name", ""), "->", text[:400] or str(reply)[:200])
+              return text
+          ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": {"name": "ci", "version": "0"}})
+          call = lambda n, tool, **a: ask(n, "tools/call", {"name": tool, "arguments": a})
+          opened = call(2, "open_app", name="Notepad")
+          typed = call(3, "type_text", text="from the MCP server")
+          p.stdin.close()
+          p.wait(20)
+          assert "notepad.exe" in opened.lower() and "[picture]" in opened, opened
+          assert "*" in typed and "[picture]" in typed, typed
+      - name: Drive the desktop
+        run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-test
+          path: desktop-test
+          retention-days: 7

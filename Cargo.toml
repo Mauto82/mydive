@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/macos", "crates/store", "crates/mcp", "crates/cli", "app/src-tauri"]
+members = ["crates/core", "crates/macos", "crates/windows", "crates/store", "crates/mcp", "crates/cli", "app/src-tauri"]
 
 [workspace.package]
 version = "0.2.4"
@@ -11,6 +11,7 @@ repository = "https://github.com/Mauto82/mydive"
 [workspace.dependencies]
 mydive-core = { path = "crates/core" }
 mydive-macos = { path = "crates/macos" }
+mydive-windows = { path = "crates/windows" }
 mydive-store = { path = "crates/store" }
 mydive-mcp = { path = "crates/mcp" }
 anyhow = "1"

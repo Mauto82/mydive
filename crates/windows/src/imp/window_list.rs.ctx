@@ -1,0 +1,6 @@
+purpose: "The windows on the desktop, top to bottom, and the program each belongs to"
+
+tensions:
+  - "front_window is the window with the keys unless that is the desktop or a taskbar, then the first normal one: after a click on the taskbar the model still needs to know which app is in front"
+  - "A packaged app's window belongs to ApplicationFrameHost: the app is the process of a window inside it"
+  - "A classic console window is reported by Windows as the program running in it (ping.exe): by its class it is a console, so nothing is typed there whatever runs"

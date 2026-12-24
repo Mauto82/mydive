@@ -90,7 +90,7 @@ Actions (only these fields):
 - {{"name": "set_value", "element": "e105", "text": "new value"}} (fills a text field or moves a slider of the list and confirms it, as Return would)
 - {{"name": "menu", "path": ["Format", "Font", "Bold"]}} (chooses an item of the front app's menu bar; the Menus line names the menus)
 - {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
-- {{"name": "open_settings", "pane": "displays"}} (opens that {settings} pane; panes: {panes})
+- {{"name": "open_settings", "pane": "{pane}"}} (opens that {settings} pane; panes: {panes})
 - {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
 - {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
 - {{"name": "mouse_move", "coordinate": [x, y]}}
@@ -109,6 +109,7 @@ typing: they cannot miss. Its numbers hold for that screenshot only. Click for w
         height - 1,
         rules = common_rules(os),
         settings = os.settings.app,
+        pane = os.settings.panes[0],
         panes = os.settings.panes.join(", "),
         keys = os.words.key_examples
     )

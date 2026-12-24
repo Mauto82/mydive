@@ -24,7 +24,7 @@
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
 - **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint), Anthropic (Claude, with an API key), Google Gemini and any OpenAI-compatible server. Or Claude through Claude Code or the Claude app, with no key.
-- **Platforms:** macOS for now. The core also builds on Windows and Linux; what they lack is the part that sees the screen and moves the mouse there.
+- **Platforms:** macOS. On Windows the command line builds from source as an early test: it sees the screen and uses the mouse and keyboard, but does not yet ask before a button that deletes, sends or pays, so use it only in a virtual machine. On Linux only the core builds.
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 
@@ -60,6 +60,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 |---|---|
 | `crates/core` | Agent loop, actions, prompts, providers. No OS-specific code. |
 | `crates/macos` | macOS adapter: screen capture, CGEvent input, frontmost window, clipboard |
+| `crates/windows` | Windows adapter (early): screen capture, input, apps, windows, clipboard, settings pages |
 | `crates/store` | Settings and history in SQLite; API keys in the system keychain |
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
 | `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), guide mode, voice, settings and history from the menu bar icon |

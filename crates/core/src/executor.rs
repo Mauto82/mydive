@@ -772,14 +772,15 @@ impl Executor {
                         Ok(())
                     };
                 }
-                let target = if self.os().apps.is_app(app) {
+                // By the name as given and by the app it stands for: "Terminale.app" is no file
+                // on an Italian Mac, and opens Terminal.
+                let named = if self.os().apps.is_app(app) {
                     app.clone()
                 } else {
-                    self.platform
-                        .app_path(app)
-                        .unwrap_or_else(|| format!("{app}{ext}"))
+                    format!("{app}{ext}")
                 };
-                return if self.is_terminal(Some(&target)) {
+                let meant = self.platform.app_path(app);
+                return if self.is_terminal(Some(&named)) || self.is_terminal(meant.as_deref()) {
                     Err(TERMINAL_BLOCKED.into())
                 } else {
                     Ok(())
