@@ -269,7 +269,7 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
-    use crate::imp::{apps, clipboard};
+    use crate::imp::{apps, clipboard, window_list};
 
     fn keys(k: &[&str]) {
         let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
@@ -321,7 +321,7 @@ mod tests {
                 shifted,
                 answer,
             };
-            let (mut wrong, mut late) = (0, 0);
+            let (mut wrong, mut late, mut interrupted) = (0, 0, 0);
             let mut example = String::new();
             let mut took = Duration::ZERO;
             for _ in 0..times {
@@ -331,9 +331,28 @@ mod tests {
                 if caps {
                     keys(&["capslock"]);
                 }
+                // Another window that comes to the front takes the keys: not the pace's fault.
+                let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let stop = done.clone();
+                let watch = std::thread::spawn(move || {
+                    let front = foreground().map(|h| h.0 as isize);
+                    let mut others = Vec::new();
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let now = foreground();
+                        if now.map(|h| h.0 as isize) != front {
+                            others.push(now.and_then(window_list::app_of));
+                        }
+                        sleep(Duration::from_millis(2));
+                    }
+                    others.dedup();
+                    others
+                });
                 let t0 = Instant::now();
                 type_with(text, &pace).unwrap();
                 took += t0.elapsed();
+                sleep(Duration::from_millis(100));
+                done.store(true, std::sync::atomic::Ordering::Relaxed);
+                let others = watch.join().unwrap();
                 if caps {
                     keys(&["capslock"]);
                 }
@@ -341,7 +360,11 @@ mod tests {
                     // Behind, or really wrong?
                     sleep(Duration::from_secs(3));
                     let got = document();
-                    if got == text {
+                    if !others.is_empty() {
+                        interrupted += 1;
+                        println!("  interrupted by {others:?}");
+                        apps::open("Notepad").unwrap();
+                    } else if got == text {
                         late += 1;
                     } else {
                         wrong += 1;
@@ -350,7 +373,7 @@ mod tests {
                 }
             }
             println!(
-                "TYPED {what}: wrong {wrong} and late {late} of {times}, {:?} each {example:?}",
+                "TYPED {what}: wrong {wrong}, late {late}, interrupted {interrupted} of {times}, {:?} each {example:?}",
                 took / times
             );
         }

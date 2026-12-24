@@ -26,6 +26,9 @@ use crate::region::Rect;
 const FRAME_HOST: &str = "applicationframehost.exe";
 /// What draws a classic console window.
 const CONSOLE: &str = r"C:\Windows\System32\conhost.exe";
+/// The window of a menu, a list or a tip that a new app (WinUI) opens. For UI Automation it is also
+/// inside the window it belongs to.
+pub const POPUP_HOST: &str = "Microsoft.UI.Content.PopupWindowSiteBridge";
 /// The box of the Run dialog where the command goes.
 const RUN_BOX: i32 = 12298;
 
@@ -230,7 +233,8 @@ pub fn with_popups(hwnd: HWND) -> Vec<HWND> {
         .into_iter()
         .take_while(|h| *h != hwnd)
         .filter(|h| pid_of(*h) == pid && !is_shell(*h) && rect_of(*h, false).is_some())
-        .take(3)
+        // Alt shows a letter on each item of a new app's menu: every one is a window over it.
+        .take(24)
         .collect();
     out.push(hwnd);
     out

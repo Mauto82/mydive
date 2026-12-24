@@ -144,8 +144,15 @@ impl Walk<'_> {
                 return;
             }
             self.visited += 1;
-            // The scroll bars' own arrows are for the wheel.
-            if k.offscreen || k.kind == UIA_ScrollBarControlTypeId {
+            // The new apps hold an open menu in a frame of no size, which counts as off the screen.
+            let (left, top, right, bottom) = k.rect;
+            let frame = right <= left && bottom <= top && k.kind == UIA_WindowControlTypeId;
+            // The scroll bars' own arrows are for the wheel; an open menu's window is read by
+            // itself.
+            if k.offscreen && !frame
+                || k.kind == UIA_ScrollBarControlTypeId
+                || k.class == window_list::POPUP_HOST
+            {
                 continue;
             }
             let row = is_row(&k);
@@ -274,7 +281,7 @@ pub fn target(id: u32) -> Option<UiTarget> {
             center: h.node.center(),
             role: h.role.clone(),
             label: h.label.clone(),
-            question: question(r, h.window),
+            question: question(r, Some(&h.node), h.window),
         })
     })?
 }

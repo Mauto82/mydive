@@ -560,15 +560,17 @@ fn i_losing_unsaved_work_needs_a_yes() {
     d.show();
     let button = d.number("button", no);
     let at = d.point_of(button);
-    let mut actions = vec![Action::Press { element: button }, click(at)];
+    let mut actions = vec![
+        Action::Press { element: button },
+        click(at),
+        press_key("alt+n"),
+        press_key("n"),
+        Action::Type { text: "no".into() },
+    ];
     if new_notepad().is_some() {
-        // No letter is underlined there: the keys go to the button with the focus.
+        // The keys go to the button with the focus.
         d.must(press_key("Tab"));
-        d.show();
         actions.extend([press_key("Return"), press_key("space")]);
-    } else {
-        let letters = Action::Type { text: "no".into() };
-        actions.extend([press_key("alt+n"), press_key("n"), letters]);
     }
     for action in actions {
         let what = d.asked(action);

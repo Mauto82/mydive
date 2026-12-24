@@ -30,13 +30,30 @@ fn hwnd(h: isize) -> HWND {
     HWND(h as *mut _)
 }
 
-/// The title and the texts of the dialog a button is in; `None` in an ordinary window.
-pub fn question(r: &Reader, window: isize) -> Option<String> {
+/// The dialog an element is in: a window of its own, or what a new app draws inside its window
+/// (WinUI), where it is an element that says it is a window. `None` in an ordinary window.
+fn dialog(r: &Reader, inside: Option<&Node>, window: isize) -> Option<Node> {
     let owned = unsafe { GetWindow(hwnd(window), GW_OWNER) }.is_ok_and(|o| !o.is_invalid());
-    if !owned && window_list::class(hwnd(window)) != "#32770" {
+    if owned || window_list::class(hwnd(window)) == "#32770" {
+        return r.window(window);
+    }
+    let top = r.window(window)?;
+    let chain = r.around(inside?.clone(), 12);
+    let end = chain
+        .iter()
+        .position(|n| n.rect == top.rect && n.class == top.class);
+    let chain = &chain[..end.unwrap_or(chain.len())];
+    // An open menu is in one of these too.
+    if chain.iter().any(|n| n.kind == UIA_MenuControlTypeId) {
         return None;
     }
-    let root = r.window(window)?;
+    let drawn = |n: &&Node| n.kind == UIA_WindowControlTypeId && n.class == "Popup";
+    chain.iter().find(drawn).cloned()
+}
+
+/// The title and the texts of the dialog a button is in; `None` in an ordinary window.
+pub fn question(r: &Reader, inside: Option<&Node>, window: isize) -> Option<String> {
+    let root = dialog(r, inside, window)?;
     let mut parts = vec![root.name.clone()];
     let texts = r.inside(&root, &[UIA_TextControlTypeId]);
     parts.extend(texts.into_iter().take(12).map(|t| t.name));
@@ -55,7 +72,7 @@ fn target(r: &Reader, n: &Node, window: isize) -> UiTarget {
         center: n.center(),
         role: role_of(n),
         label: label_of(r, n),
-        question: question(r, window),
+        question: question(r, Some(n), window),
     }
 }
 
@@ -132,22 +149,34 @@ pub fn key_button(keys: &[String]) -> Option<UiTarget> {
                 question: None,
             });
         }
-        // The underlined letter of a dialog's button works alone too, unless a field takes it.
+        // The letter of a dialog's button, or of an item of the open menu, works alone too, unless
+        // a field takes it.
         let letter = key.strip_prefix("option+").unwrap_or(&key);
         let mut chars = letter.chars();
         let (Some(c), None) = (chars.next(), chars.next()) else {
             return None;
         };
-        let asked = question(r, window)?;
-        let in_field = r
-            .focused()
+        let focused = r.focused();
+        let menu = focused
+            .clone()
+            .map(|n| r.around(n, 3))
+            .and_then(|c| c.into_iter().find(|n| n.kind == UIA_MenuControlTypeId));
+        let (place, kind) = match menu {
+            Some(m) => (m, UIA_MenuItemControlTypeId),
+            None => (
+                dialog(r, focused.as_ref(), window)?,
+                UIA_ButtonControlTypeId,
+            ),
+        };
+        let in_field = focused
             .is_some_and(|n| [UIA_EditControlTypeId, UIA_DocumentControlTypeId].contains(&n.kind));
         if in_field && !key.starts_with("option+") {
             return None;
         }
-        let buttons = r.inside(&r.window(window)?, &[UIA_ButtonControlTypeId]);
+        let buttons = r.inside(&place, &[kind]);
         let b = buttons.iter().find(|b| {
-            let last = b.access_key.rsplit('+').next().unwrap_or("").trim();
+            // "Alt+n", and "Alt, N" in the new apps.
+            let last = b.access_key.rsplit(['+', ',']).next().unwrap_or("").trim();
             last.to_lowercase() == c.to_string()
         })?;
         Some(UiTarget {
@@ -155,7 +184,7 @@ pub fn key_button(keys: &[String]) -> Option<UiTarget> {
             center: b.center(),
             role: role_of(b),
             label: label_of(r, b),
-            question: Some(asked),
+            question: question(r, Some(b), window),
         })
     })?
 }

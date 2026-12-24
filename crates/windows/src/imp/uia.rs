@@ -319,6 +319,11 @@ mod tests {
         keyboard::type_text("cmd").unwrap();
         sleep(Duration::from_millis(500));
         let took = elements::return_runs().as_deref() == Some("cmd");
+        if !took {
+            let front = window_list::foreground().and_then(window_list::app_of);
+            println!("  the keys went elsewhere, in front {front:?}");
+            focus("after typing");
+        }
         keys(&["esc"]);
         keys(&["esc"]);
         took

@@ -11,4 +11,6 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: cargo test --locked --no-run -p mydive-windows --lib
       - run: .github\scripts\windows-desktop.ps1
-      - run: cargo test --locked -p mydive-windows --lib -- --ignored --nocapture --test-threads=1 ways_to_type what_new_apps_open an_app_just_opened
+      - run: cargo test --locked -p mydive-windows --lib -- --ignored --nocapture --test-threads=1 ways_to_type an_app_just_opened
+      - run: Get-Content "$env:RUNNER_TEMP\wsl.log" -ErrorAction SilentlyContinue | % { "WSL $_" }
+        if: always()

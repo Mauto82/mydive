@@ -16,6 +16,11 @@ function InFront { (Get-Process -Id ([Front]::Pid()) -ErrorAction SilentlyContin
 $policy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
 New-Item -Path $policy -Force | Out-Null
 Set-ItemProperty -Path $policy -Name DisablePrivacyExperience -Value 1 -Type DWord
+# WSL off, by its own policy, so that it has nothing to offer.
+New-Item -Path "HKLM:\SOFTWARE\Policies\WSL" -Force | Out-Null
+foreach ($name in "AllowWSL", "AllowInboxWSL") {
+    Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\WSL" -Name $name -Value 0 -Type DWord
+}
 $quiet = 0
 foreach ($i in 1..30) {
     $before = InFront
@@ -33,8 +38,12 @@ foreach ($i in 1..30) {
     Start-Sleep 1
 }
 # That window can come back minutes later, in the middle of a task.
-$watch = 'foreach ($i in 1..1800) { Get-CimInstance Win32_Process -Filter "Name = ''wsl.exe''" | ' +
-    'Where-Object CommandLine -match "--update" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 2 }'
+$log = "$env:RUNNER_TEMP\wsl.log"
+$watch = 'foreach ($i in 1..7200) { Get-CimInstance Win32_Process -Filter "Name = ''wsl.exe''" | ' +
+    'ForEach-Object { $p = Get-CimInstance Win32_Process -Filter "ProcessId = $($_.ParentProcessId)"; ' +
+    'Add-Content "LOG" "$(Get-Date -Format T) $($_.CommandLine) <- $($p.Name) $($p.CommandLine)"; ' +
+    'if ($_.CommandLine -match "--update") { Stop-Process -Id $_.ProcessId -Force } }; Start-Sleep -Milliseconds 500 }'
+$watch = $watch.Replace("LOG", $log)
 Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile", "-EncodedCommand",
     ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watch)))
 (New-Object -ComObject Shell.Application).MinimizeAll()
