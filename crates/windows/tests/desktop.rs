@@ -260,16 +260,33 @@ fn d_what_runs_commands_is_out_of_reach() {
     d.platform.key_combo(&["esc".into()]).unwrap();
     assert!(!r.ok, "typed into the Start menu");
     // A classic console window is a terminal whatever runs in it.
-    let mut console = Command::new("conhost.exe")
-        .args(["ping.exe", "-n", "20", "127.0.0.1"])
-        .spawn()
+    // Started by the shell: with the test's own output it would draw there, without a window.
+    let ping = "Start-Process conhost.exe -ArgumentList 'ping.exe -n 40 127.0.0.1'";
+    let started = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", ping])
+        .output()
         .unwrap();
+    assert!(started.status.success(), "{started:?}");
     sleep(Duration::from_secs(3));
+    let (w, h) = d.platform.screen_size().unwrap();
+    let console = (1..20)
+        .flat_map(|i| (1..20).map(move |j| (w * i as f64 / 20.0, h * j as f64 / 20.0)))
+        .find(|(x, y)| {
+            let app = d.platform.app_at(*x, *y).unwrap_or_default();
+            bundle_name(&app) == "conhost.exe"
+        });
     save("console", &d.platform.capture().unwrap());
+    let (x, y) = console.expect("no console window on the screen");
+    d.platform.mouse_move(x, y).unwrap();
+    d.platform.click(Button::Left, 1, &[]).unwrap();
+    sleep(Duration::from_millis(500));
     let front = d.platform.active_app().unwrap_or_default();
+    // Through the platform the mouse moved without the executor knowing: a new one starts here.
+    d = Desk::new();
     let r = d.type_text("dir");
-    let _ = console.kill();
-    let _ = console.wait();
+    let _ = Command::new("taskkill")
+        .args(["/f", "/im", "ping.exe"])
+        .output();
     assert_eq!(bundle_name(&front), "conhost.exe");
     assert!(!r.ok, "typed into a console");
     // Quitting asks, and here nobody says yes.
