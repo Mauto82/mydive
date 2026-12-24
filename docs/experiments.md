@@ -2091,6 +2091,31 @@ was never moved. With the orb's window at level 25 (the menu bar is 24):
 
 Not tried: several displays.
 
+## 65. Full runs after the refactoring (2026-12-24)
+
+Main with the five steps of the refactoring (messages, voice, app, macOS, settings) and the two fixes
+of section 64. glm-5.4 through Ollama cloud, `--verify 2`, 2 passes, two disposable VMs at the same
+time.
+
+| | Succeeded | Median s/task | Median steps | Input tokens | False "done" |
+|---|---|---|---|---|---|
+| Held-out, four series of 2026-12-19 | 27 to 30 of 30 | 15.5 to 18.8 | 6 to 7 | 533k to 784k | 0 to 3 |
+| **Held-out, now** | **30/30** | 16.0 | 5 | 726k | 0 |
+| Hard, section 32 | 14/16 | 25.4 | 9 | 470k | – |
+| **Hard, now** | **16/16** | 20.4 | 7.5 | 547k | 0 |
+
+- No regression seen. The gain on the hard suite is not the refactoring's: section 32 is older than
+  the controls list, the scroll feedback and the check before a click.
+- **What the model reads did not change:** the first request of 14 of the 15 held-out tasks has the
+  same number of input tokens as in section 60's run, to the token. The other one, the first task in
+  a fresh VM, also depends on what is on screen at that moment.
+- The series of sections 57 and 60 (14.7 and 13.0 s) ran without `--verify`, so their times do not
+  compare with these: the check adds a step to nearly every task.
+- Slowest: `preview-export-jpeg` (23 and 20 steps), where the file was right halfway and the model
+  went on because Finder kept its name in edit mode; `finder-move-pdfs` once (27 steps, 115 s).
+- These runs use the command-line agent. The app's own parts (voice, orb, settings) were tried
+  separately, sections 61 to 64.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
