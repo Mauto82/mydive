@@ -1,0 +1,7 @@
+purpose: "The front app's controls: listed for the model, pressed and set by number"
+
+tensions:
+  - "The list stops at 1.5 s, 4000 elements, 25 rows of one list: it comes with every screenshot, and a step must not wait for an app with thousands of elements"
+  - "Pressing a row selects it and never invokes it: on a file, Invoke starts it. Opening stays a double click or a Return, which the executor checks"
+  - "An action that times out counts as done: a button that opens a dialog often answers only when the dialog closes"
+  - "What a press or a value did is read back: some checkboxes and fields accept the call and change nothing, and the model must hear it"

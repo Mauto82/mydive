@@ -1,0 +1,6 @@
+purpose: "The menus of classic windows by path, read and chosen without opening them"
+
+tensions:
+  - "Only menus Windows itself draws can be read this way. New apps draw their own, which are controls like the others: the error says to click them"
+  - "Before reading a menu the window is told it is about to open, as a click does: what is greyed out and the recent files are filled in only then"
+  - "The command is posted, not sent: one that opens a dialog would hold the caller until it closes"

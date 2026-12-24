@@ -176,6 +176,7 @@ pub fn button_at(x: f64, y: f64) -> Option<UiTarget> {
                 center,
                 role,
                 label,
+                question: None,
             });
         }
         el = attr(el.as_CFTypeRef(), "AXParent")?;
@@ -192,6 +193,7 @@ pub fn default_button() -> Option<UiTarget> {
         center,
         role,
         label,
+        question: None,
     })
 }
 

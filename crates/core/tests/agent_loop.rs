@@ -57,6 +57,10 @@ struct Fake {
     elsewhere: Vec<OtherWindow>,
     /// An app by the name it shows in the system's language, and its path.
     translated: Option<(&'static str, &'static str)>,
+    /// A key that presses a button, as letters and space do in a Windows dialog.
+    key_button: Option<(&'static str, UiTarget)>,
+    /// What Return would run from the focused field.
+    runs: Option<&'static str>,
     /// Another system than macOS.
     os: Option<&'static Os>,
 }
@@ -221,6 +225,17 @@ impl Platform for Fake {
     fn default_button(&self) -> Option<UiTarget> {
         self.default_button.lock().unwrap().map(textedit_button)
     }
+    fn key_button(&self, keys: &[String]) -> Option<UiTarget> {
+        if let Some((_, b)) = self.key_button.as_ref().filter(|(k, _)| keys == [*k]) {
+            return Some(b.clone());
+        }
+        keys.contains(&"enter".to_string())
+            .then(|| self.default_button())
+            .flatten()
+    }
+    fn return_runs(&self) -> Option<String> {
+        self.runs.map(Into::into)
+    }
     fn ui_view(&self) -> Option<UiView> {
         if self.controls.is_empty() {
             return None;
@@ -259,6 +274,7 @@ impl Platform for Fake {
             center: Some(*center),
             role: "button".into(),
             label: label.to_string(),
+            question: None,
         })
     }
     fn ui_press(&self, id: u32) -> Result<String> {
@@ -1711,6 +1727,7 @@ fn textedit_button(label: &'static str) -> UiTarget {
         center: None,
         role: "button".into(),
         label: label.into(),
+        question: None,
     }
 }
 
@@ -2094,4 +2111,55 @@ fn on_another_system_the_rules_follow_its_own_shortcuts_and_apps() {
         let r = act(&mut ex, press(combo, 1)).unwrap();
         assert_eq!(r.ok, passes, "{combo} in {front}: {r:?}");
     }
+}
+
+#[test]
+fn a_yes_to_a_deleting_question_needs_a_yes_by_key_and_by_letter() {
+    let yes = UiTarget {
+        question: Some("Delete File. Permanently delete a.txt?".into()),
+        ..textedit_button("Yes")
+    };
+    for (key, action) in [
+        ("space", key_action("space")),
+        ("y", key_action("y")),
+        ("y", Action::Type { text: "yes".into() }),
+    ] {
+        let fake = Fake {
+            key_button: Some((key, yes.clone())),
+            ..Fake::default()
+        };
+        let (f, mut ex, asked) = asking(fake, ConfirmMode::Risky, false);
+        assert!(matches!(act(&mut ex, action), Err(Abort::Denied(_))));
+        let what = asked.what.lock().unwrap().join("");
+        assert!(what.contains("\"Yes\" to \"Delete File."), "{what}");
+        assert_eq!(f.calls(), Vec::<String>::new());
+    }
+}
+
+fn key_action(combo: &str) -> Action {
+    Action::Key {
+        combo: combo.into(),
+        repeat: 1,
+    }
+}
+
+#[test]
+fn return_does_not_run_a_command_from_an_address_bar() {
+    let fake = || Fake {
+        runs: Some("cmd /c calc"),
+        ..Fake::default()
+    };
+    let (f, mut ex, _) = asking(fake(), ConfirmMode::None, true);
+    let r = act(&mut ex, key_action("return")).unwrap();
+    assert!(r.text.starts_with("Blocked"), "{r:?}");
+    assert_eq!(f.calls(), Vec::<String>::new());
+    // The text goes in, the Return after it does not.
+    let text = "cmd /c calc\n".into();
+    let r = act(&mut ex, Action::Type { text }).unwrap();
+    assert!(!r.ok && r.text.contains("Blocked"), "{r:?}");
+    assert!(
+        !f.calls().iter().any(|c| c.contains('\n')),
+        "{:?}",
+        f.calls()
+    );
 }

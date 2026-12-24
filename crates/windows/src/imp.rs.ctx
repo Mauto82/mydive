@@ -2,7 +2,7 @@ purpose: "WindowsPlatform: what the executor asks of the desktop, each answer fr
 
 tensions:
   - "The process declares itself aware of each display's scale, so points and pixels are the same thing here: the mouse, the windows and the picture agree without conversion"
-  - "Controls, buttons by label, the selection, scroll positions and the focused text are not read yet (they need UI Automation; without a scroll bar, a scroll over a blank part of a document is reported as nothing moved): the Platform defaults answer, the executor does not ask before a button that deletes, sends or pays, and the command line says so at the start"
+  - "The list of controls and the windows elsewhere leave out the apps kept out of the pictures; the element at a point and the default button do not: they feed the question to the user, never the model"
   - "What needs a desktop is tested on one (tests/desktop.rs), ignored by default and only with MYDIVE_DESKTOP_TEST set: the CI's runner or a virtual machine, never a computer in use"
 
 conceptualTests:
@@ -18,3 +18,13 @@ conceptualTests:
         expect: "Blocked"
       - action: "win+r, or the Start menu, then type"
         expect: "Blocked: nothing is typed there"
+      - action: "File Explorer's address bar, or that of an Open panel: type cmd and Return"
+        expect: "Blocked before the Return; the full path of an existing folder opens it"
+      - action: "in File Explorer, click a .bat or a shortcut to cmd.exe, or press Return with one selected"
+        expect: "Blocked"
+  - name: "Buttons that delete or lose work"
+    steps:
+      - action: "close Notepad with unsaved text, then Don't Save by number, click, alt+n, n, or typing no"
+        expect: "asked each time with the button's name; without a yes nothing is pressed"
+      - action: "delete a file for good in File Explorer, then Yes by number, Return, space, y, alt+y"
+        expect: "asked each time with the dialog's question; the file is still there"

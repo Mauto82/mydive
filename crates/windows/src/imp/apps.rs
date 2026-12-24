@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LMENU,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LMENU,
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName,
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Interface, PWSTR, w};
 
+use super::elements;
 use super::keyboard::send;
 use super::window_list;
 use crate::{manifest, panes};
@@ -44,10 +45,10 @@ pub struct App {
 }
 
 /// COM for the current thread, for as long as it is held.
-struct Com(bool);
+pub struct Com(bool);
 
 impl Com {
-    fn start() -> Self {
+    pub fn start() -> Self {
         // An error means the thread already has it, in another mode: it works, and is not ours to
         // close.
         Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
@@ -62,7 +63,7 @@ impl Drop for Com {
     }
 }
 
-fn owned(s: windows::core::Result<PWSTR>) -> Option<String> {
+pub fn owned(s: windows::core::Result<PWSTR>) -> Option<String> {
     let s = s.ok()?;
     let out = unsafe { s.to_string() }.ok();
     unsafe { CoTaskMemFree(Some(s.0.cast())) };
@@ -160,6 +161,14 @@ pub fn find(name: &str) -> Option<App> {
         });
     }
     choose(&installed().ok()?, name).cloned()
+}
+
+/// The app of an item of the apps folder, as a taskbar button names it.
+pub fn by_id(id: &str) -> Option<App> {
+    let open = format!("shell:AppsFolder\\{id}");
+    let apps = installed().ok()?;
+    apps.into_iter()
+        .find(|a| a.open.eq_ignore_ascii_case(&open))
 }
 
 fn choose<'a>(apps: &'a [App], name: &str) -> Option<&'a App> {
@@ -266,8 +275,20 @@ fn settle(program: &str) {
             if !front() {
                 to_front(h);
             }
+            wait_for_keys();
             return;
         }
+    }
+}
+
+/// Waits until something in the window has the focus: File Explorer draws its frame first, and a
+/// shortcut pressed before the rest is there is lost.
+fn wait_for_keys() {
+    for _ in 0..20 {
+        if elements::has_focus() {
+            return;
+        }
+        sleep(Duration::from_millis(100));
     }
 }
 
@@ -292,8 +313,11 @@ fn start(what: &str) -> Result<()> {
     Ok(())
 }
 
-/// Windows lets only the program that got the last input change the window in front; a press of
-/// Alt, alone, makes it this one.
+/// Assigned to no key.
+const NO_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+/// Windows lets only the program that got the last input change the window in front: a press of a
+/// key that means nothing makes it this one, and Alt where that is not enough.
 fn to_front(hwnd: HWND) {
     let there = || window_list::foreground() == Some(hwnd);
     unsafe {
@@ -302,29 +326,51 @@ fn to_front(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
     }
-    for _ in 0..3 {
+    for way in [Tap::Nothing, Tap::Alt, Tap::Alt] {
         sleep(Duration::from_millis(100));
         if there() {
-            return;
+            break;
         }
-        let alt = |up: bool| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_LMENU,
-                    dwFlags: if up {
-                        KEYEVENTF_KEYUP
-                    } else {
-                        Default::default()
-                    },
-                    ..Default::default()
-                },
-            },
-        };
-        let _ = send(&[alt(false)]);
+        tap(way);
         let _ = unsafe { SetForegroundWindow(hwnd) };
-        let _ = send(&[alt(true)]);
     }
+    sleep(Duration::from_millis(100));
+    elements::focus_inside(hwnd);
+}
+
+#[derive(Clone, Copy)]
+pub enum Tap {
+    Nothing,
+    Alt,
+}
+
+pub fn tap(what: Tap) {
+    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    };
+    let nothing = [key(NO_KEY, false), key(NO_KEY, true)];
+    let _ = match what {
+        Tap::Nothing => send(&nothing),
+        // Alt pressed and released alone opens the window's menus, and the next keys would go
+        // there: a key in between prevents it.
+        Tap::Alt => send(&[
+            key(VK_LMENU, false),
+            nothing[0],
+            nothing[1],
+            key(VK_LMENU, true),
+        ]),
+    };
 }
 
 #[cfg(test)]

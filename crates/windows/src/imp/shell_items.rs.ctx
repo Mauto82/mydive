@@ -1,0 +1,5 @@
+purpose: "The files File Explorer and the desktop show or have selected, and the program each one opens in"
+
+tensions:
+  - "The answer is what would run, not what Windows names as the program: a .bat is cmd.exe, a shortcut what it leads to, a .ps1 PowerShell even though a double click opens an editor, because its menu runs it"
+  - "Accessibility gives only the name shown, without the extension when Explorer hides it: the file is found again in the folder's view, and of two with the same name the one that opens in a terminal counts"

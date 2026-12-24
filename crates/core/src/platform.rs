@@ -102,6 +102,19 @@ pub trait Platform: Send + Sync {
     fn default_button(&self) -> Option<UiTarget> {
         None
     }
+    /// The button these keys (canonical names) would press in the window that has them. Return its
+    /// default one; elsewhere than on a Mac also space the focused one, and a letter the one with
+    /// that letter underlined.
+    fn key_button(&self, keys: &[String]) -> Option<UiTarget> {
+        crate::keys::has(keys, "enter")
+            .then(|| self.default_button())
+            .flatten()
+    }
+    /// What Return would run as a command from the focused field (File Explorer's address bar
+    /// starts programs). `None` for any other field, or when it only opens a folder.
+    fn return_runs(&self) -> Option<String> {
+        None
+    }
     /// The apps the frontmost app's selected items open in (a .command selected in Finder opens
     /// in Terminal on cmd+o).
     fn selection_opens(&self) -> Vec<String> {
@@ -181,6 +194,9 @@ pub struct UiTarget {
     pub center: Option<(f64, f64)>,
     pub role: String,
     pub label: String,
+    /// The text of the dialog it is in, when the platform reads it: where a dialog asks "Delete
+    /// this file?" and its buttons say Yes and No, the label alone says nothing.
+    pub question: Option<String>,
 }
 
 /// One display, in global logical points.

@@ -2,17 +2,22 @@
 //! are.
 
 use mydive_core::platform::{WindowSig, bundle_name};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use mydive_core::ui::Elsewhere;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetDlgCtrlID,
-    GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+    DC_HASDEFID, DM_GETDEFID, EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor,
+    GetClassNameW, GetDlgCtrlID, GetDlgItem, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
 };
 use windows::core::BOOL;
 
+use super::apps::Com;
 use super::processes::exe_of;
 use crate::os::RUN_DIALOG;
 use crate::region::Rect;
@@ -51,12 +56,12 @@ pub fn on_screen() -> Vec<HWND> {
         .collect()
 }
 
-/// Every window with a title, minimised ones too.
+/// Every window with a title: minimised ones and those on other virtual desktops too.
 pub fn titled() -> Vec<HWND> {
     all()
         .into_iter()
         .filter(|h| unsafe { IsWindowVisible(*h).as_bool() } && !title(*h).is_empty())
-        .filter(|h| !cloaked(*h) && !is_shell(*h))
+        .filter(|h| (!cloaked(*h) || other_desktop(*h)) && !is_shell(*h))
         .collect()
 }
 
@@ -192,4 +197,70 @@ pub fn signature() -> Option<WindowSig> {
         title: title(hwnd),
         sheets: windows.count() as u32,
     })
+}
+
+/// The button Return presses in a classic dialog when the focus is not on another one.
+pub fn default_control(dialog: HWND) -> Option<HWND> {
+    if class(dialog) != "#32770" {
+        return None;
+    }
+    let mut answer = 0;
+    unsafe {
+        SendMessageTimeoutW(
+            dialog,
+            DM_GETDEFID,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            500,
+            Some(&mut answer),
+        )
+    };
+    if (answer >> 16) as u32 & 0xffff != DC_HASDEFID {
+        return None;
+    }
+    unsafe { GetDlgItem(Some(dialog), (answer & 0xffff) as i32) }.ok()
+}
+
+/// A window and those of the same app over it, topmost first: an open menu, a list that dropped
+/// down, a panel.
+pub fn with_popups(hwnd: HWND) -> Vec<HWND> {
+    let pid = pid_of(hwnd);
+    let mut out: Vec<HWND> = on_screen()
+        .into_iter()
+        .take_while(|h| *h != hwnd)
+        .filter(|h| pid_of(*h) == pid && !is_shell(*h) && rect_of(*h, false).is_some())
+        .take(3)
+        .collect();
+    out.push(hwnd);
+    out
+}
+
+/// The titled windows that do not show: minimised, or on another virtual desktop.
+pub fn elsewhere() -> Vec<(HWND, Elsewhere)> {
+    all()
+        .into_iter()
+        .filter(|h| unsafe { IsWindowVisible(*h).as_bool() } && !title(*h).is_empty())
+        .filter_map(|h| {
+            if other_desktop(h) {
+                Some((h, Elsewhere::OtherDesktop))
+            } else {
+                let down = unsafe { IsIconic(h).as_bool() } && !cloaked(h);
+                down.then_some((h, Elsewhere::Minimised))
+            }
+        })
+        .collect()
+}
+
+/// A suspended packaged app is cloaked too, on this desktop.
+fn other_desktop(hwnd: HWND) -> bool {
+    if !cloaked(hwnd) {
+        return false;
+    }
+    let _com = Com::start();
+    let desktops: windows::core::Result<IVirtualDesktopManager> =
+        unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) };
+    desktops
+        .and_then(|d| unsafe { d.IsWindowOnCurrentVirtualDesktop(hwnd) })
+        .is_ok_and(|here| !here.as_bool())
 }

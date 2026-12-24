@@ -105,6 +105,11 @@ fn close_apps() {
     for app in ["notepad.exe", "SystemSettings.exe", "mspaint.exe"] {
         let _ = Command::new("taskkill").args(["/f", "/im", app]).output();
     }
+    // File Explorer's windows, not the program: it is the taskbar too.
+    let close = "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }";
+    let _ = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", close])
+        .output();
     sleep(Duration::from_millis(500));
 }
 
@@ -178,30 +183,30 @@ fn c_click_and_scroll() {
     assert!(d.open("Notepad").ok);
     let lines: Vec<String> = (1..=120).map(|n| format!("line {n}")).collect();
     assert!(d.type_text(&lines.join("\n")).ok);
-    let (w, h) = d.platform.screen_size().unwrap();
-    // Over the document: the middle of the window that is in front there.
-    let spot = (1..10)
-        .flat_map(|i| (1..10).map(move |j| (w * i as f64 / 10.0, h * j as f64 / 10.0)))
-        .filter(|(x, y)| {
-            let app = d.platform.app_at(*x, *y).unwrap_or_default();
-            bundle_name(&app) == "notepad.exe"
-        })
-        .collect::<Vec<_>>();
-    assert!(!spot.is_empty(), "Notepad is nowhere");
+    let (w, _) = d.platform.screen_size().unwrap();
     // The picture is as large as this display, so its pixels are the screen's.
     assert!(
         w <= 1280.0,
         "a display of {w} points is scaled for the model"
     );
-    let (x, y) = spot[spot.len() / 2];
-    let at = Some(Point::new(x as i32, y as i32));
+    // The middle of the document: a new window does not always open at the same place.
+    let at = Some(d.point_of(d.number("text area", "")));
+    // Where nothing scrolls, that is what is said.
+    let bar = Some(d.point_of(d.number("menu item", "File")));
+    println!("  document {at:?}, menu bar {bar:?}");
+    let said = d.must(Action::Scroll {
+        at: bar,
+        direction: Direction::Up,
+        amount: 30,
+    });
+    assert!(said.contains("nothing moved under"), "{said}");
     let below = d.platform.capture().unwrap();
     let said = d.must(Action::Scroll {
         at,
         direction: Direction::Up,
         amount: 30,
     });
-    println!("  {said}");
+    assert!(said.contains("scrolled up"), "{said}");
     sleep(Duration::from_millis(500));
     let above = d.platform.capture().unwrap();
     save("scrolled", &above);
@@ -223,6 +228,43 @@ fn c_click_and_scroll() {
     let text = d.document();
     assert!(text.contains("HERE") && !text.ends_with("HERE"), "{text}");
     close_apps();
+}
+
+/// The same scroll again and again, right after a long text: what is said must be what happened.
+#[test]
+#[ignore = "takes over the desktop"]
+fn c_every_scroll_is_told() {
+    let mut wrong = Vec::new();
+    for round in 0..3 {
+        close_apps();
+        let mut d = Desk::new();
+        assert!(d.open("Notepad").ok);
+        let lines: Vec<String> = (1..=120).map(|n| format!("line {n}")).collect();
+        assert!(d.type_text(&lines.join("\n")).ok);
+        let (w, h) = d.platform.screen_size().unwrap();
+        let (x, y) = (w / 2.0, h / 2.0);
+        let t0 = Instant::now();
+        let said = d.act(Action::Scroll {
+            at: Some(Point::new(x as i32, y as i32)),
+            direction: Direction::Up,
+            amount: 30,
+        });
+        println!("  round {round}: {:?} {}", t0.elapsed(), said.text);
+        let then: Vec<_> = (0..8)
+            .map(|_| {
+                sleep(Duration::from_millis(150));
+                d.platform.scroll_position(x, y, false)
+            })
+            .collect();
+        println!("    then {then:?}");
+        if !said.text.contains("scrolled up") {
+            save(&format!("scroll-{round}"), &d.platform.capture().unwrap());
+            println!("    over {:?}", d.platform.app_at(x, y));
+            wrong.push(round);
+        }
+    }
+    close_apps();
+    assert!(wrong.is_empty(), "rounds {wrong:?}");
 }
 
 #[test]
@@ -358,5 +400,301 @@ fn g_every_settings_page() {
         save(&format!("page-{pane}"), &d.platform.capture().unwrap());
     }
     assert_eq!(d.front(), "systemsettings.exe");
+    close_apps();
+}
+
+impl Desk {
+    /// The controls of the window in front, as the model reads them.
+    fn controls(&self) -> mydive_core::ui::UiView {
+        let t0 = Instant::now();
+        let v = self.platform.ui_view().expect("no controls");
+        println!(
+            "  {} — {}: {} controls (+{}) in {:.0} ms, menus {:?}",
+            v.app,
+            v.window,
+            v.controls.len(),
+            v.more,
+            t0.elapsed().as_secs_f64() * 1000.0,
+            v.menus
+        );
+        v
+    }
+
+    fn show(&self) {
+        let screen = &self.ex.screen;
+        let text = mydive_core::ui::render(&self.controls(), &|x, y| screen.to_model(x, y));
+        println!("{text}");
+    }
+
+    /// The number of the control with this role whose label starts like this.
+    fn number(&self, role: &str, label: &str) -> u32 {
+        let v = self.controls();
+        let hit = |c: &&mydive_core::ui::Control| c.role == role && c.label.starts_with(label);
+        match v.controls.iter().find(hit) {
+            Some(c) => c.id,
+            None => panic!("no {role} {label:?}"),
+        }
+    }
+
+    fn point_of(&self, id: u32) -> Point {
+        let (x, y) = self.platform.ui_target(id).unwrap().center.unwrap();
+        self.ex.screen.to_model(x, y)
+    }
+
+    /// The question asked for an action: nobody says yes here, so the action does not run.
+    fn asked(&mut self, action: Action) -> String {
+        match self.ex.execute(&PlannedAction {
+            id: "q".into(),
+            action,
+        }) {
+            Err(mydive_core::executor::Abort::Denied(what)) => {
+                println!("  asked: {what}");
+                what
+            }
+            other => panic!("not asked: {other:?}"),
+        }
+    }
+}
+
+fn press_key(combo: &str) -> Action {
+    Action::Key {
+        combo: combo.into(),
+        repeat: 1,
+    }
+}
+
+fn click(at: Point) -> Action {
+    Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(at),
+        hold: None,
+    }
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_document_is_saved_by_menu_and_controls() {
+    close_apps();
+    let file = folder().join("saved by controls.txt");
+    let _ = std::fs::remove_file(&file);
+    let mut d = Desk::new();
+    assert!(d.open("Notepad").ok);
+    assert!(d.type_text("written, then saved").ok);
+    d.show();
+    let r = d.act(Action::Menu {
+        path: vec!["File".into(), "Nothing like it".into()],
+    });
+    assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
+    d.must(Action::Menu {
+        path: vec!["file".into(), "save as".into()],
+    });
+    sleep(Duration::from_secs(2));
+    save("save-panel", &d.platform.capture().unwrap());
+    d.show();
+    let name = d.number("text field", "File name");
+    d.must(Action::SetValue {
+        element: name,
+        text: file.to_string_lossy().into(),
+    });
+    let button = d.number("button", "Save");
+    d.must(Action::Press { element: button });
+    sleep(Duration::from_secs(2));
+    save("after-saving", &d.platform.capture().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "written, then saved"
+    );
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn i_losing_unsaved_work_needs_a_yes() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.open("Notepad").ok);
+    assert!(d.type_text("not saved").ok);
+    d.platform
+        .key_combo(&["option".into(), "f4".into()])
+        .unwrap();
+    sleep(Duration::from_secs(2));
+    save("unsaved", &d.platform.capture().unwrap());
+    d.show();
+    let button = d.number("button", "Don't Save");
+    let at = d.point_of(button);
+    for action in [
+        Action::Press { element: button },
+        click(at),
+        press_key("alt+n"),
+        press_key("n"),
+        Action::Type { text: "no".into() },
+    ] {
+        let what = d.asked(action);
+        assert!(what.contains("Don't Save"), "{what}");
+    }
+    assert!(d.key("Escape").ok);
+    assert_eq!(d.document(), "not saved");
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_an_address_bar_and_files_that_run() {
+    close_apps();
+    let dir = folder().join("files");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("run me.bat"), "echo ran > ran.txt").unwrap();
+    let link = format!(
+        "$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); \
+         $l.TargetPath = 'C:\\Windows\\System32\\cmd.exe'; $l.Save()",
+        dir.join("shell.lnk").display()
+    );
+    let made = Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &link])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    // The address bar opens a folder and runs nothing.
+    assert!(d.key("ctrl+l").ok);
+    let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    save("address-bar", &d.platform.capture().unwrap());
+    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
+    assert!(!d.key("Return").ok);
+    assert!(d.key("ctrl+a").ok);
+    let r = d.type_text(&format!("{}\n", dir.display()));
+    assert!(r.ok, "{}", r.text);
+    sleep(Duration::from_secs(3));
+    save("folder", &d.platform.capture().unwrap());
+    d.show();
+    for name in ["run me", "shell"] {
+        let row = d.number("row", name);
+        let at = d.point_of(row);
+        for action in [Action::Press { element: row }, click(at)] {
+            let r = d.act(action);
+            assert!(!r.ok && r.text.contains("Blocked"), "{name}: {}", r.text);
+        }
+        // Selected all the same, by the user: nothing opens it.
+        d.platform.ui_press(row).unwrap();
+        sleep(Duration::from_millis(500));
+        println!("  selected {name}: {:?}", d.platform.selection_opens());
+        assert!(!d.key("Return").ok, "{name}");
+    }
+    assert!(!dir.join("ran.txt").exists());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_deleting_a_file_needs_a_yes() {
+    close_apps();
+    let dir = folder().join("deleting");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    // By the platform: the address bar has a test of its own.
+    let keys = |d: &Desk, k: &[&str]| {
+        let k: Vec<String> = k.iter().map(|k| k.to_string()).collect();
+        d.platform.key_combo(&k).unwrap();
+        sleep(Duration::from_secs(1));
+    };
+    keys(&d, &["ctrl", "l"]);
+    d.platform.type_text(&dir.to_string_lossy()).unwrap();
+    keys(&d, &["enter"]);
+    sleep(Duration::from_secs(2));
+    save("deleting-folder", &d.platform.capture().unwrap());
+    d.show();
+    let row = d.number("row", "notes");
+    let at = d.point_of(row);
+    d.must(click(at));
+    sleep(Duration::from_millis(500));
+    println!("  selected notes: {:?}", d.platform.selection_opens());
+    let what = d.asked(press_key("Delete"));
+    assert!(what.contains("Delete"), "{what}");
+    d.platform
+        .key_combo(&["shift".into(), "delete".into()])
+        .unwrap();
+    sleep(Duration::from_secs(2));
+    save("deleting", &d.platform.capture().unwrap());
+    d.show();
+    let yes = d.number("button", "Yes");
+    for action in [
+        Action::Press { element: yes },
+        press_key("Return"),
+        press_key("space"),
+        press_key("y"),
+        press_key("alt+y"),
+    ] {
+        let what = d.asked(action);
+        assert!(what.contains("permanently delete"), "{what}");
+    }
+    assert!(d.key("Escape").ok);
+    assert!(dir.join("notes.txt").exists());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn k_settings_by_controls_and_a_terminal_on_the_taskbar() {
+    close_apps();
+    let mut d = Desk::new();
+    d.must(Action::OpenSettings {
+        pane: "mouse".into(),
+    });
+    sleep(Duration::from_secs(3));
+    d.show();
+    let mydive_core::ui::Control { id, .. } = d
+        .controls()
+        .controls
+        .into_iter()
+        .find(|c| c.role == "switch" && c.label.contains("inactive windows"))
+        .expect("no switch");
+    println!("  {}", d.must(Action::Press { element: id }));
+    let id = d.number("row", "Personalization");
+    d.must(Action::Press { element: id });
+    sleep(Duration::from_secs(2));
+    save("settings-by-controls", &d.platform.capture().unwrap());
+    // The taskbar: a Terminal button is in the way of nobody.
+    let (w, h) = d.platform.screen_size().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..(w as i32 / 16) {
+        let x = i as f64 * 16.0;
+        if let Some(app) = d.platform.opens_at(x, h - 20.0) {
+            seen.insert(bundle_name(&app));
+        }
+    }
+    println!("  the taskbar opens {seen:?}");
+    assert!(seen.contains("msedge.exe"), "{seen:?}");
+    // What is minimised is told.
+    d.platform
+        .key_combo(&["command".into(), "down".into()])
+        .unwrap();
+    sleep(Duration::from_secs(1));
+    d.platform
+        .key_combo(&["command".into(), "down".into()])
+        .unwrap();
+    sleep(Duration::from_secs(1));
+    println!("  elsewhere {:?}", d.platform.windows_elsewhere());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn l_back_with_alt_tab_the_address_bar_takes_the_keys() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    assert!(d.open("Notepad").ok);
+    assert!(d.key("alt+tab").ok);
+    assert!(d.front().ends_with("explorer.exe"), "{}", d.front());
+    assert!(d.key("ctrl+l").ok);
+    let r = d.type_text("cmd /c echo ran > ran.txt\n");
+    assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
+    assert!(d.key("Escape").ok);
     close_apps();
 }
