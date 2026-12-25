@@ -101,10 +101,27 @@ impl Orb {
     }
 
     pub fn press(&self, name: &str) {
-        let at = wait(name, || self.button(name));
-        // The first half second of a question takes no answer.
+        wait(name, || self.button(name));
+        // The first half second of a question takes no answer, and its bubble grows meanwhile.
         sleep(Duration::from_millis(700));
+        let at = wait(name, || self.button(name));
         self.click(at);
+        println!("  pressed {name} at {at:?}");
+    }
+
+    /// An answer: the question goes away. One that stays is a click that got lost: it is said, with
+    /// a picture, before the second one.
+    pub fn answer(&self, name: &str) {
+        self.press(name);
+        sleep(Duration::from_secs(3));
+        if let Some(at) = self.button(name) {
+            println!(
+                "  LOST CLICK: {name} is still there, at {at:?}: {}",
+                self.says()
+            );
+            crate::picture(&self.desk, "lost-click");
+            self.press(name);
+        }
     }
 
     /// The middle of the orb: at the right end of its window, or at the left one.

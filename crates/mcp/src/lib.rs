@@ -281,9 +281,9 @@ impl Pause {
         }
     }
 
-    fn killed() -> Self {
+    fn killed(keys: &str) -> Self {
         Pause {
-            reason: "the user pressed the kill switch (⌘⇧⎋)".into(),
+            reason: format!("the user pressed the kill switch ({keys})"),
             question: notices::RESUME_KILLED.plain(),
         }
     }
@@ -660,6 +660,7 @@ impl MydiveServer {
                 }
             }
         });
+        let keys = self.platform.os().words.stop_keys;
         let out = tokio::task::spawn_blocking(move || {
             let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
@@ -670,7 +671,7 @@ impl MydiveServer {
             // The kill switch was pressed between calls. Read after the stop flag is reset, so a
             // press that lands in between keeps its stop and pauses the next call.
             if interrupted.swap(false, Ordering::SeqCst) {
-                d.paused = Some(Pause::killed());
+                d.paused = Some(Pause::killed(keys));
             }
             let out = f(&mut d);
             owns.store(false, Ordering::SeqCst);
@@ -831,10 +832,11 @@ impl MydiveServer {
                 ))
             }
             Abort::Stopped if self.interrupted.swap(false, Ordering::SeqCst) => {
-                d.paused = Some(Pause::killed());
-                error_result(
-                    "Stopped: the user pressed the kill switch (⌘⇧⎋). Do not continue on this desktop; ask the user.",
-                )
+                let keys = self.platform.os().words.stop_keys;
+                d.paused = Some(Pause::killed(keys));
+                error_result(format!(
+                    "Stopped: the user pressed the kill switch ({keys}). Do not continue on this desktop; ask the user."
+                ))
             }
             Abort::Stopped => error_result("Cancelled."),
         }

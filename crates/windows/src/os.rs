@@ -28,6 +28,7 @@ a click. Typing a whole date into one part does not work.",
         keyboard: "a PC keyboard (Ctrl, Alt, Enter)",
         launcher: "taskbar",
         other_window: "open_app its app, then alt+tab if another window comes up",
+        stop_keys: "Ctrl+Alt+Esc",
     },
     keys: Shortcuts {
         main: "ctrl",

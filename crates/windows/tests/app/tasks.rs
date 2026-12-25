@@ -74,7 +74,7 @@ fn a_question_answered_no_and_yes() {
     ]);
     orb.run(at, "close the notes, really");
     orb.wait_for("Needs you");
-    orb.press("Allow");
+    orb.answer("Allow");
     let end = orb.wait_for("Done");
     assert!(end.contains("It is all done"), "{end}");
     wait("Notepad closed", || (!notepad_open()).then_some(()));

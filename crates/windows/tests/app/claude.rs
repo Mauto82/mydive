@@ -149,4 +149,6 @@ fn through_the_app() {
         refused["result"]["content"][0]["text"]
     );
     assert_eq!(refused["result"]["isError"], json!(true), "{refused}");
+    let why = refused["result"]["content"][0]["text"].to_string();
+    assert!(why.contains("Ctrl+Alt+Esc"), "the Mac's keys: {why}");
 }

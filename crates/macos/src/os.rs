@@ -23,6 +23,7 @@ a click. Typing a whole date into one part does not work.",
         keyboard: "a Mac keyboard (Command, Option, Return)",
         launcher: "Dock",
         other_window: "open_app its app, then menu Window > its title if another window comes up",
+        stop_keys: "⌘⇧⎋",
     },
     keys: Shortcuts {
         main: "command",
