@@ -1,0 +1,18 @@
+purpose: "The connection between Claude's relay and the app: a Unix socket on the Mac, a named pipe on Windows, and which process is at the other end"
+
+tensions:
+  - "Any user of the computer can make a pipe of any name and wait for a relay in it. The relay asks the pipe itself who made it (its owner, and the label that says how trusted its maker is) and goes on only with one of this user, trusted at least as much as itself: a process number is no proof, its process may have ended and left the number to a real myDive while the pipe is still a stranger's (red team, 2026-12-25). Then, as on the Mac, the program must be its own (socket.rs is_me). The name has the user's SID and the session, from the process's own token: the environment is Claude's to choose"
+  - "Only the user's own SID may open the pipe, and only a program trusted at least as much as the app (the label in crates/windows pipe.rs is the app's own level): with myDive run as administrator, a program that is not would act on windows Windows keeps from it. The other way round is refused too (Claude as administrator, myDive not). The relay says to run both normally, and opens no second app. No other computer (reject_remote_clients)"
+  - "first_pipe_instance: a pipe that is there already is not shared, or its maker would get some of the connections. Unlike the Mac's socket it cannot be replaced: the app tries again every 5 s (AGAIN), and meanwhile the relay refuses the other. A program of this same user can still take connections by adding an end to the app's pipe: the relay speaks only to its own program, so Claude is refused and not fooled"
+  - "One end is always waiting, made before the last one is handed over: with none there, the next program would find no pipe. One that opens it and leaves at once is an error of that end alone; it ended the listening in the first version"
+  - "A pipe cannot be closed by half: when Claude closes its side the relay gives the answers a second and ends, where on the Mac the socket tells the app"
+
+conceptualTests:
+  - name: "The two ends"
+    steps:
+      - action: "a relay connects and both ends write"
+        expect: "each reads the other's bytes and knows its process"
+      - action: "a program opens the pipe and leaves at once; a relay connects"
+        expect: "the relay is served"
+      - action: "a second listener on the same name"
+        expect: "refused"

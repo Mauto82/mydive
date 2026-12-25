@@ -46,6 +46,12 @@ pub fn mark(app: &AppHandle, at: Option<[f64; 2]>, kind: &str, step: u32) {
         system::center_window_at(w, (x, y), GUIDE_MARK);
         system::let_clicks_through(&shown, true);
         let _ = shown.show();
+        // Showing it writes its styles anew there: it would take the click it asks the user for.
+        #[cfg(windows)]
+        {
+            system::float_everywhere(w);
+            system::let_clicks_through(&shown, true);
+        }
     });
 }
 

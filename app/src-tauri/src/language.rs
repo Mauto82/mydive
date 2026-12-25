@@ -24,13 +24,32 @@ pub fn ui_language(state: State<AppState>) -> &'static str {
     ui_lang(state.settings_or_default().language)
 }
 
-/// The pages' words in a language, for what Rust itself draws (the menu bar icon's menu).
+/// The pages' words in a language, for what Rust itself draws (the menu bar icon's menu), on
+/// Windows with the words that differ there.
 pub fn words(lang: &str) -> HashMap<String, String> {
     let file = match lang {
         "it" => include_str!("../../src/locales/it.json"),
         _ => include_str!("../../src/locales/en.json"),
     };
-    serde_json::from_str(file).expect("a language file is a flat list of words")
+    let read = |file| -> HashMap<String, String> {
+        serde_json::from_str(file).expect("a language file is a flat list of words")
+    };
+    #[allow(unused_mut)]
+    let mut words = read(file);
+    #[cfg(windows)]
+    words.extend(read(match lang {
+        "it" => include_str!("../../src/locales/windows/it.json"),
+        _ => include_str!("../../src/locales/windows/en.json"),
+    }));
+    words
+}
+
+/// A notice in the user's language, for what Rust itself shows.
+#[cfg(windows)]
+pub fn say(notice: &mydive_core::notice::Kind, chosen: Language) -> String {
+    let word = format!("notice.{}", notice.code);
+    let said = words(ui_lang(chosen)).remove(&word);
+    said.unwrap_or_else(|| notice.en.to_string())
 }
 
 #[cfg(test)]

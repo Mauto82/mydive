@@ -85,7 +85,7 @@ impl Helper {
 }
 
 /// A shell script in the helper's place: `script` prints its lines and reads the commands.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn stand_in(name: &str, script: &str) -> Helper {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::temp_dir().join(format!("mydive-{name}-{}.sh", std::process::id()));

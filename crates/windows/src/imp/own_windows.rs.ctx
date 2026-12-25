@@ -1,0 +1,7 @@
+purpose: "myDive's own windows out of the pictures a model gets, while the user still sees them"
+
+tensions:
+  - "Out only while a picture is taken (WDA_EXCLUDEFROMCAPTURE, then back): always out, the user's own screenshots and screen sharing would lose the orb with no reason given"
+  - "Not painted over like the other apps that are kept out: the orb's window is 480x520 points of mostly nothing, and a grey square of that size hid what was behind it. A window Windows does not let out (before Windows 10 2004) is still painted over"
+  - "Only this process's windows: Windows lets a program do it to no other. The CLI and the MCP server of the CLI paint the app's windows over"
+  - "The screen has to be drawn anew first: two frames are waited for (DwmFlush), about 30 ms a picture, and none when myDive shows nothing"

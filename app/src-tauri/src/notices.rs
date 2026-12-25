@@ -6,6 +6,9 @@ mydive_core::notices! {
     TASK_EMPTY = "task_empty", "type a task first";
     TASK_RUNNING = "task_running", "a task is already running";
     LOCK_FAILED = "lock_failed", "cannot check for other myDive runs: {detail}";
+    /// The kill switch's.
+    KEYS_TAKEN = "keys_taken",
+        "myDive cannot start: another program uses ⌘⇧⎋, the keys that stop myDive at any time. Close that program and open myDive again.";
     KEY_EMPTY = "key_empty", "the key is empty";
     CLAUDE_MISSING = "claude_missing", "Claude Code not found";
     CLAUDE_SLOW = "claude_slow", "claude did not answer in {secs} s";

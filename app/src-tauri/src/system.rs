@@ -19,6 +19,7 @@ pub use mydive_windows::{
     DialogConfirmer, WindowsPlatform as Desktop, ancestors, apps_in, center_window_at,
     cursor_in_window, drag_window, exe_of, float_everywhere, give_keys_to_front_app,
     left_mouse_down, orb_place, permissions, place_window, point_in_window, preferred_language,
+    shown_in, tell,
 };
 #[cfg(windows)]
 pub use not_yet::*;
@@ -35,6 +36,71 @@ pub type Pid = u32;
 pub const KILL_KEYS: Modifiers = Modifiers::SUPER.union(Modifiers::SHIFT);
 #[cfg(windows)]
 pub const KILL_KEYS: Modifiers = Modifiers::CONTROL.union(Modifiers::ALT);
+
+/// How the path of any copy of the app ends: Claude's relay is the app's own program.
+#[cfg(target_os = "macos")]
+pub const APP_EXE: &str = "/myDive.app/Contents/MacOS/mydive-app";
+#[cfg(windows)]
+pub const APP_EXE: &str = "\\mydive-app.exe";
+
+/// The programs whose windows a process is shown in, when its parents do not tell: on the Mac
+/// they always do.
+#[cfg(target_os = "macos")]
+pub fn shown_in(_: Pid) -> Vec<String> {
+    Vec::new()
+}
+
+/// Whether two paths, as the kernel gives them, are the same program.
+pub fn same_program(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// What a program is allowed by: its path, or on Windows the part of it that its updates keep.
+pub fn allowed_as(path: &str) -> String {
+    #[cfg(target_os = "macos")]
+    return path.to_string();
+    #[cfg(windows)]
+    {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        mydive_windows::lasting_path(path, &drive)
+    }
+}
+
+/// Where Claude's relay finds the app: a socket next to the settings database on the Mac, a named
+/// pipe on Windows.
+pub fn socket_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    return mydive_store::app_db_path().map(|db| db.with_file_name("mcp.sock"));
+    #[cfg(windows)]
+    return mydive_windows::pipe_name().ok().map(PathBuf::from);
+}
+
+/// Whether this program is the installed app, and not a build of a developer that runs outside a
+/// bundle. Windows has no bundles: it always is.
+pub fn is_the_app(me: &str) -> bool {
+    cfg!(windows) || me.contains(".app/")
+}
+
+/// Opens the app that `me` is a program of, behind the others.
+pub fn open_app(me: &str) -> Option<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = &me[..me.find(".app/")? + 4];
+        std::process::Command::new("/usr/bin/open")
+            .args(["-g", bundle])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .ok()?;
+        Some(())
+    }
+    #[cfg(windows)]
+    return mydive_windows::start_with_explorer(me).ok();
+}
 
 /// The system's own handle of a window, for the functions above.
 pub fn handle(window: &WebviewWindow) -> Option<*mut c_void> {

@@ -22,7 +22,9 @@ mod keyboard;
 mod menus;
 mod mouse;
 mod overlay;
+mod own_windows;
 mod permissions;
+mod pipe;
 mod processes;
 mod screen;
 mod shell_items;
@@ -36,8 +38,9 @@ pub use overlay::{
     left_mouse_down, let_clicks_through, orb_place, place_window, point_in_window,
 };
 pub use permissions::{Permissions, permissions};
-pub use processes::{ancestors, apps_in, exe_of};
-pub use system::{only_one, preferred_language};
+pub use pipe::{PipeAccess, pipe_client, pipe_is_mine, pipe_name, pipe_server};
+pub use processes::{ancestors, apps_in, exe_of, shown_in};
+pub use system::{only_one, preferred_language, start_with_explorer, tell};
 
 use kept_out::KeptOut;
 

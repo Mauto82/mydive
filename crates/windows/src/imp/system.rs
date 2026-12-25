@@ -1,11 +1,19 @@
-//! Windows itself: the user's language, and one myDive at a time.
+//! Windows itself: the user's language, one myDive at a time, starting a program, a message.
+
+use std::os::windows::process::CommandExt;
+use std::process::Stdio;
 
 use anyhow::Result;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, E_ACCESSDENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
+};
 use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
-use windows::core::{HSTRING, PWSTR};
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+};
+use windows::core::{HSTRING, PWSTR, w};
 
 /// The first language Windows shows itself in ("it-IT"); empty if it does not say.
 pub fn preferred_language() -> String {
@@ -30,6 +38,10 @@ pub fn only_one(name: &str, again: impl Fn() + Send + 'static) -> Result<bool> {
     let name = HSTRING::from(format!("Local\\{name}"));
     let event = unsafe { CreateEventW(None, false, false, &name) };
     let there = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // The first one runs as administrator and cannot be told.
+    if event.as_ref().is_err_and(|e| e.code() == E_ACCESSDENIED) {
+        return Ok(false);
+    }
     let event = event?;
     if there {
         // This process has the user's click: the other may come to the front in its place.
@@ -47,6 +59,31 @@ pub fn only_one(name: &str, again: impl Fn() + Send + 'static) -> Result<bool> {
         }
     });
     Ok(true)
+}
+
+/// Starts a program as a click in File Explorer does: a child of the desktop and not of this
+/// process, which can end with everything it started.
+pub fn start_with_explorer(exe: &str) -> std::io::Result<()> {
+    std::process::Command::new(explorer())
+        .raw_arg(format!("\"{exe}\""))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+/// Windows' own, wherever the environment says that programs are.
+fn explorer() -> String {
+    let mut buf = [0u16; 260];
+    let n = unsafe { GetSystemWindowsDirectoryW(Some(&mut buf)) } as usize;
+    format!("{}\\explorer.exe", String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Says something in a dialog and waits for its OK.
+pub fn tell(text: &str) {
+    let style = MB_OK | MB_ICONWARNING | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("myDive"), style) };
 }
 
 #[cfg(test)]

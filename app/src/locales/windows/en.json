@@ -17,5 +17,6 @@
   "set.logsWhy": "on this PC, for debugging",
   "set.profileFoot": "A profile is a text file: export it to carry it to another PC or to hand it to colleagues. It holds no keys or passwords. It is advice, not a lock: the model follows a profile, it is not bound by it.",
   "notice.resume_killed": "myDive stopped because you pressed Ctrl+Alt+Esc.\n\nLet it continue using the mouse and keyboard?",
+  "notice.keys_taken": "myDive cannot start: another program uses Ctrl+Alt+Esc, the keys that stop myDive at any time. Close that program and open myDive again.",
   "notice.client_asks": "{name} ({path}) wants to use this PC through myDive: see the screen and use the mouse and keyboard, with myDive's safety rules. Everything started from {name} counts as {name}.\n\nAllow it from now on?"
 }

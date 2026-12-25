@@ -10,10 +10,11 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DC_HASDEFID, DM_GETDEFID, EnumChildWindows, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor,
-    GetClassNameW, GetDlgCtrlID, GetDlgItem, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SMTO_ABORTIFHUNG,
-    SendMessageTimeoutW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WindowFromPoint,
+    DC_HASDEFID, DM_GETDEFID, EnumChildWindows, EnumWindows, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE,
+    GetAncestor, GetClassNameW, GetDlgCtrlID, GetDlgItem, GetForegroundWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -189,6 +190,58 @@ pub fn app_of(hwnd: HWND) -> Option<String> {
             .or(Some(exe)),
         "explorer.exe" if is_run_dialog(hwnd) => Some(format!("C:\\{RUN_DIALOG}")),
         _ => Some(exe),
+    }
+}
+
+/// A window a process is shown in.
+pub struct Screen {
+    pub window: HWND,
+    /// It is a terminal's, which Windows handed the console of the process to.
+    pub terminal: bool,
+}
+
+/// The terminal that a console was handed to: the console's window never shows, and the terminal's
+/// owns it.
+pub fn terminal_of(console: HWND) -> Option<Screen> {
+    if console.is_invalid() || class(console) != "PseudoConsoleWindow" {
+        return None;
+    }
+    let owner = unsafe { GetAncestor(console, GA_ROOTOWNER) };
+    (!owner.is_invalid() && owner != console).then_some(Screen {
+        window: owner,
+        terminal: true,
+    })
+}
+
+/// The windows with a title that are process `pid`'s, minimised ones too. A console counts as the
+/// first program's in it.
+pub fn screens_of(pid: u32) -> Vec<Screen> {
+    let screen = |h: HWND| {
+        if class(h) == "PseudoConsoleWindow" {
+            return terminal_of(h);
+        }
+        let shows = unsafe { IsWindowVisible(h) }.as_bool() && !title(h).is_empty();
+        shows.then_some(Screen {
+            window: h,
+            terminal: false,
+        })
+    };
+    let own = all().into_iter().filter(|h| pid_of(*h) == pid);
+    own.filter_map(screen).collect()
+}
+
+/// For a test that fails on a machine nobody can look at.
+#[cfg(test)]
+pub fn print_all() {
+    for h in all() {
+        let owner = unsafe { GetAncestor(h, GA_ROOTOWNER) };
+        let exe = super::processes::exe_of(pid_of(h)).unwrap_or_default();
+        println!(
+            "  {h:?} of {} {exe}: {} shown {} owner {owner:?}",
+            pid_of(h),
+            class(h),
+            unsafe { IsWindowVisible(h) }.as_bool()
+        );
     }
 }
 

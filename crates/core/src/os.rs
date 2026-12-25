@@ -42,6 +42,8 @@ pub struct Words {
     pub launcher: &'static str,
     /// How to reach an open window that is not on screen.
     pub other_window: &'static str,
+    /// The keys that stop myDive at once, as the app has them.
+    pub stop_keys: &'static str,
 }
 
 /// Shortcuts, in the canonical names of [`crate::keys`]. A combo matches a set when it holds all
@@ -156,6 +158,7 @@ pub(crate) static TEST_OS: Os = Os {
         keyboard: "a PC keyboard (Ctrl, Alt, Enter)",
         launcher: "taskbar",
         other_window: "open_app its app",
+        stop_keys: "the stop keys",
     },
     keys: Shortcuts {
         main: "ctrl",

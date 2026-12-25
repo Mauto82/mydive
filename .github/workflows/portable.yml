@@ -130,7 +130,16 @@ jobs:
       - name: Uncover the desktop
         run: .github\scripts\windows-desktop.ps1
       - name: Open the app and use it
-        run: cargo test --locked -p mydive-windows --test app -- --ignored --nocapture
+        run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture open::"
+      - name: Tasks in the orb, with a model that is the test itself
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture --test-threads=1 tasks::"
+      - name: Claude's connection
+        if: ${{ !cancelled() }}
+        run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture claude::"
+      - name: The app's own tests
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --no-fail-fast -p mydive-app --lib
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
