@@ -1,6 +1,7 @@
 //! Tasks typed in the orb, with a model that is this test: a question answered no and yes, a note
 //! written, the emergency stop, guide mode, the history.
 
+use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -9,7 +10,9 @@ use mydive_windows::WindowsPlatform;
 use serde_json::json;
 
 use crate::model::{Asked, Model};
-use crate::{SETTINGS, orb_only_on_screen, picture, rect, start, visible, wait, window};
+use crate::{
+    SETTINGS, notepad_open, orb_only_on_screen, picture, rect, start, visible, wait, window,
+};
 
 const RING: &str = "myDive guide";
 
@@ -29,10 +32,6 @@ fn no_orb_in(asked: &[Asked], desk: &WindowsPlatform, orb: (i32, i32), name: &st
     assert!(pictures > 0, "no picture");
 }
 
-fn front(desk: &WindowsPlatform) -> String {
-    desk.front_app().unwrap_or_default().to_lowercase()
-}
-
 #[test]
 #[ignore = "takes over the desktop"]
 fn a_question_answered_no_and_yes() {
@@ -41,6 +40,12 @@ fn a_question_answered_no_and_yes() {
     let app = start();
     let orb = app.ready();
     let at = orb.center();
+
+    // A note of another test would have it ask about saving.
+    let _ = Command::new("taskkill")
+        .args(["/f", "/im", "notepad.exe"])
+        .status();
+    wait("no Notepad", || (!notepad_open()).then_some(()));
 
     // Closing an app is asked about: a no leaves it there and ends the task.
     model.will([
@@ -53,7 +58,7 @@ fn a_question_answered_no_and_yes() {
     picture(&desk, "question");
     orb.press("Deny");
     orb.wait_for("Paused. Stopped: not allowed");
-    assert!(front(&desk).contains("notepad"), "{}", front(&desk));
+    assert!(notepad_open(), "it was closed after a no");
     let asked = model.asked();
     assert!(
         asked[0].text.contains("close the notes"),
@@ -72,9 +77,7 @@ fn a_question_answered_no_and_yes() {
     orb.press("Allow");
     let end = orb.wait_for("Done");
     assert!(end.contains("It is all done"), "{end}");
-    wait("Notepad closed", || {
-        (!front(&desk).contains("notepad")).then_some(())
-    });
+    wait("Notepad closed", || (!notepad_open()).then_some(()));
 }
 
 #[test]
@@ -192,5 +195,6 @@ fn the_history_in_the_settings() {
     let settings = crate::Orb::new(app.shown(SETTINGS).unwrap());
     let listed = settings.text();
     println!("  history: {listed}");
-    assert!(listed.contains("nothing to do"));
+    // Each row is named by how it ended; the tasks are in the picture.
+    assert!(listed.contains("It is all done"), "{listed}");
 }

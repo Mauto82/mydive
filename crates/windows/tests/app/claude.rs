@@ -142,7 +142,7 @@ fn through_the_app() {
     let asks = orb.wait_for("Needs you");
     picture(&desk, "claude-stopped");
     assert!(asks.contains("Ctrl+Alt+Esc"), "{asks}");
-    orb.press("Stop");
+    orb.press("Stop here");
     let refused = claude.answer(30).expect("no answer after the stop");
     println!(
         "  after the stop: {}",

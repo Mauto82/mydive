@@ -84,7 +84,10 @@ impl Orb {
     /// Where a button is, in pixels of the desktop.
     fn button(&self, name: &str) -> Option<(i32, i32)> {
         let mut all = self.elements().into_iter();
-        let (_, _, el) = all.find(|(n, button, _)| *button && n == name)?;
+        let (_, _, el) = all.find(|(n, button, _)| {
+            // A choice has its mark in its name.
+            *button && n.trim_start_matches(['○', '●', ' ']) == name
+        })?;
         let r = unsafe { el.CurrentBoundingRectangle() }.ok()?;
         (r.right > r.left).then_some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
     }

@@ -71,11 +71,24 @@ fn window(title: &str, of: impl Fn(u32) -> bool) -> Option<(HWND, u32)> {
     let mut list: Vec<HWND> = Vec::new();
     let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut list as isize)) };
     list.into_iter().find_map(|h| {
-        let (mut pid, mut buf) = (0, [0u16; 128]);
+        let mut pid = 0;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-        let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
-        (of(pid) && String::from_utf16_lossy(&buf[..n]) == title).then_some((h, pid))
+        (of(pid) && title_of(h) == title).then_some((h, pid))
     })
+}
+
+fn title_of(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+/// Whether Notepad is open: its window has its name, whatever the note.
+fn notepad_open() -> bool {
+    let mut list: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut list as isize)) };
+    list.into_iter()
+        .any(|h| visible(h) && title_of(h).ends_with("- Notepad"))
 }
 
 fn visible(h: HWND) -> bool {

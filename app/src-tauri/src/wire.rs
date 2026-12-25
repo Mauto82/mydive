@@ -205,12 +205,15 @@ mod tests {
                 async move { connect(&path).await }
             });
             // The first may still count as connected: its end comes at the first read.
-            let mut served = 0;
-            while !next.is_finished() || served == 0 {
-                accept(&mut listener).await.unwrap();
-                served += 1;
+            let serving = async {
+                loop {
+                    accept(&mut listener).await.unwrap();
+                }
+            };
+            tokio::select! {
+                () = serving => {}
+                relay = next => assert!(relay.unwrap().is_ok()),
             }
-            assert!(next.await.unwrap().is_ok());
         });
     }
 
