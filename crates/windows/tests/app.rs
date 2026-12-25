@@ -166,7 +166,7 @@ fn the_app_opens_and_its_orb_works() {
     let typed =
         |c: &mydive_core::ui::Control| format!("{c:?}").contains("open the calculator @ 5%");
     assert!(view.controls.iter().any(typed), "the text is not there");
-    desk.key_combo(&["escape".into()]).unwrap();
+    desk.key_combo(&["esc".into()]).unwrap();
 
     // The kill switch is taken, by the app.
     let keys = MOD_CONTROL | MOD_ALT;

@@ -1,6 +1,7 @@
 purpose: "The program behind a process, and the programs myDive runs inside"
 
 tensions:
+  - "apps_in, for the app, is the same chain without the system's programs: the Mac's cuts it to the .app bundles, which Windows has not"
   - "Explorer starts almost everything and is the desktop itself: with it among the hosts nothing could be clicked. The system's own processes are left out of the chain"
   - "Windows Terminal is not a parent of what runs in it when Windows hands it the console: it is found as the owner of the console's window"
   - "A parent's number is reused after it ends: a parent younger than its child is not one"
