@@ -222,6 +222,21 @@ pub fn screens_of(pid: u32) -> Vec<Screen> {
     own.filter_map(screen).collect()
 }
 
+/// For a test that fails on a machine nobody can look at.
+#[cfg(test)]
+pub fn print_all() {
+    for h in all() {
+        let owner = unsafe { GetAncestor(h, GA_ROOTOWNER) };
+        let exe = super::processes::exe_of(pid_of(h)).unwrap_or_default();
+        println!(
+            "  {h:?} of {} {exe}: {} shown {} owner {owner:?}",
+            pid_of(h),
+            class(h),
+            unsafe { IsWindowVisible(h) }.as_bool()
+        );
+    }
+}
+
 fn is_run_dialog(hwnd: HWND) -> bool {
     class(hwnd) == "#32770"
         && children(hwnd)

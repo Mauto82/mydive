@@ -133,6 +133,6 @@ impl Orb {
         self.open(center);
         self.desk.type_text(task).unwrap();
         sleep(Duration::from_millis(300));
-        self.desk.key_combo(&["return".into()]).unwrap();
+        self.desk.key_combo(&["enter".into()]).unwrap();
     }
 }

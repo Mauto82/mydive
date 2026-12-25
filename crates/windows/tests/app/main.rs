@@ -131,7 +131,13 @@ fn orb_drawn(desk: &WindowsPlatform, x: i32, y: i32) -> bool {
 
 fn orb_in(img: &RgbaImage, x: i32, y: i32) -> bool {
     let violet = |(dx, dy): &(i32, i32)| {
-        let p = img.get_pixel((x + dx) as u32, (y + dy) as u32).0;
+        // Its window can reach out of the screen.
+        let (Ok(x), Ok(y)) = (u32::try_from(x + dx), u32::try_from(y + dy)) else {
+            return false;
+        };
+        let Some(p) = img.get_pixel_checked(x, y).map(|p| p.0) else {
+            return false;
+        };
         (20..65).contains(&p[0])
             && (20..60).contains(&p[1])
             && (45..100).contains(&p[2])

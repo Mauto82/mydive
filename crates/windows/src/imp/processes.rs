@@ -195,16 +195,27 @@ mod tests {
             .creation_flags(NEW_CONSOLE)
             .spawn()
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        let shown = shown_in(shell.id());
+        let mut names = Vec::new();
+        // A console of its own, or the terminal the user chose for them.
+        let right = |n: &[String]| n == ["cmd.exe", "conhost.exe"] || n == ["windowsterminal.exe"];
+        for half in 1..=40 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let shown = shown_in(shell.id());
+            let now: Vec<_> = shown.iter().map(|s| bundle_name(s)).collect();
+            if now != names {
+                println!("after {} ms: {shown:?}", half * 500);
+                names = now;
+            }
+            if right(&names) {
+                break;
+            }
+        }
+        if !right(&names) {
+            println!("the shell is {}, in {:?}", shell.id(), chain(shell.id()));
+            window_list::print_all();
+        }
         let _ = shell.kill();
         let _ = shell.wait();
-        println!("{shown:?}");
-        let names: Vec<_> = shown.iter().map(|s| bundle_name(s)).collect();
-        // A console of its own, or the terminal the user chose for them.
-        assert!(
-            names == ["cmd.exe", "conhost.exe"] || names == ["windowsterminal.exe"],
-            "{names:?}"
-        );
+        assert!(right(&names), "{names:?}");
     }
 }
