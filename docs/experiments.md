@@ -2339,6 +2339,67 @@ three restarts find the orb where it was left. It passes on both, in 30 and 33 s
 orb, dragging it to the exact point, a restart, and a program connecting through the app (the
 question, the yes, 15 tools). No text the model reads changed, so the suites were not run again.
 
+## 71. The controls list against pixels alone (2026-12-25)
+
+**Why.** Section 53 added the controls list, `press`, `set_value` and `menu`, and left the comparison
+on the suites for later. It also had no real baseline: `--no-controls` hid the list, but the prompt
+and the schema still offered the three actions, and those runs used `menu`.
+
+**What changed.** `--no-controls` now leaves the three actions out of the prompt and the schema, and
+a reply that uses one anyway gets `unknown action`. With the list on, the prompt template is the same
+to the byte. The eval harness takes `--no-controls` too.
+
+**Setup.** Main at 69b9d99 plus that change, glm-5.4 through Ollama cloud, `--verify 2`, 3 passes, 30
+steps at most. The two arms ran at the same time in two disposable clones of `mydive-golden`.
+`maps-search` has no check and is left out, so 32 tasks and 96 runs an arm.
+
+| Suite | Arm | Succeeded | Median s/task | Median steps | Steps, all runs | Input tokens | False "done" |
+|---|---|---|---|---|---|---|---|
+| `tasks.toml` | list | 27/27 | 16.0 | 5 | 172 | 554k | 0 |
+| | pixels | 26/27 | 15.1 | 5 | 154 | 412k | 1 |
+| Held-out | list | 44/45 | 17.4 | 5 | 294 | 949k | 1 |
+| | pixels | 45/45 | 18.8 | 6 | 349 | 1014k | 0 |
+| Hard | list | 24/24 | 24.1 | 7 | 195 | 670k | 0 |
+| | pixels | 24/24 | 32.6 | 10.5 | 264 | 844k | 0 |
+| **All** | **list** | **95/96** | | | 661 | 2173k | 1 |
+| | **pixels** | **95/96** | | | 767 | 2270k | 1 |
+
+| Actions, all runs | list | pixels |
+|---|---|---|
+| Aimed at a point (clicks, drags) | 118 | 534 |
+| By name (`press`, `set_value`, `menu`) | 297 | 0 |
+
+- **No difference in success.** Both arms are at the ceiling, so these suites cannot show one. The
+  two failures are keyboard slips, in runs where nothing had been pressed by name:
+  `finder-duplicate` (the original was renamed instead of the copy) and `textedit-new` (text retyped
+  after autocorrect; why the check refused the file was not looked into).
+- **The model does move off pixels:** 118 aimed actions instead of 534.
+- **Fewer steps where the interface is dense, more where it is easy.** 14% fewer steps overall, 26%
+  on the hard suite, 12% more on `tasks.toml`. By task the list took fewer steps in 15, more in 11,
+  the same in 6. A sign-flip test on the tasks gives p = 0.05 for all of them and 0.08 to 0.12 for
+  each suite: a direction, not proof.
+- **A step costs 8 to 20% more tokens** with the list. Fewer steps pay it back on the held-out and
+  hard suites (6% and 21% fewer tokens) and not on `tasks.toml` (34% more).
+- **Four pixels runs count as successes but did not end in "done"**: two hit the step limit, one
+  gave broken JSON, one lost the connection to Ollama (348 s, not the arm's fault). The work was
+  right when the check ran. With the list, all 96 ended in "done".
+- **Where it helped most:** `calculator-scientific`, 7 to 9 steps instead of 12 to 30, and
+  `textedit-plain-text`, 8 to 9 instead of 11 to 16.
+- **Where it cost:** `calculator`, 5 to 9 steps instead of 3 to 4. The prompt prefers `press` to
+  typing, so a sum is ten presses at five a step, where the pixels arm typed it in one action.
+- **15 of 52 `menu` actions failed,** nearly all on a title the model had not seen and guessed:
+  "Compress photos", "To Upper Case", File > Tags. The answer lists the titles at that level, at
+  most 30, which may cut off the one it needs.
+
+**What it does not say.** Nothing about Logic Pro, Blender or a second display, where the real
+desktop failed (section 47). Those are not in the VM, and these suites are Apple's own apps on a
+clean system.
+
+**Decision.** The list stays on by default: no success lost, and it saves steps where they are many.
+
+**Next.** In the prompt, typing before `press` for digits and text; in `menu`, straight and curly
+quotes taken as the same and the closest titles first in a miss. Then runs on a professional app.
+
 ## 72. Tasks and Claude's connection in the Windows app (2026-12-25)
 
 The second of four steps: tasks typed in the orb, the questions before a risky action, guide mode,

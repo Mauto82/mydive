@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn the_prompt_speaks_of_windows() {
-        let prompt = system_prompt(&WINDOWS, 1280, 800);
+        let prompt = system_prompt(&WINDOWS, 1280, 800, true);
         for word in [
             "Mac",
             "cmd",

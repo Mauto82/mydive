@@ -44,8 +44,16 @@ const ACTION_NAMES: [&str; 16] = [
     "zoom",
 ];
 
-pub fn schema(os: &Os) -> Value {
-    json!({
+/// The actions that name a control or a menu item instead of a place on the screenshot.
+const BY_NAME: [&str; 3] = ["press", "set_value", "menu"];
+
+/// What the reply must look like. Without `by_name` only the actions that go by pixels and keys.
+pub fn schema(os: &Os, by_name: bool) -> Value {
+    let names: Vec<&str> = ACTION_NAMES
+        .into_iter()
+        .filter(|n| by_name || !BY_NAME.contains(n))
+        .collect();
+    let mut schema = json!({
         "type": "object",
         "properties": {
             "observation": {"type": "string"},
@@ -54,7 +62,7 @@ pub fn schema(os: &Os) -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string", "enum": ACTION_NAMES},
+                        "name": {"type": "string", "enum": names},
                         "coordinate": {"type": "array", "items": {"type": "integer"}},
                         "start_coordinate": {"type": "array", "items": {"type": "integer"}},
                         "region": {"type": "array", "items": {"type": "integer"}},
@@ -74,10 +82,37 @@ pub fn schema(os: &Os) -> Value {
             "message": {"type": "string"}
         },
         "required": ["observation", "actions", "done", "message"]
-    })
+    });
+    if !by_name
+        && let Some(fields) = schema
+            .pointer_mut("/properties/actions/items/properties")
+            .and_then(Value::as_object_mut)
+    {
+        fields.remove("element");
+        fields.remove("path");
+    }
+    schema
 }
 
-pub fn system_prompt(os: &Os, width: u32, height: u32) -> String {
+const BY_NAME_ACTIONS: &str = r#"- {"name": "press", "element": "e101"} (presses a control of the Controls list: a button, checkbox, tab, row)
+- {"name": "set_value", "element": "e105", "text": "new value"} (fills a text field or moves a slider of the list and confirms it, as Return would)
+- {"name": "menu", "path": ["Format", "Font", "Bold"]} (chooses an item of the front app's menu bar; the Menus line names the menus)
+"#;
+
+const BY_NAME_RULE: &str = "\
+When the screenshot comes with a Controls list, prefer press, set_value and menu to clicking and
+typing: they cannot miss. Its numbers hold for that screenshot only. Click for what the list lacks
+(drawings on a canvas, web pages), using the positions it gives where they help.
+";
+
+/// The rules, the reply's form and the actions. Without `by_name` (a run without the controls
+/// list) press, set_value and menu are left out: the prompt from before they existed.
+pub fn system_prompt(os: &Os, width: u32, height: u32, by_name: bool) -> String {
+    let (by_name_actions, by_name_rule) = if by_name {
+        (BY_NAME_ACTIONS, BY_NAME_RULE)
+    } else {
+        ("", "")
+    };
     format!(
         r#"{rules}
 You see one screenshot per turn and answer ONLY with JSON:
@@ -86,10 +121,7 @@ You see one screenshot per turn and answer ONLY with JSON:
   "message": "<when done: the answer or a one-sentence summary; else empty>"}}
 
 Actions (only these fields):
-- {{"name": "press", "element": "e101"}} (presses a control of the Controls list: a button, checkbox, tab, row)
-- {{"name": "set_value", "element": "e105", "text": "new value"}} (fills a text field or moves a slider of the list and confirms it, as Return would)
-- {{"name": "menu", "path": ["Format", "Font", "Bold"]}} (chooses an item of the front app's menu bar; the Menus line names the menus)
-- {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
+{by_name_actions}- {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
 - {{"name": "open_settings", "pane": "{pane}"}} (opens that {settings} pane; panes: {panes})
 - {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
 - {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
@@ -101,10 +133,7 @@ Actions (only these fields):
 - {{"name": "zoom", "region": [x0, y0, x1, y1]}} (returns a close-up of that area next turn)
 Coordinates are pixels of the screenshot: x from 0 to {}, y from 0 to {}.
 After your actions run you get a new screenshot. Click the center of the element you target.
-When the screenshot comes with a Controls list, prefer press, set_value and menu to clicking and
-typing: they cannot miss. Its numbers hold for that screenshot only. Click for what the list lacks
-(drawings on a canvas, web pages), using the positions it gives where they help.
-"#,
+{by_name_rule}"#,
         width - 1,
         height - 1,
         rules = common_rules(os),
@@ -152,6 +181,8 @@ pub struct JsonAgent<T: Transport> {
     messages: Vec<Msg>,
     /// The reply's schema, set by start: it lists the system's settings panes.
     schema: Value,
+    /// Whether press, set_value and menu are on offer, set by start from the first screenshot.
+    by_name: bool,
     next_id: u32,
 }
 
@@ -161,6 +192,7 @@ impl<T: Transport> JsonAgent<T> {
             transport,
             messages: Vec::new(),
             schema: Value::Null,
+            by_name: true,
             next_id: 0,
         }
     }
@@ -176,10 +208,11 @@ impl<T: Transport> JsonAgent<T> {
         instructions: Option<&str>,
         shot: &Shot,
     ) -> Result<Decision> {
-        self.schema = schema(os);
+        self.by_name = shot.by_name;
+        self.schema = schema(os, self.by_name);
         self.messages = vec![Msg {
             role: Role::System,
-            text: system_prompt(os, shot.width, shot.height),
+            text: system_prompt(os, shot.width, shot.height, self.by_name),
             image: None,
             controls_at: None,
         }];
@@ -261,18 +294,27 @@ impl<T: Transport> JsonAgent<T> {
             return Ok(d);
         }
         match parse_reply(&reply.content, &mut self.next_id) {
-            Ok(parsed) => Ok(Decision {
-                actions: parsed.actions,
-                done: parsed.done,
-                message: parsed.message,
-                notice: None,
-                model_ms,
-                usage: reply.usage,
-                stop: Stop::Normal,
-                retries: 0,
-                timing: reply.timing,
-                cost_usd: reply.cost_usd,
-            }),
+            Ok(mut parsed) => {
+                if !self.by_name {
+                    // Not every vendor holds the model to the schema.
+                    parsed
+                        .actions
+                        .iter_mut()
+                        .for_each(|a| refuse_by_name(&mut a.action));
+                }
+                Ok(Decision {
+                    actions: parsed.actions,
+                    done: parsed.done,
+                    message: parsed.message,
+                    notice: None,
+                    model_ms,
+                    usage: reply.usage,
+                    stop: Stop::Normal,
+                    retries: 0,
+                    timing: reply.timing,
+                    cost_usd: reply.cost_usd,
+                })
+            }
             Err(error) if attempt < JSON_RETRIES => {
                 if attempt == 0 {
                     // First retry: show the model its mistake (the bad reply stays in the history).
@@ -389,6 +431,19 @@ pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Pars
         actions,
         message,
     })
+}
+
+/// In a run without the controls list, an action by name is one the model was never offered.
+fn refuse_by_name(action: &mut Action) {
+    let name = match action {
+        Action::Press { .. } => "press",
+        Action::SetValue { .. } => "set_value",
+        Action::Menu { .. } => "menu",
+        _ => return,
+    };
+    *action = Action::Invalid {
+        reason: format!("unknown action {name:?}"),
+    };
 }
 
 /// A control's number as models write it: "e101", "101" or 101.
@@ -558,18 +613,18 @@ mod tests {
             }
         );
         assert!(matches!(p.actions[1].action, Action::Invalid { .. }));
-        let prompt = system_prompt(&TEST_OS, 1280, 800);
+        let prompt = system_prompt(&TEST_OS, 1280, 800, true);
         assert!(prompt.contains("open_settings"));
         assert!(prompt.contains("opens that Settings pane; panes: display, sound)"));
-        let panes = &schema(&TEST_OS)["properties"]["actions"]["items"]["properties"]["pane"];
+        let panes = &schema(&TEST_OS, true)["properties"]["actions"]["items"]["properties"]["pane"];
         assert_eq!(panes["enum"], json!(["display", "sound"]));
     }
 
     #[test]
     fn another_system_gets_no_word_of_the_mac() {
         let texts = [
-            system_prompt(&TEST_OS, 1280, 800),
-            schema(&TEST_OS).to_string(),
+            system_prompt(&TEST_OS, 1280, 800, true),
+            schema(&TEST_OS, true).to_string(),
             crate::prompts::guide_task(&TEST_OS, "the task", "English"),
         ];
         for t in &texts {
@@ -703,6 +758,7 @@ mod tests {
             height: 50,
             capture_ms: 0.0,
             note: None,
+            by_name: true,
             controls: None,
         }
     }
@@ -787,6 +843,40 @@ mod tests {
     }
 
     #[test]
+    fn without_the_controls_list_nothing_goes_by_name() {
+        let prompt = system_prompt(&TEST_OS, 1280, 800, false);
+        let schema_text = schema(&TEST_OS, false).to_string();
+        for gone in BY_NAME {
+            let quoted = format!("\"{gone}\"");
+            assert!(!prompt.contains(&quoted), "{gone} in the prompt");
+            assert!(!schema_text.contains(&quoted), "{gone} in the schema");
+        }
+        assert!(!prompt.contains("Controls list"), "{prompt}");
+        assert!(!schema_text.contains("\"element\"") && !schema_text.contains("\"path\""));
+        assert!(prompt.contains("\"name\": \"open_app\"") && schema_text.contains("left_click"));
+
+        // A model that names a control anyway is told, and nothing is pressed.
+        let reply = r#"{"observation":"","actions":[{"name":"menu","path":["File","Save"]},
+            {"name":"press","element":"e101"},{"name":"set_value","element":"e101","text":"x"},
+            {"name":"key","text":"cmd+s"}],"done":false,"message":""}"#;
+        for by_name in [false, true] {
+            let mut agent = JsonAgent::new(Scripted {
+                replies: vec![reply],
+                temps: vec![],
+            });
+            let first = Shot { by_name, ..shot() };
+            let d = agent.start(&TEST_OS, "task", None, &first).unwrap();
+            let refused = d
+                .actions
+                .iter()
+                .filter(|a| matches!(&a.action, Action::Invalid { reason } if reason.contains("unknown action")))
+                .count();
+            assert_eq!(refused, if by_name { 0 } else { 3 });
+            assert!(matches!(d.actions[3].action, Action::Key { .. }));
+        }
+    }
+
+    #[test]
     fn press_set_value_and_menu_parse_as_models_write_them() {
         let p = parse(
             r#"{"observation":"","actions":[{"name":"press","element":"e101"},
@@ -828,7 +918,9 @@ mod tests {
             "{:?}",
             p.actions
         );
-        assert!(system_prompt(&TEST_OS, 1280, 800).contains("prefer press, set_value and menu"));
+        assert!(
+            system_prompt(&TEST_OS, 1280, 800, true).contains("prefer press, set_value and menu")
+        );
     }
 
     #[test]
@@ -840,6 +932,7 @@ mod tests {
             height: 10,
             capture_ms: 0.0,
             note: None,
+            by_name: true,
             controls: None,
         };
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];

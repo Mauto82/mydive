@@ -65,7 +65,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
 | `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), guide mode, voice, settings and history from the menu bar icon |
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
-| `docs/` | User guide, experiment log, feasibility analysis (Italian) |
+| `docs/` | User guide, experiment log, [how controls are acted on by name](docs/acting-by-name.md), feasibility analysis (Italian) |
 
 ## Download
 
