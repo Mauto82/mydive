@@ -86,9 +86,7 @@ pub enum Link {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    crate::system::home().unwrap_or_default()
 }
 
 pub fn detect(ollama_host: &str, me: &Path) -> Drivers {

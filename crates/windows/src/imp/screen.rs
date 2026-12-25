@@ -30,12 +30,12 @@ pub fn size() -> Result<(f64, f64)> {
 }
 
 unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
-    // SAFETY: list is the Vec that displays passed, alive for the whole enumeration.
+    // SAFETY: list is the Vec that monitors passed, alive for the whole enumeration.
     unsafe { (*(list.0 as *mut Vec<HMONITOR>)).push(m) };
     true.into()
 }
 
-pub fn displays() -> Vec<Display> {
+pub fn monitors() -> Vec<HMONITOR> {
     let mut monitors: Vec<HMONITOR> = Vec::new();
     let _ = unsafe {
         EnumDisplayMonitors(
@@ -45,8 +45,12 @@ pub fn displays() -> Vec<Display> {
             LPARAM(&raw mut monitors as isize),
         )
     };
+    monitors
+}
+
+pub fn displays() -> Vec<Display> {
     let mut out = Vec::new();
-    for m in monitors {
+    for m in monitors() {
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()

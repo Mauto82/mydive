@@ -7,7 +7,6 @@
 //! the first connection from each program asks the user, naming the app behind it.
 
 use std::collections::HashSet;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,14 +14,14 @@ use std::time::{Duration, Instant};
 
 use mydive_core::executor::{ConfirmMode, Confirmer, ExecutorOptions, TakeoverMode};
 use mydive_core::{Notice, Platform};
-use mydive_macos::{MacPlatform, ancestors, apps_in, exe_of};
 use mydive_mcp::{Config, MydiveServer};
 use tauri::{AppHandle, Manager};
-use tokio::net::{UnixListener, UnixStream};
 
 use mydive_store::{Keychain, Settings, allowed_clients, save_allowed_clients};
 
 use crate::questions::HudConfirmer;
+use crate::system::{Desktop, Pid, ancestors, apps_in, exe_of};
+use crate::wire::{self, Stream};
 use crate::{AppState, notices};
 
 /// The socket's path, the same for the app and the relay: next to the settings database.
@@ -115,22 +114,19 @@ pub fn listen(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         // Another copy of this app keeps the socket; anything else squatting on it is replaced
         // (relays check who answers anyway, see relay.rs reach_app).
-        if let Ok(s) = UnixStream::connect(&path).await
+        if let Ok(s) = wire::connect(&path).await
             && peer_exe(&s).is_some_and(|e| e == me())
         {
             eprintln!("myDive: another myDive serves {}", path.display());
             return;
         }
-        let _ = std::fs::remove_file(&path);
-        let listener = match UnixListener::bind(&path) {
+        let listener = match wire::bind(&path) {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("myDive: cannot listen on {}: {e}", path.display());
                 return;
             }
         };
-        // Only this user: other accounts on the Mac cannot even connect.
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         while let Ok((stream, _)) = listener.accept().await {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -144,12 +140,12 @@ pub fn listen(app: AppHandle) {
 
 /// This process's executable, as the kernel names it (exe_of), so it compares with peers.
 pub fn me() -> String {
-    exe_of(std::process::id() as i32).unwrap_or_default()
+    exe_of(std::process::id() as Pid).unwrap_or_default()
 }
 
 /// The executable of the process at the other end of a connection, from the kernel.
-pub fn peer_exe(s: &UnixStream) -> Option<String> {
-    exe_of(s.peer_cred().ok()?.pid()?)
+pub fn peer_exe(s: &Stream) -> Option<String> {
+    exe_of(wire::peer(s)?)
 }
 
 /// How an MCP server works for Claude: the user's screen settings, the CLI's safety defaults.
@@ -169,11 +165,8 @@ pub fn config(settings: &Settings) -> Config {
     }
 }
 
-async fn serve(app: AppHandle, stream: UnixStream) -> anyhow::Result<()> {
-    let pid = stream
-        .peer_cred()?
-        .pid()
-        .ok_or_else(|| anyhow::anyhow!("no peer pid"))?;
+async fn serve(app: AppHandle, stream: Stream) -> anyhow::Result<()> {
+    let pid = wire::peer(&stream).ok_or_else(|| anyhow::anyhow!("no peer pid"))?;
     let me = me();
     let client = tokio::task::spawn_blocking(move || Client::from_chain(&ancestors(pid), &me))
         .await?
@@ -187,7 +180,7 @@ async fn serve(app: AppHandle, stream: UnixStream) -> anyhow::Result<()> {
     let state = app.state::<AppState>();
     let settings = state.settings()?;
     let platform: Arc<dyn Platform> = Arc::new(
-        MacPlatform::new()
+        Desktop::new()
             .hiding(&settings.hidden_apps)
             .with_hosts(&client.hosts),
     );
@@ -205,7 +198,7 @@ async fn serve(app: AppHandle, stream: UnixStream) -> anyhow::Result<()> {
         }
         live.push((id, client.key.clone(), server.clone()));
     }
-    let (read, write) = stream.into_split();
+    let (read, write) = wire::split(stream);
     let out = server.serve_io(read, write).await;
     clients.live.lock().unwrap().retain(|(i, _, _)| *i != id);
     out

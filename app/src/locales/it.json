@@ -253,6 +253,7 @@
   "notice.claude_config_json": "{path} non è un JSON valido, lo lascio com'è: {detail}",
   "notice.claude_config_shape": "{path} non ha la forma della configurazione di Claude, lo lascio com'è",
   "notice.client_asks": "{name} ({path}) vuole usare questo Mac attraverso myDive: vedere lo schermo e usare mouse e tastiera, con le regole di sicurezza di myDive. Tutto ciò che parte da {name} conta come {name}.\n\nLo consenti da ora in poi?",
+  "notice.voice_not_here": "la voce non è ancora disponibile su Windows",
   "notice.voice_macos": "la voce richiede macOS {version} o successivo",
   "notice.voice_helper_missing": "nell'app manca l'aiutante della voce (mydive-listen)",
   "notice.voice_failed": "non riesco ad ascoltare: {detail}",

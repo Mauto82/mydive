@@ -21,6 +21,7 @@ mydive_core::notices! {
     CLIENT_ASKS = "client_asks",
         "{name} ({path}) wants to use this Mac through myDive: see the screen and use the mouse and keyboard, with myDive's safety rules. Everything started from {name} counts as {name}.\n\nAllow it from now on?";
     VOICE_MACOS = "voice_macos", "voice needs macOS {version} or later";
+    VOICE_NOT_HERE = "voice_not_here", "voice is not available on Windows yet";
     VOICE_HELPER_MISSING = "voice_helper_missing",
         "the voice helper (mydive-listen) is missing from the app";
     VOICE_FAILED = "voice_failed", "could not listen: {detail}";
@@ -96,14 +97,19 @@ mod tests {
 
     /// The language files, by language: en.json has no notices, their English is in Rust.
     fn languages() -> BTreeMap<String, BTreeMap<String, String>> {
-        std::fs::read_dir(src("src/locales"))
+        language_files("src/locales")
+    }
+
+    fn language_files(dir: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+        std::fs::read_dir(src(dir))
             .unwrap()
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().into_string().ok()?;
+                let lang = name.strip_suffix(".json")?.to_string();
                 let text = std::fs::read_to_string(e.path()).unwrap();
                 let words = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
-                Some((name.strip_suffix(".json")?.to_string(), words))
+                Some((lang, words))
             })
             .collect()
     }
@@ -161,6 +167,49 @@ mod tests {
                     set(names(text)),
                     "{key} in {lang}.json"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn on_windows_no_words_name_the_mac() {
+        // Of the voice, which is not there yet.
+        let voice = ["voice_macos", "audio_stuck", "speech_language"];
+        let windows = language_files("src/locales/windows");
+        let languages = languages();
+        assert!(windows.keys().eq(languages.keys()));
+        for (lang, mut words) in languages {
+            if lang == "en" {
+                let kinds = every_kind();
+                words.extend(
+                    kinds
+                        .iter()
+                        .map(|k| (format!("{PREFIX}{}", k.code), k.en.to_string())),
+                );
+            }
+            for (key, text) in &windows[&lang] {
+                let base = words
+                    .insert(key.clone(), text.clone())
+                    .unwrap_or_else(|| panic!("{key} in windows/{lang}.json is no word"));
+                assert_eq!(set(names(text)), set(names(&base)), "{key} in {lang}");
+            }
+            for (key, text) in &words {
+                let code = key.strip_prefix(PREFIX).unwrap_or("");
+                if voice.iter().any(|v| code.starts_with(v)) {
+                    continue;
+                }
+                for mac in [
+                    "Mac",
+                    "⌘",
+                    "⌥",
+                    "⎋",
+                    "Finder",
+                    "Keychain",
+                    "Portachiavi",
+                    "Dock",
+                ] {
+                    assert!(!text.contains(mac), "{key} in {lang} says {mac}: {text}");
+                }
             }
         }
     }

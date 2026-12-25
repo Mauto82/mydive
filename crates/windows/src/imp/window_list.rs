@@ -147,6 +147,16 @@ pub fn front_window() -> Option<HWND> {
         .find(|h| !is_shell(*h) && style(*h) & WS_EX_TOPMOST.0 == 0 && !title(*h).is_empty())
 }
 
+/// The first normal window that is not of process `pid`.
+pub fn front_app_window(pid: u32) -> Option<HWND> {
+    on_screen().into_iter().find(|h| {
+        pid_of(*h) != pid
+            && !is_shell(*h)
+            && style(*h) & WS_EX_TOPMOST.0 == 0
+            && !title(*h).is_empty()
+    })
+}
+
 pub fn window_at(x: f64, y: f64) -> Option<HWND> {
     let at = POINT {
         x: x.round() as i32,

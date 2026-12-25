@@ -2308,6 +2308,37 @@ each system):
 **Known gaps:** a scaled display, several displays, Windows in Italian, a real user's machine with
 its own apps and notifications; a confirmation answered yes by a person; the lost character above.
 
+## 70. The app opens on Windows (2026-12-25)
+
+The first of four steps for the app on Windows: the orb, the settings, the tray icon and the kill
+switch. Tasks, Claude's connection, an installer and the voice come after. What the two systems do
+each in its way is now in two files of the app (`system.rs`, `wire.rs`); the rest does not ask
+where it runs.
+
+**One check, on GitHub's Windows Server 2025 (x64) and Windows 11 (ARM)**, with real mouse and key
+events: the settings open the first time, closing them leaves the orb, clicks go through the empty
+part of the orb's window and land on the orb, a task can be typed in it ("@" and "%" included),
+Ctrl+Alt+Esc is taken, the orb is dragged, a second start shows the first one's settings and ends,
+three restarts find the orb where it was left. It passes on both, in 30 and 33 s.
+
+**What it found that compiling for Windows from the Mac did not:**
+
+- On one of the two machines the app ended before showing anything. On Windows a page already asks
+  for the settings while the next window is being made, before the app's setup has run. The state
+  is now ready before any window.
+- After a restart the orb was drawn at the wrong end of its window, 390 points from where it had
+  been left. The check passed all the same: it compared the window's place, which was right. The
+  picture showed it. Two fixes made by reasoning (listen before asking; tell no default before the
+  orb is placed) left it wrong, and the check, which now clicked on the orb, passed again after
+  the first: the app knows where the orb should be even when the page draws it elsewhere. So the
+  check now looks at the pixels, and a version that logged both sides gave the cause in one run:
+  the page was listening, the app sent the side with no error, and an event sent while the app
+  starts never arrives (6 starts of 6; later ones do). The page now asks until it is answered.
+
+**The Mac stays as it was**, checked in a disposable VM with the built app: settings, typing in the
+orb, dragging it to the exact point, a restart, and a program connecting through the app (the
+question, the yes, 15 tools). No text the model reads changed, so the suites were not run again.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

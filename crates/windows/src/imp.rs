@@ -21,15 +21,23 @@ mod kept_out;
 mod keyboard;
 mod menus;
 mod mouse;
+mod overlay;
 mod permissions;
 mod processes;
 mod screen;
 mod shell_items;
+mod system;
 mod uia;
 mod window_list;
 
 pub use dialog::DialogConfirmer;
+pub use overlay::{
+    center_window_at, cursor_in_window, drag_window, float_everywhere, give_keys_to_front_app,
+    left_mouse_down, let_clicks_through, orb_place, place_window, point_in_window,
+};
 pub use permissions::{Permissions, permissions};
+pub use processes::{ancestors, apps_in, exe_of};
+pub use system::{only_one, preferred_language};
 
 use kept_out::KeptOut;
 
@@ -57,6 +65,12 @@ impl WindowsPlatform {
     /// "Slack.exe" or a path.
     pub fn hiding(mut self, apps: &[String]) -> Self {
         self.kept_out.hide(apps);
+        self
+    }
+
+    /// Also treat these programs as running myDive: those behind a client of the app.
+    pub fn with_hosts(self, extra: &[String]) -> Self {
+        self.kept_out.add_hosts(extra);
         self
     }
 }

@@ -14,7 +14,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 mydive-core.workspace = true
-mydive-macos.workspace = true
 mydive-store.workspace = true
 mydive-mcp.workspace = true
 tokio = { workspace = true, features = ["net", "time", "io-util"] }
@@ -23,3 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mydive-macos.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+mydive-windows.workspace = true
