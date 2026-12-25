@@ -199,11 +199,21 @@ fn the_app_opens_and_its_orb_works() {
     picture(&desk, "second-start");
     drop(app);
 
-    // After a restart the orb is where it was left, and the settings stay closed.
-    let app = start();
-    let orb = wait("orb after a restart", || app.shown(ORB));
-    wait("the same place", || (rect(orb) == left_at).then_some(()));
-    sleep(Duration::from_secs(3));
-    assert!(app.shown(SETTINGS).is_none());
-    picture(&desk, "restarted");
+    // After a restart the orb is where it was left, drawn at the end of its window it was dragged
+    // with (the left one, on this half of the display), and the settings stay closed.
+    desk.mouse_move(empty.0 as f64, empty.1 as f64).unwrap();
+    for n in 1..=3 {
+        let app = start();
+        let orb = wait("orb after a restart", || app.shown(ORB));
+        wait("the same place", || (rect(orb) == left_at).then_some(()));
+        sleep(Duration::from_secs(3));
+        assert!(app.shown(SETTINGS).is_none());
+        picture(&desk, &format!("restarted-{n}"));
+        let at = (left_at.left + 44, left_at.bottom - 44);
+        desk.mouse_move(at.0 as f64, at.1 as f64).unwrap();
+        wait("clicks on the orb, there", || {
+            (under(at.0, at.1) == orb).then_some(())
+        });
+        desk.mouse_move(empty.0 as f64, empty.1 as f64).unwrap();
+    }
 }

@@ -143,8 +143,9 @@ function side(s: HudSide) {
   b.toggle("open-down", !s.up);
   if (!was) fit();
 }
-onHudSide(side);
-api.hudSide().then(side);
+// Asked only once the changes are heard: placed between the two, the orb would stay drawn at the
+// wrong end of its window.
+onHudSide(side).then(() => api.hudSide().then(side));
 // A cloud or bubble that appears, goes or changes size (longer text, the font loading).
 const resized = new ResizeObserver(() => fit());
 talking.forEach((el) => resized.observe(el));
