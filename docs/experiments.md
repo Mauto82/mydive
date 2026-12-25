@@ -2408,6 +2408,10 @@ dragging it, a restart; a program connecting through the app (the question, the 
 the relay on its own with the app closed. No text the model reads changed, so the suites were not
 run again.
 
+**Windows stops here for now** (2026-12-26). Nobody on the project has a Windows PC or a licence for
+one, so the app cannot be used by hand. The last two steps, an installer and the voice, wait until
+somebody can. The automated tests stay.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
