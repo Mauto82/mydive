@@ -184,8 +184,8 @@ fn place(app: &AppHandle) {
     });
 }
 
-/// The HUD's side now, for the HUD when it loads; none before the orb is placed, which tells it
-/// ("hud-side"). A side given then would be a guess, and its answer can arrive after the right one.
+/// The HUD's side now, for the HUD when it loads; none before the orb is placed, and it asks
+/// again: a side given then would be a guess, and it would keep it.
 #[tauri::command]
 pub fn hud_side(state: State<AppState>) -> Option<HudSide> {
     *state.hud.side.lock().unwrap()
