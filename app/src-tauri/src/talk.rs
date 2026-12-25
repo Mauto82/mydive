@@ -4,11 +4,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mydive_macos::OptionKey;
 use mydive_store::{Settings, Voice};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
+use crate::system::OptionKey;
 use crate::voice::{self, Host};
 use crate::{AppState, CmdResult, err, notices, tasks};
 

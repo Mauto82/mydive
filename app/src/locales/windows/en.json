@@ -1,0 +1,21 @@
+{
+  "orb.stopHint": " · click to stop (Ctrl+Alt+Esc)",
+  "idle.hold": "click and say what to do, click again to run it",
+  "set.usingText": "Click the orb and type a task. Ctrl+Alt+Esc stops a running task; moving the mouse pauses it.",
+  "set.languageAuto": "Like Windows",
+  "set.keyPlaceholder": "stored in the Windows Credential Manager",
+  "set.keySaved": "Saved in the Credential Manager",
+  "set.keychainWait": "Waiting for the Windows Credential Manager.",
+  "set.driver": "Who uses the PC",
+  "set.found": "Found on this PC",
+  "set.claudeHow": "Give the task in Claude Code or the Claude app: Claude looks at the screen and uses the mouse and keyboard through myDive, with myDive's permissions and safety rules (Ctrl+Alt+Esc and moving the mouse stop it). The first time a program connects, the orb asks whether to allow it.",
+  "set.clients": "Allowed to use the PC",
+  "set.voiceHold": "Click the orb",
+  "set.voiceFoot": "Voice is not available on Windows yet.",
+  "set.micGainWhy": "for myDive only: the PC's input volume stays as it is",
+  "set.displaysMain": "Only the main one",
+  "set.logsWhy": "on this PC, for debugging",
+  "set.profileFoot": "A profile is a text file: export it to carry it to another PC or to hand it to colleagues. It holds no keys or passwords. It is advice, not a lock: the model follows a profile, it is not bound by it.",
+  "notice.resume_killed": "myDive stopped because you pressed Ctrl+Alt+Esc.\n\nLet it continue using the mouse and keyboard?",
+  "notice.client_asks": "{name} ({path}) wants to use this PC through myDive: see the screen and use the mouse and keyboard, with myDive's safety rules. Everything started from {name} counts as {name}.\n\nAllow it from now on?"
+}

@@ -1,0 +1,7 @@
+purpose: "myDive's own windows over the desktop: the orb's, placed, dragged and read back, and guide mode's ring"
+
+tensions:
+  - "The calls and their meaning are those of crates/macos overlay.rs, in points; here a point is as many pixels as the display's scale says, and the display is the one that holds the window's middle. The geometry is in ../orb.rs, tested on any system"
+  - "place_window sets the tool window style each time: showing the window makes Tauri write its styles anew. A tool window is not on the taskbar nor in alt+tab, and shows on every virtual desktop"
+  - "A window that moves to a display of another scale is resized by the toolkit as it lands: it is put there twice"
+  - "Topmost is asked at each placing, every 2 s: another topmost window that came later would cover the orb"

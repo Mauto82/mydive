@@ -4,7 +4,7 @@ use mydive_core::Notice;
 use mydive_store::profiles::{Profile, ProfileEntry, Profiles};
 use tauri::State;
 
-use crate::{AppState, CmdResult, err};
+use crate::{AppState, CmdResult, err, system};
 
 fn profiles() -> CmdResult<Profiles> {
     Profiles::app().ok_or_else(|| Notice::raw("no app data folder"))
@@ -45,15 +45,12 @@ pub fn import_profile(text: String, name: String) -> CmdResult<String> {
     profiles()?.import(&text, &name).map_err(err)
 }
 
-/// Writes the profile to Downloads and shows it in Finder.
+/// Writes the profile to Downloads and shows it in Finder or File Explorer.
 #[tauri::command]
 pub fn export_profile(file: String) -> CmdResult<String> {
-    let home = std::env::var_os("HOME").ok_or_else(|| Notice::raw("no home folder"))?;
-    let downloads = std::path::PathBuf::from(home).join("Downloads");
+    let home = system::home().ok_or_else(|| Notice::raw("no home folder"))?;
+    let downloads = home.join("Downloads");
     let path = profiles()?.export(&file, &downloads).map_err(err)?;
-    let _ = std::process::Command::new("open")
-        .arg("-R")
-        .arg(&path)
-        .status();
+    system::reveal(&path);
     Ok(path.display().to_string())
 }

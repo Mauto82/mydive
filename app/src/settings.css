@@ -15,7 +15,7 @@
   --on: #34c759;
   --bad: #ff3b30;
   --hover: rgba(0, 0, 0, 0.05);
-  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 @media (prefers-color-scheme: dark) {
@@ -34,6 +34,10 @@
     --hover: rgba(255, 255, 255, 0.06);
   }
 }
+
+/* Windows draws its own title bar over the page, asks for no permission and has no voice yet. */
+.windows .sidebar .drag { height: 12px; }
+.windows #perms, .windows .pane-link[data-pane="voice"] { display: none; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }

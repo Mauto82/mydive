@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::language::ui_lang;
 use crate::tray::Tray;
-use crate::{AppState, CmdResult, err, talk};
+use crate::{AppState, CmdResult, err, system, talk};
 
 #[tauri::command]
 pub fn get_settings(state: State<AppState>) -> CmdResult<Settings> {
@@ -38,7 +38,7 @@ pub struct Permissions {
 
 #[tauri::command]
 pub fn permissions() -> Permissions {
-    let p = mydive_macos::permissions();
+    let p = system::permissions();
     Permissions {
         accessibility: p.accessibility,
         screen_recording: p.screen_recording,
@@ -47,7 +47,7 @@ pub fn permissions() -> Permissions {
 
 #[tauri::command]
 pub fn request_screen_capture() -> bool {
-    mydive_macos::request_screen_capture()
+    system::request_screen_capture()
 }
 
 /// Opens the Privacy & Security pane where the user grants a permission.

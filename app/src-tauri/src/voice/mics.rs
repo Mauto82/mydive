@@ -7,7 +7,7 @@ use mydive_core::Notice;
 use serde::Serialize;
 
 use super::log::Log;
-use crate::notices;
+use crate::{notices, system};
 
 /// An input the system has.
 #[derive(Debug, Clone, Serialize)]
@@ -28,7 +28,7 @@ pub const LIST_LIMIT: Duration = Duration::from_secs(10);
 pub fn list_mics(mut log: Log) -> Result<Vec<Mic>, Notice> {
     static LISTING: AtomicBool = AtomicBool::new(false);
     let started = Instant::now();
-    let found = within(LIST_LIMIT, &LISTING, mydive_macos::audio_inputs);
+    let found = within(LIST_LIMIT, &LISTING, system::audio_inputs);
     let took = started.elapsed().as_millis();
     match &found {
         Some(mics) => log.say(&format!("microphones listed: {} in {took} ms", mics.len())),
