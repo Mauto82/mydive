@@ -144,8 +144,8 @@ function side(s: HudSide) {
   if (!was) fit();
 }
 // Asked only once the changes are heard: placed between the two, the orb would stay drawn at the
-// wrong end of its window.
-onHudSide(side).then(() => api.hudSide().then(side));
+// wrong end of its window. No answer: it is not placed yet, and will say so.
+onHudSide(side).then(() => api.hudSide().then((s) => s && side(s)));
 // A cloud or bubble that appears, goes or changes size (longer text, the font loading).
 const resized = new ResizeObserver(() => fit());
 talking.forEach((el) => resized.observe(el));

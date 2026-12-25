@@ -148,7 +148,7 @@ export const api = {
   voiceCancel: () => invoke<void>("voice_cancel"),
   voiceDrop: () => invoke<void>("voice_drop"),
   hudDrag: () => invoke<void>("hud_drag"),
-  hudSide: () => invoke<HudSide>("hud_side"),
+  hudSide: () => invoke<HudSide | null>("hud_side"),
   hudShows: (rects: [number, number, number, number][], focus = false) =>
     invoke<void>("hud_shows", { rects, focus }),
   listMics: () => invoke<Mic[]>("list_mics"),

@@ -2328,8 +2328,11 @@ a restart finds the orb where it was left. It passes on both, in 20 and 26 s.
   is now ready before any window.
 - After a restart the orb was drawn at the wrong end of its window, 390 points from where it had
   been left. The check passed all the same: it compared the window's place, which was right. The
-  picture showed it. The page asked which way to open before it was listening for the answer to
-  change; it now listens first, and the check clicks on the orb after each of three restarts.
+  picture showed it. A first fix (the page listens before it asks which way to open) was not
+  enough: wrong in 5 restarts of 6, and the check, which now clicked on the orb, passed again,
+  because the app knows where the orb should be even when the page draws it elsewhere. The page
+  was being told a default before the orb was placed, and that answer could arrive after the
+  right one. Now it is told nothing until then, and the check looks at the pixels.
 
 **The Mac stays as it was**, checked in a disposable VM with the built app: settings, typing in the
 orb, dragging it to the exact point, a restart, and a program connecting through the app (the

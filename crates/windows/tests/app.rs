@@ -95,6 +95,28 @@ fn under(x: i32, y: i32) -> HWND {
     unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }
 }
 
+/// Whether the orb is drawn around this point: its dark violet, beside the drawing in its middle.
+/// Clicks do not tell: the app knows the right place even when the page draws it elsewhere.
+fn orb_drawn(desk: &WindowsPlatform, x: i32, y: i32) -> bool {
+    let img = desk.capture().unwrap();
+    let violet = |(dx, dy): &(i32, i32)| {
+        let p = img.get_pixel((x + dx) as u32, (y + dy) as u32).0;
+        (20..65).contains(&p[0])
+            && (20..60).contains(&p[1])
+            && (45..100).contains(&p[2])
+            && p[2] > p[0] + 15
+    };
+    let around = [
+        (0, -18),
+        (0, 18),
+        (-14, -14),
+        (14, -14),
+        (-14, 14),
+        (14, 14),
+    ];
+    around.iter().filter(|d| violet(d)).count() >= 4
+}
+
 fn picture(desk: &WindowsPlatform, name: &str) {
     sleep(Duration::from_millis(700));
     let dir = PathBuf::from(std::env::var("MYDIVE_DESKTOP_TEST").unwrap());
@@ -197,10 +219,20 @@ fn the_app_opens_and_its_orb_works() {
     assert!(ended.success());
     wait("settings again", || app.shown(SETTINGS));
     picture(&desk, "second-start");
+    let at = (left_at.left + 44, left_at.bottom - 44);
+    assert!(
+        orb_drawn(&desk, at.0, at.1),
+        "not drawn where it was let go"
+    );
     drop(app);
+    sleep(Duration::from_secs(1));
 
-    // After a restart the orb is where it was left, drawn at the end of its window it was dragged
-    // with (the left one, on this half of the display), and the settings stay closed.
+    // After a restart the orb is drawn where it was left, at the left end of its window (it opens
+    // toward the middle of the display), and the settings stay closed.
+    assert!(
+        !orb_drawn(&desk, at.0, at.1),
+        "the orb's colours without the orb"
+    );
     desk.mouse_move(empty.0 as f64, empty.1 as f64).unwrap();
     for n in 1..=3 {
         let app = start();
@@ -209,7 +241,7 @@ fn the_app_opens_and_its_orb_works() {
         sleep(Duration::from_secs(3));
         assert!(app.shown(SETTINGS).is_none());
         picture(&desk, &format!("restarted-{n}"));
-        let at = (left_at.left + 44, left_at.bottom - 44);
+        assert!(orb_drawn(&desk, at.0, at.1), "drawn elsewhere, restart {n}");
         desk.mouse_move(at.0 as f64, at.1 as f64).unwrap();
         wait("clicks on the orb, there", || {
             (under(at.0, at.1) == orb).then_some(())

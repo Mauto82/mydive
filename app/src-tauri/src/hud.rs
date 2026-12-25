@@ -24,7 +24,8 @@ pub struct Hud {
     /// Where the orb sits (the user can drag it), and whether a drag is going on.
     at: Mutex<HudPosition>,
     dragging: AtomicBool,
-    side: Mutex<HudSide>,
+    /// None until the orb is first placed.
+    side: Mutex<Option<HudSide>>,
     /// What the page shows (hud_shows), and whether actions are running (only the orb takes
     /// clicks then).
     rects: Mutex<Vec<[f64; 4]>>,
@@ -45,14 +46,17 @@ impl Hud {
         Self {
             at: Mutex::new(at),
             dragging: AtomicBool::new(false),
-            side: Mutex::new(HudSide {
-                left: true,
-                up: true,
-            }),
+            side: Mutex::new(None),
             rects: Mutex::new(Vec::new()),
             acting: AtomicBool::new(false),
             takes_clicks: AtomicBool::new(true),
         }
+    }
+
+    /// (left, up); before the orb is placed, as the page is drawn at first.
+    fn way(&self) -> (bool, bool) {
+        let side = *self.side.lock().unwrap();
+        side.map_or((true, true), |s| (s.left, s.up))
     }
 
     /// While actions run only the orb takes clicks, whatever the page shows: a click the model
@@ -67,7 +71,7 @@ impl Hud {
     /// Whether the window takes a click at a point from its top-left corner. `asking`: a question
     /// waits for an answer, so its bubble takes clicks even while actions run.
     fn takes_click_at(&self, (x, y): (f64, f64), asking: bool) -> bool {
-        let HudSide { left, up } = *self.side.lock().unwrap();
+        let (left, up) = self.way();
         let orb = [
             if left { HUD_MAX.0 - HUD_ORB.0 } else { 0.0 },
             if up { HUD_MAX.1 - HUD_ORB.1 } else { 0.0 },
@@ -173,16 +177,17 @@ fn place(app: &AppHandle) {
             return;
         };
         let state = app.state::<AppState>();
-        let now = HudSide { left, up };
+        let now = Some(HudSide { left, up });
         if std::mem::replace(&mut *state.hud.side.lock().unwrap(), now) != now {
             let _ = hud.emit("hud-side", now);
         }
     });
 }
 
-/// The HUD's side now, for the HUD when it loads.
+/// The HUD's side now, for the HUD when it loads; none before the orb is placed, which tells it
+/// ("hud-side"). A side given then would be a guess, and its answer can arrive after the right one.
 #[tauri::command]
-pub fn hud_side(state: State<AppState>) -> HudSide {
+pub fn hud_side(state: State<AppState>) -> Option<HudSide> {
     *state.hud.side.lock().unwrap()
 }
 
@@ -215,11 +220,11 @@ pub fn hud_drag(app: AppHandle) {
 /// The orb's window goes where the mouse holds it. Main thread.
 fn follow(app: &AppHandle, held: (f64, f64)) {
     let state = app.state::<AppState>();
-    let HudSide { left, up } = *state.hud.side.lock().unwrap();
+    let way = state.hud.way();
     if let Some(hud) = app.get_webview_window("hud")
         && let Some(w) = system::handle(&hud)
     {
-        system::drag_window(w, held, (left, up), HUD_ORB.0);
+        system::drag_window(w, held, way, HUD_ORB.0);
     }
 }
 
@@ -227,11 +232,11 @@ fn follow(app: &AppHandle, held: (f64, f64)) {
 /// toward the middle of that display. Main thread.
 fn dropped(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let HudSide { left, up } = *state.hud.side.lock().unwrap();
+    let way = state.hud.way();
     let dropped_at = app
         .get_webview_window("hud")
         .and_then(|hud| system::handle(&hud))
-        .and_then(|w| system::orb_place(w, (left, up), HUD_ORB.0));
+        .and_then(|w| system::orb_place(w, way, HUD_ORB.0));
     if let Some((right, bottom, screen)) = dropped_at {
         let at = HudPosition {
             right,
@@ -296,7 +301,7 @@ mod tests {
             (true, false, (436.0, 44.0)),
             (false, false, (44.0, 44.0)),
         ] {
-            *hud.side.lock().unwrap() = HudSide { left, up };
+            *hud.side.lock().unwrap() = Some(HudSide { left, up });
             assert!(at(on.0, on.1), "{left} {up}");
             assert!(!at(480.0 - on.0, 520.0 - on.1), "{left} {up}");
         }
