@@ -100,6 +100,9 @@ pub struct Shot {
     /// Text to read with the image: which displays it shows and where the mouse is (several
     /// displays only).
     pub note: Option<String>,
+    /// Whether the run reads the controls, readable now or not: without them the model is not
+    /// offered the actions that go by name (press, set_value, menu).
+    pub by_name: bool,
     /// The front app's controls as the model reads them ([`crate::ui::render`]), read right after
     /// the image so their numbers and positions match it. Only the latest one is worth sending.
     pub controls: Option<String>,
@@ -155,7 +158,8 @@ impl Screen {
         })
     }
 
-    /// Every screenshot carries the front app's controls, when the platform can read them.
+    /// Every screenshot carries the front app's controls, when the platform can read them, and the
+    /// model is offered the actions that go by name.
     pub fn with_controls(mut self, on: bool) -> Self {
         self.controls = on;
         self
@@ -298,6 +302,7 @@ impl Screen {
             height,
             capture_ms,
             note,
+            by_name: self.controls,
             controls,
         })
     }
@@ -402,6 +407,7 @@ impl Screen {
             height: h,
             capture_ms: ms(t0),
             note: None,
+            by_name: self.controls,
             controls: None,
         })
     }

@@ -48,6 +48,8 @@ def add_model_args(p: argparse.ArgumentParser, extra_providers: tuple = ()) -> N
     p.add_argument("--width", type=int, default=1280, help="long edge of screenshots sent to the model")
     p.add_argument("--image-format", default="jpeg", choices=["png", "jpeg"],
                    help="Rust agent only (--agent-bin): screenshot encoding")
+    p.add_argument("--no-controls", action="store_true",
+                   help="Rust agent only: pixels and keys, no controls list and no press, set_value or menu")
     p.add_argument("--perception", default="screen", choices=["screen", "hybrid"],
                    help="hybrid: also send the accessibility element list of the frontmost window "
                         "and allow click_element / set_text")

@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn the_prompt_names_the_mac_and_lists_its_panes() {
-        let prompt = mydive_core::provider::json_protocol::system_prompt(&MACOS, 1280, 800);
+        let prompt = mydive_core::provider::json_protocol::system_prompt(&MACOS, 1280, 800, true);
         assert!(prompt.contains("the user's real macOS desktop"));
         assert!(prompt.contains("displays, sound, bluetooth"));
         assert!(prompt.contains("not the settings' search field"));
