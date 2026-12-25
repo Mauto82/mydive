@@ -4,7 +4,9 @@ use std::os::windows::process::CommandExt;
 use std::process::Stdio;
 
 use anyhow::Result;
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::Foundation::{
+    CloseHandle, E_ACCESSDENIED, ERROR_ALREADY_EXISTS, GetLastError, HANDLE,
+};
 use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject};
@@ -36,6 +38,10 @@ pub fn only_one(name: &str, again: impl Fn() + Send + 'static) -> Result<bool> {
     let name = HSTRING::from(format!("Local\\{name}"));
     let event = unsafe { CreateEventW(None, false, false, &name) };
     let there = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // The first one runs as administrator and cannot be told.
+    if event.as_ref().is_err_and(|e| e.code() == E_ACCESSDENIED) {
+        return Ok(false);
+    }
     let event = event?;
     if there {
         // This process has the user's click: the other may come to the front in its place.

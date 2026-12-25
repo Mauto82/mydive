@@ -22,8 +22,8 @@ pub use imp::{
     DialogConfirmer, Permissions, PipeAccess, WindowsPlatform, ancestors, apps_in,
     center_window_at, cursor_in_window, drag_window, exe_of, float_everywhere,
     give_keys_to_front_app, left_mouse_down, let_clicks_through, only_one, orb_place, permissions,
-    pipe_client, pipe_name, pipe_server, place_window, point_in_window, preferred_language,
-    run_main_loop_until, shown_in, start_with_explorer, tell,
+    pipe_client, pipe_is_mine, pipe_name, pipe_server, place_window, point_in_window,
+    preferred_language, run_main_loop_until, shown_in, start_with_explorer, tell,
 };
 
 /// What to do when [`permissions`] misses one.

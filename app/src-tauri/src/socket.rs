@@ -58,10 +58,10 @@ impl Client {
             .into_iter()
             .filter(|a| !a.ends_with("/myDive.app"))
             .collect();
-        let key = hosts
-            .first()
-            .or_else(|| chain.last())
-            .map(|k| allowed_as(k))?;
+        // On Windows what is left with no app is the system: a yes to Explorer would be a yes to
+        // all it starts.
+        let last = chain.last().filter(|_| !cfg!(windows));
+        let key = hosts.first().or(last).map(|k| allowed_as(k))?;
         let name = name_of(&key);
         Some(Client { key, name, hosts })
     }
@@ -138,30 +138,39 @@ impl Clients {
 pub fn listen(app: AppHandle) {
     let Some(path) = path() else { return };
     tauri::async_runtime::spawn(async move {
-        // Another copy of this app keeps the socket; anything else squatting on it is replaced
-        // (relays check who answers anyway, see relay.rs reach_app).
-        if let Ok(s) = wire::connect(&path).await
-            && is_me(&s)
-        {
-            eprintln!("myDive: another myDive serves {}", path.display());
-            return;
-        }
-        let mut listener = match wire::bind(&path) {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("myDive: cannot listen on {}: {e}", path.display());
-                return;
-            }
-        };
-        while let Ok(stream) = wire::accept(&mut listener).await {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = serve(app, stream).await {
-                    eprintln!("myDive mcp client: {e:#}");
-                }
-            });
+        loop {
+            listen_at(&app, &path).await;
+            let Some(wait) = wire::AGAIN else { return };
+            tokio::time::sleep(wait).await;
         }
     });
+}
+
+/// Until it cannot any more.
+async fn listen_at(app: &AppHandle, path: &Path) {
+    // Another copy of this app keeps the socket; anything else squatting on it is replaced
+    // (relays check who answers anyway, see relay.rs reach_app).
+    if let Ok(s) = wire::connect(path).await
+        && is_me(&s)
+    {
+        eprintln!("myDive: another myDive serves {}", path.display());
+        return;
+    }
+    let mut listener = match wire::bind(path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("myDive: cannot listen on {}: {e}", path.display());
+            return;
+        }
+    };
+    while let Ok(stream) = wire::accept(&mut listener).await {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = serve(app, stream).await {
+                eprintln!("myDive mcp client: {e:#}");
+            }
+        });
+    }
 }
 
 /// This process's executable, as the kernel names it (exe_of), so it compares with peers.
@@ -429,7 +438,7 @@ mod windows_tests {
 
     #[test]
     fn mydive_is_never_the_client() {
-        assert_eq!(client(&[ME, EXPLORER], &[]).map(|c| c.hosts), Some(vec![]));
+        assert_eq!(client(&[ME, EXPLORER], &[]), None, "nobody is behind it");
         assert_eq!(client(&[ME], &[ME]), None);
         let other = r"D:\test\MyDive-App.exe";
         assert_eq!(client(&[other, ME, SHELL], &[]).unwrap().key, SHELL);

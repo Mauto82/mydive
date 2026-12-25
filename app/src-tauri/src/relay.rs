@@ -60,10 +60,13 @@ async fn reach_app() -> Option<wire::Stream> {
             "myDive mcp: something other than this myDive answers on {}",
             path.display()
         ),
-        // Windows: the app runs as administrator, and what starts this relay does not.
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => eprintln!(
-            "myDive mcp: this program may not use the myDive app that is open: open myDive as the same user, not as administrator"
-        ),
+        // Opening the app would not help: one is open, or its name is taken.
+        Err(e) if cfg!(windows) && e.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!(
+                "myDive mcp: the myDive that is open and this program do not have the same rights: run both as the same user, neither as administrator"
+            );
+            return None;
+        }
         Err(_) => {}
     }
     system::open_app(&socket::me())?;

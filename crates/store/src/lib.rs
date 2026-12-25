@@ -298,7 +298,8 @@ pub fn app_db_path() -> Option<PathBuf> {
 
 /// The programs the user allowed to use the Mac through the myDive app's MCP socket (an .app
 /// path, or an executable when no app is behind them). In the keychain, not in the database: any
-/// program of the user can write the database, and adding itself here would skip the question.
+/// program of the user can write the database, and adding itself here would skip the question. On
+/// Windows it still can: the Credential Manager asks nobody.
 pub fn allowed_clients(keys: &dyn KeyStore) -> Vec<String> {
     keys.get(CLIENTS_ACCOUNT)
         .ok()

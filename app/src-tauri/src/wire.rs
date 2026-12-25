@@ -1,7 +1,7 @@
 //! The connection between Claude's relay (relay.rs) and the app (socket.rs), and which process is
 //! at its other end.
 
-pub use imp::{Stream, accept, bind, connect, peer, split};
+pub use imp::{AGAIN, Stream, accept, bind, connect, peer, split};
 
 #[cfg(unix)]
 mod imp {
@@ -18,6 +18,9 @@ mod imp {
     pub async fn connect(path: &Path) -> io::Result<Stream> {
         Stream::connect(path).await
     }
+
+    /// Whatever has the socket is replaced: a failure would come back.
+    pub const AGAIN: Option<std::time::Duration> = None;
 
     /// Listens there, in the place of whatever was.
     pub fn bind(path: &Path) -> io::Result<Listener> {
@@ -50,7 +53,7 @@ mod imp {
     use std::path::Path;
     use std::time::Duration;
 
-    use mydive_windows::{PipeAccess, pipe_client, pipe_server};
+    use mydive_windows::{PipeAccess, pipe_client, pipe_is_mine, pipe_server};
     use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::net::windows::named_pipe::{
         ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
@@ -86,17 +89,25 @@ mod imp {
     /// ERROR_PIPE_BUSY: another program has just taken the end that was there.
     const BUSY: i32 = 231;
 
+    /// PermissionDenied when the pipe is of another user, or when this program and the one that
+    /// made it are not trusted as much: one of them runs as administrator.
     pub async fn connect(path: &Path) -> io::Result<Stream> {
         for _ in 0..40 {
             match ClientOptions::new().open(path) {
                 Err(e) if e.raw_os_error() == Some(BUSY) => {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                Ok(pipe) if !pipe_is_mine(pipe.as_raw_handle()) => {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
                 other => return other.map(Stream::Relay),
             }
         }
         Err(io::ErrorKind::TimedOut.into())
     }
+
+    /// How long after a failure to listen again: whoever has the name may leave it.
+    pub const AGAIN: Option<Duration> = Some(Duration::from_secs(5));
 
     /// Fails when there is a pipe of that name already: it cannot be replaced, nor shared.
     pub fn bind(path: &Path) -> io::Result<Listener> {

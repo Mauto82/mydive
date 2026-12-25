@@ -9,7 +9,8 @@ tensions:
   - "Each connection gets its own server whose platform has the client's apps as hosts (with_hosts): their windows stay out of the screenshots and out of reach. All servers and the app's own run share one turn, so two never act at once"
   - "The kill switch interrupts every live server and marks their programs: a new connection of a marked program starts paused, so reconnecting does not skip the question. Screenshots still work while paused: looking is not acting"
   - "The socket is mcp.sock next to the settings database, mode 0600. Another copy of this app answering keeps it; anything else on it is replaced. The relay talks only to this same executable (relay.rs reach_app) and the bundle's relay never serves by itself, or a program starting it as its own process would get myDive.app's permissions with no question"
-  - "The connection itself is in wire.rs. On Windows nothing listens yet (a named pipe, with its own rules on who may open it, is to be written), and the relay says so"
+  - "On Windows the app lends nothing a program of the user lacks: any of them can already take pictures and press keys, and can start another with whatever parent it likes. There the question keeps the user in charge of the programs that behave, and the safety rules and the stop apply to them; it is no wall against a hostile one, which can also write itself in the list of those allowed (the Credential Manager asks nobody). The one thing a hostile program could gain is an app run as administrator: wire.rs keeps those apart"
+  - "On Windows the key is the program whose window the client is shown in (system.rs shown_in): there is no .app, and the parents of a shell say nothing of the terminal it was handed to. With no window (the Claude app closed to the tray) the nearest program; with only the system above it (a relay started by hand from Explorer) nobody, and it is refused: a yes to Explorer would be a yes to everything. The version in a package's folder is left out of the key, or every update of Claude would ask again; the hosts keep the real paths, since windows are compared with them"
   - "The server here has no do_task and the CLI's safety defaults (ask before risky actions, stop on a mouse move, no terminals); questions go to the HUD, never to a dialog the client could click"
 
 workflows:
@@ -26,6 +27,8 @@ conceptualTests:
         expect: "key the tart-guest-agent path, no hosts"
       - action: "the relay is another copy of myDive, started by /bin/sh under tart-guest-agent"
         expect: "key the tart-guest-agent path, no hosts"
+      - action: "Windows: the chain is the relay, claude.exe, powershell.exe, explorer.exe, shown in Windows Terminal's window"
+        expect: "key Windows Terminal's path without its version; hosts the terminal, claude.exe and powershell.exe"
       - action: "the chain has only myDive's own binary"
         expect: "no client: the connection is refused"
   - name: "The user decides"

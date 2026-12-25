@@ -72,8 +72,8 @@ pub fn exe_of(pid: u32) -> Option<String> {
     Process::open(pid)?.path()
 }
 
-/// Every process: its parent and its program's file name.
-fn table() -> HashMap<u32, (u32, String)> {
+/// Every process and its parent.
+fn table() -> HashMap<u32, u32> {
     let mut out = HashMap::new();
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return out;
@@ -84,9 +84,7 @@ fn table() -> HashMap<u32, (u32, String)> {
     };
     let mut more = unsafe { Process32FirstW(snap, &mut e) }.is_ok();
     while more {
-        let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
-        let name = String::from_utf16_lossy(&e.szExeFile[..end]);
-        out.insert(e.th32ProcessID, (e.th32ParentProcessID, name));
+        out.insert(e.th32ProcessID, e.th32ParentProcessID);
         more = unsafe { Process32NextW(snap, &mut e) }.is_ok();
     }
     let _ = unsafe { CloseHandle(snap) };
@@ -105,15 +103,17 @@ fn chain(pid: u32) -> Vec<(u32, String)> {
     let mut chain = Vec::new();
     let mut pid = pid;
     let mut child_started = u64::MAX;
-    while let Some((parent, name)) = table.get(&pid).filter(|_| chain.len() < 64) {
-        let process = Process::open(pid);
-        let started = process.as_ref().and_then(Process::started);
-        if started.is_some_and(|s| s > child_started) {
+    while let Some(parent) = table.get(&pid).filter(|_| chain.len() < 64) {
+        // One of the system's, which says nothing of itself, is above every program.
+        let read = |p: Process| Some((p.started()?, p.path()?));
+        let Some((started, path)) = Process::open(pid).and_then(read) else {
+            break;
+        };
+        if started > child_started {
             break;
         }
-        let path = process.and_then(|p| p.path());
-        chain.push((pid, path.unwrap_or_else(|| name.clone())));
-        child_started = started.unwrap_or(child_started);
+        chain.push((pid, path));
+        child_started = started;
         pid = *parent;
     }
     chain

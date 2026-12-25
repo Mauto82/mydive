@@ -5,4 +5,5 @@ tensions:
   - "What Windows lacks so far (hold to talk, microphones) is a stand-in in not_yet, so the voice code compiles there unchanged and says it is not available; the settings hide its pane"
   - "Clicks through a window do not go through Tauri on Windows: set_ignore_cursor_events writes every style of the window from Tauri's own record, and the orb would be back on the taskbar and off the other virtual desktops"
   - "The kill switch is Ctrl+Alt+Esc on Windows: Ctrl+Shift+Esc is the Task Manager's. With AltGr held it is one hand. The words of both pages and of locales/windows name it"
+  - "open_app on Windows goes through Explorer, never straight from the relay: Claude may end the relay with everything it started, and the app would go with it, or have Claude among the programs it runs inside"
   - "One myDive at a time: the Mac opens an app once by itself; on Windows a second copy would also find the kill switch taken and end with an error. It wakes the first, which shows its settings"
