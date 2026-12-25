@@ -20,17 +20,16 @@ use tauri::{AppHandle, Manager};
 use mydive_store::{Keychain, Settings, allowed_clients, save_allowed_clients};
 
 use crate::questions::HudConfirmer;
-use crate::system::{Desktop, Pid, ancestors, apps_in, exe_of};
+use crate::system::{
+    APP_EXE, Desktop, Pid, allowed_as, ancestors, apps_in, exe_of, same_program, shown_in,
+};
 use crate::wire::{self, Stream};
 use crate::{AppState, notices};
 
-/// The socket's path, the same for the app and the relay: next to the settings database.
+/// The socket's path, the same for the app and the relay.
 pub fn path() -> Option<PathBuf> {
-    mydive_store::app_db_path().map(|db| db.with_file_name("mcp.sock"))
+    crate::system::socket_path()
 }
-
-/// The relay's executable inside any myDive bundle.
-const RELAY: &str = "/myDive.app/Contents/MacOS/mydive-app";
 
 /// Who is behind a connection, from its process chain.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,25 +46,52 @@ pub struct Client {
 
 impl Client {
     /// `chain`: executables from the relay up to launchd, nearest first. The relay itself (this
-    /// app's binary) is not the client.
-    pub fn from_chain(chain: &[String], me: &str) -> Option<Self> {
+    /// app's binary) is not the client. `shown`: the programs whose windows it is shown in, when
+    /// the chain does not tell (Windows): the nearest is the app behind it.
+    pub fn from_chain(chain: &[String], shown: &[String], me: &str) -> Option<Self> {
         // Any myDive relay, this copy of the app or another: what started it is the client. A
         // program that only names itself like one gains nothing, it is judged by its parent.
-        let relay = |c: &String| c == me || c.ends_with(RELAY);
+        let relay = |c: &String| same_program(c, me) || same_end(c, APP_EXE);
         let chain: Vec<String> = chain.iter().filter(|c| !relay(c)).cloned().collect();
-        let hosts: Vec<String> = apps_in(&chain)
+        let shown = shown.iter().filter(|c| !relay(c)).cloned();
+        let hosts: Vec<String> = apps_in(&shown.chain(chain.iter().cloned()).collect::<Vec<_>>())
             .into_iter()
             .filter(|a| !a.ends_with("/myDive.app"))
             .collect();
-        let key = hosts.first().cloned().or_else(|| chain.last().cloned())?;
-        let file = key.trim_end_matches('/').rsplit('/').next().unwrap_or(&key);
-        let name = file.strip_suffix(".app").unwrap_or(file).to_string();
+        let key = hosts
+            .first()
+            .or_else(|| chain.last())
+            .map(|k| allowed_as(k))?;
+        let name = name_of(&key);
         Some(Client { key, name, hosts })
     }
 
     fn question(&self) -> Notice {
         notices::CLIENT_ASKS.with(&[("name", &self.name), ("path", &self.key)])
     }
+}
+
+/// Whether a path ends so, as same_program compares them.
+fn same_end(path: &str, end: &str) -> bool {
+    path.len()
+        .checked_sub(end.len())
+        .and_then(|at| path.get(at..))
+        .is_some_and(|p| same_program(p, end))
+}
+
+/// "Terminal", from the path of Terminal.app; "claude", from that of claude.exe.
+fn name_of(path: &str) -> String {
+    let file = Path::new(path)
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    let ends = if cfg!(windows) {
+        [".exe", ".EXE"]
+    } else {
+        [".app", ".app"]
+    };
+    let name = ends.iter().find_map(|e| file.strip_suffix(e));
+    name.unwrap_or(&file).to_string()
 }
 
 /// After a no (or no answer), how long new programs are refused without a question.
@@ -115,19 +141,19 @@ pub fn listen(app: AppHandle) {
         // Another copy of this app keeps the socket; anything else squatting on it is replaced
         // (relays check who answers anyway, see relay.rs reach_app).
         if let Ok(s) = wire::connect(&path).await
-            && peer_exe(&s).is_some_and(|e| e == me())
+            && is_me(&s)
         {
             eprintln!("myDive: another myDive serves {}", path.display());
             return;
         }
-        let listener = match wire::bind(&path) {
+        let mut listener = match wire::bind(&path) {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("myDive: cannot listen on {}: {e}", path.display());
                 return;
             }
         };
-        while let Ok((stream, _)) = listener.accept().await {
+        while let Ok(stream) = wire::accept(&mut listener).await {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = serve(app, stream).await {
@@ -143,9 +169,10 @@ pub fn me() -> String {
     exe_of(std::process::id() as Pid).unwrap_or_default()
 }
 
-/// The executable of the process at the other end of a connection, from the kernel.
-pub fn peer_exe(s: &Stream) -> Option<String> {
-    exe_of(wire::peer(s)?)
+/// Whether the process at the other end of a connection runs this same program, from the kernel.
+pub fn is_me(s: &Stream) -> bool {
+    let exe = wire::peer(s).and_then(exe_of);
+    exe.is_some_and(|e| same_program(&e, &me()))
 }
 
 /// How an MCP server works for Claude: the user's screen settings, the CLI's safety defaults.
@@ -168,7 +195,8 @@ pub fn config(settings: &Settings) -> Config {
 async fn serve(app: AppHandle, stream: Stream) -> anyhow::Result<()> {
     let pid = wire::peer(&stream).ok_or_else(|| anyhow::anyhow!("no peer pid"))?;
     let me = me();
-    let client = tokio::task::spawn_blocking(move || Client::from_chain(&ancestors(pid), &me))
+    let find = move || Client::from_chain(&ancestors(pid), &shown_in(pid), &me);
+    let client = tokio::task::spawn_blocking(find)
         .await?
         .ok_or_else(|| anyhow::anyhow!("no process behind the connection"))?;
     let app2 = app.clone();
@@ -252,19 +280,10 @@ fn allowed(app: &AppHandle, client: &Client) -> bool {
 
 /// For the settings: the allowed programs, by name and path.
 pub fn names(list: &[String]) -> Vec<(String, String)> {
-    list.iter()
-        .map(|k| {
-            let file = Path::new(k)
-                .file_name()
-                .map(|f| f.to_string_lossy().into_owned())
-                .unwrap_or_else(|| k.clone());
-            let name = file.strip_suffix(".app").unwrap_or(&file).to_string();
-            (name, k.clone())
-        })
-        .collect()
+    list.iter().map(|k| (name_of(k), k.clone())).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
@@ -284,6 +303,7 @@ mod tests {
                 "login",
                 "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
             ]),
+            &[],
             ME,
         )
         .unwrap();
@@ -300,6 +320,7 @@ mod tests {
                 "/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper",
                 "/Applications/Claude.app/Contents/MacOS/Claude",
             ]),
+            &[],
             ME,
         )
         .unwrap();
@@ -311,6 +332,7 @@ mod tests {
     fn no_app_behind_it_names_the_topmost_program() {
         let c = Client::from_chain(
             &chain(&[ME, "/bin/sh", "/usr/local/bin/tart-guest-agent"]),
+            &[],
             ME,
         )
         .unwrap();
@@ -327,6 +349,7 @@ mod tests {
                 "/bin/sh",
                 "/usr/local/bin/tart-guest-agent",
             ]),
+            &[],
             ME,
         )
         .unwrap();
@@ -337,16 +360,78 @@ mod tests {
     #[test]
     fn mydive_itself_is_never_the_client() {
         // A relay started by another myDive window or by the app itself: nothing else behind.
-        assert_eq!(Client::from_chain(&chain(&[ME]), ME), None);
+        assert_eq!(Client::from_chain(&chain(&[ME]), &[], ME), None);
         let c = Client::from_chain(
             &chain(&[
                 ME,
                 "/Applications/myDive.app/Contents/MacOS/mydive-app",
                 "/bin/zsh",
             ]),
+            &[],
             ME,
         )
         .unwrap();
         assert_eq!(c.key, "/bin/zsh");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    const ME: &str = r"C:\Users\me\AppData\Local\myDive\mydive-app.exe";
+    const SHELL: &str = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+    const CODE: &str = r"C:\Users\me\.local\bin\claude.exe";
+    const EXPLORER: &str = r"C:\Windows\explorer.exe";
+
+    fn client(chain: &[&str], shown: &[&str]) -> Option<Client> {
+        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Client::from_chain(&owned(chain), &owned(shown), ME)
+    }
+
+    #[test]
+    fn claude_code_in_a_terminal_is_the_terminal() {
+        let terminal = r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.24.1.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe";
+        // Its child, and handed the console of a shell that Explorer started.
+        for chain in [
+            &[ME, CODE, SHELL, terminal, EXPLORER][..],
+            &[ME, CODE, SHELL, EXPLORER],
+        ] {
+            let c = client(chain, &[terminal]).unwrap();
+            assert_eq!(
+                c.key,
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_8wekyb3d8bbwe\WindowsTerminal.exe"
+            );
+            assert_eq!(c.name, "WindowsTerminal");
+            // Out of the pictures by the path it has now.
+            assert_eq!(c.hosts, [terminal, CODE, SHELL]);
+        }
+    }
+
+    #[test]
+    fn a_shell_in_a_console_of_its_own_is_the_shell() {
+        let console = r"C:\Windows\System32\conhost.exe";
+        let c = client(&[ME, CODE, SHELL, EXPLORER], &[SHELL, console]).unwrap();
+        assert_eq!((c.key.as_str(), c.name.as_str()), (SHELL, "powershell"));
+        assert_eq!(c.hosts, [SHELL, console, CODE]);
+    }
+
+    #[test]
+    fn the_claude_app_is_claude_also_with_its_window_closed() {
+        let app = r"C:\Program Files\WindowsApps\Claude_1.2.3.0_x64__pzs8sxrjxfjjc\app\claude.exe";
+        for shown in [&[app][..], &[]] {
+            let c = client(&[ME, app, app, EXPLORER], shown).unwrap();
+            assert_eq!(c.name, "claude");
+            assert_eq!(c.hosts, [app]);
+            assert!(!c.key.contains("1.2.3"), "{}", c.key);
+        }
+    }
+
+    #[test]
+    fn mydive_is_never_the_client() {
+        assert_eq!(client(&[ME, EXPLORER], &[]).map(|c| c.hosts), Some(vec![]));
+        assert_eq!(client(&[ME], &[ME]), None);
+        let other = r"D:\test\MyDive-App.exe";
+        assert_eq!(client(&[other, ME, SHELL], &[]).unwrap().key, SHELL);
     }
 }

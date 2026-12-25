@@ -119,45 +119,116 @@ fn is_file(p: &Path) -> bool {
 }
 
 fn ollama_installed(home: &Path) -> bool {
-    [
-        PathBuf::from("/Applications/Ollama.app"),
-        home.join("Applications/Ollama.app"),
-    ]
-    .iter()
-    .any(|p| p.exists())
-        || bin_on_path("ollama", home).is_some()
+    places::ollama(home).iter().any(|p| p.exists()) || bin_on_path("ollama", home).is_some()
 }
 
 /// Where a command-line tool is: the usual install places (an app started from the Dock has a
 /// short PATH), then PATH.
 fn bin_on_path(name: &str, home: &Path) -> Option<PathBuf> {
-    let mut dirs = vec![
-        home.join(".local/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        home.join(".npm-global/bin"),
-    ];
+    let mut dirs = places::tools(home);
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
     }
-    dirs.into_iter().map(|d| d.join(name)).find(|p| is_file(p))
+    dirs.iter().find_map(|d| tool_in(d, name))
+}
+
+fn tool_in(dir: &Path, name: &str) -> Option<PathBuf> {
+    let files = places::ENDINGS
+        .iter()
+        .map(|e| dir.join(format!("{name}{e}")));
+    files.into_iter().find(|p| is_file(p))
 }
 
 pub fn claude_code_bin(home: &Path) -> Option<PathBuf> {
-    let local = home.join(".claude/local/claude");
-    if is_file(&local) {
-        return Some(local);
-    }
-    bin_on_path("claude", home)
+    tool_in(&home.join(".claude/local"), "claude").or_else(|| bin_on_path("claude", home))
 }
 
 fn claude_app_installed(home: &Path) -> bool {
-    [
-        PathBuf::from("/Applications/Claude.app"),
-        home.join("Applications/Claude.app"),
-    ]
-    .iter()
-    .any(|p| p.exists())
+    places::claude_app(home).iter().any(|p| p.exists())
+}
+
+/// Where programs are installed, and the Claude app keeps its configuration.
+#[cfg(not(windows))]
+mod places {
+    use std::path::{Path, PathBuf};
+
+    /// What a tool's file can end in.
+    pub const ENDINGS: [&str; 1] = [""];
+
+    pub fn ollama(home: &Path) -> Vec<PathBuf> {
+        app("Ollama.app", home)
+    }
+
+    pub fn claude_app(home: &Path) -> Vec<PathBuf> {
+        app("Claude.app", home)
+    }
+
+    fn app(name: &str, home: &Path) -> Vec<PathBuf> {
+        vec![
+            Path::new("/Applications").join(name),
+            home.join("Applications").join(name),
+        ]
+    }
+
+    pub fn tools(home: &Path) -> Vec<PathBuf> {
+        vec![
+            home.join(".local/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            home.join(".npm-global/bin"),
+        ]
+    }
+
+    pub fn claude_app_config(home: &Path) -> PathBuf {
+        home.join("Library/Application Support/Claude/claude_desktop_config.json")
+    }
+}
+
+/// Under the user's folder, where the installers of all three put them: no program is asked and
+/// the registry is not read.
+#[cfg(windows)]
+mod places {
+    use std::path::{Path, PathBuf};
+
+    /// A tool installed with npm is a .cmd.
+    pub const ENDINGS: [&str; 2] = [".exe", ".cmd"];
+
+    /// The Claude app, installed as a package: Windows may give it a folder of its own in place of
+    /// AppData.
+    const PACKAGE: &str = "AppData/Local/Packages/Claude_pzs8sxrjxfjjc";
+
+    pub fn ollama(home: &Path) -> Vec<PathBuf> {
+        vec![home.join("AppData/Local/Programs/Ollama/ollama.exe")]
+    }
+
+    pub fn claude_app(home: &Path) -> Vec<PathBuf> {
+        vec![
+            home.join(PACKAGE),
+            home.join("AppData/Local/AnthropicClaude"),
+        ]
+    }
+
+    pub fn tools(home: &Path) -> Vec<PathBuf> {
+        vec![
+            home.join(".local/bin"),
+            home.join("AppData/Roaming/npm"),
+            home.join("AppData/Local/Microsoft/WinGet/Links"),
+        ]
+    }
+
+    /// The one written last, when both are there: that is the one the app uses. A new one beside
+    /// an old one would hide the servers in it.
+    pub fn claude_app_config(home: &Path) -> PathBuf {
+        let file = "Roaming/Claude/claude_desktop_config.json";
+        let usual = home.join("AppData").join(file);
+        let own = home.join(PACKAGE).join("LocalCache").join(file);
+        let written = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).ok();
+        if written(&own) > written(&usual) {
+            own
+        } else {
+            usual
+        }
+    }
 }
 
 /// Claude Code keeps servers added with `--scope user` here.
@@ -166,7 +237,7 @@ fn claude_code_config(home: &Path) -> PathBuf {
 }
 
 fn claude_app_config(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/Claude/claude_desktop_config.json")
+    places::claude_app_config(home)
 }
 
 /// A TCP connection to the host and port of an http(s) address, within half a second.
@@ -223,9 +294,17 @@ fn read_json(path: &Path, max: u64) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
+/// A folder on another computer: asking about it can wait for a network that is not there.
+#[cfg(windows)]
+fn guarded(path: &Path, _: &Path) -> bool {
+    let path = path.to_string_lossy();
+    path.starts_with("//") || path.starts_with(r"\\")
+}
+
 /// Folders macOS guards (Desktop, Documents, Downloads, iCloud Drive) and other volumes:
 /// touching them asks the user for access, or waits on a network share. Their local entries
 /// are still listed from ~/.claude.json; their .mcp.json is not read.
+#[cfg(not(windows))]
 fn guarded(path: &Path, home: &Path) -> bool {
     path.starts_with("/Volumes")
         || [
@@ -342,6 +421,9 @@ const CLAUDE_LIMIT: Duration = Duration::from_secs(30);
 /// hang (a login prompt, a slow disk), and the settings would wait with it.
 fn run_limited(cmd: &mut Command) -> anyhow::Result<std::process::Output> {
     use std::process::Stdio;
+    // No console shows up for it.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(cmd, 0x0800_0000);
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -376,11 +458,11 @@ fn connect_claude_code_with(
     shown: &[String],
 ) -> anyhow::Result<()> {
     // A claude installed with npm is a node script: node must be on the PATH it runs with.
-    let mut path = vec![
-        claude.parent().map(Path::to_path_buf).unwrap_or_default(),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
+    let mut path = vec![claude.parent().map(Path::to_path_buf).unwrap_or_default()];
+    if !cfg!(windows) {
+        path.push(PathBuf::from("/opt/homebrew/bin"));
+        path.push(PathBuf::from("/usr/local/bin"));
+    }
     if let Some(p) = std::env::var_os("PATH") {
         path.extend(std::env::split_paths(&p));
     }
@@ -497,7 +579,7 @@ pub async fn connect_claude(target: String, folders: Option<Vec<String>>) -> Cmd
     .map_err(err)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
@@ -704,5 +786,74 @@ mod tests {
     fn nothing_answers_on_a_closed_port() {
         assert!(!answers("http://127.0.0.1:9"));
         assert!(!answers(""));
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    fn home(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mydive-drivers-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write(file: &Path, text: &str) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    #[test]
+    fn both_claudes_are_found_where_their_installers_put_them() {
+        let home = home("found");
+        assert!(!claude_app_installed(&home));
+        write(&home.join("AppData/Roaming/npm/claude.cmd"), "");
+        assert!(claude_code_bin(&home).unwrap().ends_with("npm/claude.cmd"));
+        write(&home.join(".local/bin/claude.exe"), "");
+        assert!(claude_code_bin(&home).unwrap().ends_with("bin/claude.exe"));
+        std::fs::create_dir_all(home.join("AppData/Local/AnthropicClaude")).unwrap();
+        assert!(claude_app_installed(&home));
+    }
+
+    #[test]
+    fn the_claude_app_s_config_is_the_one_it_uses() {
+        let home = home("config");
+        let me = Path::new(r"C:\x\mydive-app.exe");
+        let usual = home.join("AppData/Roaming/Claude/claude_desktop_config.json");
+        assert_eq!(claude_app_config(&home), usual, "none yet");
+        write(&usual, r#"{"mcpServers":{"files":{"command":"files"}}}"#);
+        std::thread::sleep(Duration::from_millis(50));
+        write_server(&claude_app_config(&home), me).unwrap();
+        assert_eq!(link_in(&usual, me).0, Link::ThisApp);
+        assert!(std::fs::read_to_string(&usual).unwrap().contains("files"));
+        // The package's own copy, written later.
+        std::thread::sleep(Duration::from_millis(50));
+        let own = home
+            .join(places_package())
+            .join("claude_desktop_config.json");
+        write(&own, "{}");
+        assert_eq!(claude_app_config(&home), own);
+    }
+
+    fn places_package() -> &'static str {
+        "AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"
+    }
+
+    /// A claude of npm: a .cmd, which takes its arguments through cmd.exe.
+    #[test]
+    fn claude_code_is_asked_to_add_this_app() {
+        let home = home("add with space");
+        let log = home.join("log.txt");
+        let claude = home.join("claude.cmd");
+        write(&claude, &format!("@echo %* >> \"{}\"\r\n", log.display()));
+        let me = Path::new(r"C:\Program Files\my Dive\mydive-app.exe");
+        connect_claude_code_with(&claude, &home.join(".claude.json"), &home, me, &[]).unwrap();
+        let said = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            said.trim(),
+            r#"mcp add --scope user mydive -- "C:\Program Files\my Dive\mydive-app.exe" mcp"#
+        );
     }
 }

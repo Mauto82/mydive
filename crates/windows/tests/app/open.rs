@@ -1,133 +1,26 @@
-//! The myDive app on a real Windows desktop: its windows, where they are and where they take
-//! clicks. Only for a machine nobody is using, with a built app:
-//! `cargo test -p mydive-windows --test app -- --ignored --nocapture`
-//! with MYDIVE_APP set to mydive-app.exe and MYDIVE_DESKTOP_TEST to a folder for the pictures.
-#![cfg(windows)]
+//! The app opens: its windows, where they are and where they take clicks. The first thing it does on
+//! the machine: the settings open by themselves only once.
 
-use std::path::PathBuf;
-use std::process::{Child, Command};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mydive_core::action::Button;
 use mydive_core::platform::Platform;
 use mydive_windows::WindowsPlatform;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, RegisterHotKey, UnregisterHotKey, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-    SPI_GETWORKAREA, SystemParametersInfoW, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WindowFromPoint,
+    GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, PostMessageW, SPI_GETWORKAREA,
+    SystemParametersInfoW, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::BOOL;
 
-const SETTINGS: &str = "myDive settings";
-const ORB: &str = "myDive";
-
-unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
-    // SAFETY: list is the Vec that window passed, alive for the whole enumeration.
-    unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
-    true.into()
-}
-
-/// The app, ended with the test.
-struct App(Child);
-
-impl Drop for App {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-fn exe() -> PathBuf {
-    std::env::var("MYDIVE_APP")
-        .expect("this test takes over the desktop: set MYDIVE_APP on a spare machine")
-        .into()
-}
-
-fn start() -> App {
-    App(Command::new(exe()).spawn().unwrap())
-}
-
-impl App {
-    /// Its window with this title, shown or not.
-    fn window(&self, title: &str) -> Option<HWND> {
-        let mut list: Vec<HWND> = Vec::new();
-        let _ = unsafe { EnumWindows(Some(collect), LPARAM(&raw mut list as isize)) };
-        list.into_iter().find(|h| {
-            let (mut pid, mut buf) = (0, [0u16; 128]);
-            unsafe { GetWindowThreadProcessId(*h, Some(&mut pid)) };
-            let n = unsafe { GetWindowTextW(*h, &mut buf) } as usize;
-            pid == self.0.id() && String::from_utf16_lossy(&buf[..n]) == title
-        })
-    }
-
-    fn shown(&self, title: &str) -> Option<HWND> {
-        self.window(title)
-            .filter(|h| unsafe { IsWindowVisible(*h) }.as_bool())
-    }
-}
-
-fn wait<T>(what: &str, mut seen: impl FnMut() -> Option<T>) -> T {
-    let from = Instant::now();
-    loop {
-        if let Some(t) = seen() {
-            println!("  {what}: after {} ms", from.elapsed().as_millis());
-            return t;
-        }
-        assert!(from.elapsed() < Duration::from_secs(40), "no {what}");
-        sleep(Duration::from_millis(100));
-    }
-}
-
-fn rect(h: HWND) -> RECT {
-    let mut r = RECT::default();
-    unsafe { GetWindowRect(h, &mut r) }.unwrap();
-    r
-}
-
-/// The window that a click at this point reaches.
-fn under(x: i32, y: i32) -> HWND {
-    unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }
-}
-
-/// Whether the orb is drawn around this point: its dark violet, beside the drawing in its middle.
-/// Clicks do not tell: the app knows the right place even when the page draws it elsewhere.
-fn orb_drawn(desk: &WindowsPlatform, x: i32, y: i32) -> bool {
-    let img = desk.capture().unwrap();
-    let violet = |(dx, dy): &(i32, i32)| {
-        let p = img.get_pixel((x + dx) as u32, (y + dy) as u32).0;
-        (20..65).contains(&p[0])
-            && (20..60).contains(&p[1])
-            && (45..100).contains(&p[2])
-            && p[2] > p[0] + 15
-    };
-    let around = [
-        (0, -18),
-        (0, 18),
-        (-14, -14),
-        (14, -14),
-        (-14, 14),
-        (14, 14),
-    ];
-    around.iter().filter(|d| violet(d)).count() >= 4
-}
-
-fn picture(desk: &WindowsPlatform, name: &str) {
-    sleep(Duration::from_millis(700));
-    let dir = PathBuf::from(std::env::var("MYDIVE_DESKTOP_TEST").unwrap());
-    std::fs::create_dir_all(&dir).unwrap();
-    let img = desk.capture().unwrap();
-    img.save(dir.join(format!("app-{name}.png"))).unwrap();
-}
+use crate::{ORB, SETTINGS, orb_drawn, picture, rect, start, under, wait};
 
 #[test]
 #[ignore = "takes over the desktop"]
-fn the_app_opens_and_its_orb_works() {
+fn its_windows_and_the_orb() {
     let desk = WindowsPlatform::new();
     let app = start();
 

@@ -19,5 +19,6 @@
   "notice.keychain_read": "non riesco a leggere Gestione credenziali",
   "notice.keychain_write": "non riesco a scrivere in Gestione credenziali",
   "notice.client_asks": "{name} ({path}) vuole usare questo PC attraverso myDive: vedere lo schermo e usare mouse e tastiera, con le regole di sicurezza di myDive. Tutto ciò che parte da {name} conta come {name}.\n\nLo consenti da ora in poi?",
+  "notice.keys_taken": "myDive non può partire: un altro programma usa Ctrl+Alt+Esc, i tasti che fermano myDive in ogni momento. Chiudi quel programma e riapri myDive.",
   "set.displaysMain": "Solo il principale"
 }

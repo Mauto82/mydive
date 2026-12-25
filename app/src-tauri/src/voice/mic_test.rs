@@ -237,7 +237,7 @@ fn read(out: ChildStdout, check: &Mutex<Check>, tell: &impl Fn(Tested)) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::voice::helper::stand_in;

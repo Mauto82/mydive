@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor};
 use windows::core::PWSTR;
 
-use super::window_list::app_of;
+use super::window_list::{self, app_of};
 
 /// The system's own processes above every program: the desktop, not an app that runs myDive.
 const SYSTEM: [&str; 11] = [
@@ -93,9 +93,14 @@ fn table() -> HashMap<u32, (u32, String)> {
     out
 }
 
-/// The programs from `pid` up, nearest first. A parent's number can be reused once it has ended:
-/// a "parent" younger than its child is somebody else.
+/// The programs from `pid` up, nearest first.
 pub fn ancestors(pid: u32) -> Vec<String> {
+    chain(pid).into_iter().map(|(_, exe)| exe).collect()
+}
+
+/// Each process from `pid` up, nearest first, and its program. A parent's number can be reused
+/// once it has ended: a "parent" younger than its child is somebody else.
+fn chain(pid: u32) -> Vec<(u32, String)> {
     let table = table();
     let mut chain = Vec::new();
     let mut pid = pid;
@@ -106,11 +111,8 @@ pub fn ancestors(pid: u32) -> Vec<String> {
         if started.is_some_and(|s| s > child_started) {
             break;
         }
-        chain.push(
-            process
-                .and_then(|p| p.path())
-                .unwrap_or_else(|| name.clone()),
-        );
+        let path = process.and_then(|p| p.path());
+        chain.push((pid, path.unwrap_or_else(|| name.clone())));
         child_started = started.unwrap_or(child_started);
         pid = *parent;
     }
@@ -131,6 +133,29 @@ pub fn own_hosts() -> Vec<String> {
         }
     }
     apps_in(&hosts)
+}
+
+/// The programs whose windows a process is shown in, nearest first: that of the first process from
+/// it up that has a window (an app, a shell in a console of its own), and what draws that window
+/// when it is another: a console, or the terminal Windows handed the console to.
+pub fn shown_in(pid: u32) -> Vec<String> {
+    for (pid, exe) in chain(pid) {
+        if apps_in(std::slice::from_ref(&exe)).is_empty() {
+            return Vec::new();
+        }
+        let screens = window_list::screens_of(pid);
+        if screens.is_empty() {
+            continue;
+        }
+        // A shell in a terminal that is not its parent: the terminal is the app.
+        let mut out = match screens.iter().any(|s| s.terminal) {
+            true => Vec::new(),
+            false => vec![exe],
+        };
+        out.extend(screens.into_iter().filter_map(|s| app_of(s.window)));
+        return apps_in(&out);
+    }
+    Vec::new()
 }
 
 /// The programs of a chain without the system's own, each once, nearest first.
@@ -158,5 +183,28 @@ mod tests {
         );
         assert!(hosts.len() > 1, "cargo runs the tests: {hosts:?}");
         assert!(!hosts.iter().any(|h| bundle_name(h) == "explorer.exe"));
+    }
+
+    #[test]
+    #[ignore = "opens a console"]
+    fn a_shell_in_a_console_is_shown_in_it() {
+        use std::os::windows::process::CommandExt;
+        const NEW_CONSOLE: u32 = 0x10;
+        let mut shell = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 30 127.0.0.1"])
+            .creation_flags(NEW_CONSOLE)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let shown = shown_in(shell.id());
+        let _ = shell.kill();
+        let _ = shell.wait();
+        println!("{shown:?}");
+        let names: Vec<_> = shown.iter().map(|s| bundle_name(s)).collect();
+        // A console of its own, or the terminal the user chose for them.
+        assert!(
+            names == ["cmd.exe", "conhost.exe"] || names == ["windowsterminal.exe"],
+            "{names:?}"
+        );
     }
 }

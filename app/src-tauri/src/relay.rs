@@ -16,9 +16,6 @@ use crate::{socket, wire};
 /// bundle's binary never does, or anything able to start it as its own process (open, a launch
 /// agent) would get myDive.app's permissions with no question.
 pub fn serve_mcp() -> anyhow::Result<()> {
-    if cfg!(windows) {
-        anyhow::bail!("Claude does not reach the myDive app on Windows yet: use mydive mcp");
-    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
@@ -35,13 +32,13 @@ pub fn serve_mcp() -> anyhow::Result<()> {
             // Done when the app closes (the client was not allowed, or the app quit).
             tokio::select! {
                 _ = down => {}
-                _ = async { up.await; std::future::pending::<()>().await } => {}
+                _ = async { up.await; no_more_calls().await } => {}
             }
             eprintln!("myDive mcp: the myDive app closed the connection");
             return Ok(());
         }
         let exe = std::env::current_exe().unwrap_or_default();
-        if exe.to_string_lossy().contains(".app/") {
+        if system::is_the_app(&exe.to_string_lossy()) {
             anyhow::bail!("myDive mcp: the myDive app did not answer; open myDive and try again");
         }
         eprintln!("myDive mcp: no myDive app (development build); serving from this process");
@@ -57,33 +54,38 @@ pub fn serve_mcp() -> anyhow::Result<()> {
 /// made-up screens.
 async fn reach_app() -> Option<wire::Stream> {
     let path = socket::path()?;
-    let me = socket::me();
-    let ours = |s: &wire::Stream| socket::peer_exe(s).is_some_and(|e| e == me);
-    if let Ok(s) = wire::connect(&path).await {
-        if ours(&s) {
-            return Some(s);
-        }
-        eprintln!(
+    match wire::connect(&path).await {
+        Ok(s) if socket::is_me(&s) => return Some(s),
+        Ok(_) => eprintln!(
             "myDive mcp: something other than this myDive answers on {}",
             path.display()
-        );
+        ),
+        // Windows: the app runs as administrator, and what starts this relay does not.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => eprintln!(
+            "myDive mcp: this program may not use the myDive app that is open: open myDive as the same user, not as administrator"
+        ),
+        Err(_) => {}
     }
-    let bundle = &me[..me.find(".app/")? + 4];
-    std::process::Command::new("/usr/bin/open")
-        .args(["-g", bundle])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .status()
-        .ok()?;
+    system::open_app(&socket::me())?;
     for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(250)).await;
         if let Ok(s) = wire::connect(&path).await
-            && ours(&s)
+            && socket::is_me(&s)
         {
             return Some(s);
         }
     }
     None
+}
+
+/// Claude has closed its end. The socket has told the app, which answers what is left and closes.
+/// A pipe cannot be closed by half: the answers get a moment, and the end of this process tells it.
+async fn no_more_calls() {
+    if cfg!(windows) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
 }
 
 async fn serve_here() -> anyhow::Result<()> {

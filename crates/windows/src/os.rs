@@ -96,7 +96,7 @@ a click. Typing a whole date into one part does not work.",
             "mmc.exe",
             RUN_DIALOG,
         ],
-        mydive: "mydive.exe",
+        mydive: "mydive-app.exe",
         calculator: "calculatorapp.exe",
     },
     settings: Settings {

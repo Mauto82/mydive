@@ -115,7 +115,15 @@ fn prepare(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    app.global_shortcut().register(kill_switch())?;
+    let registered = app.global_shortcut().register(kill_switch());
+    // Without its emergency stop myDive does not run: on Windows any program can hold the keys.
+    #[cfg(windows)]
+    if registered.is_err() {
+        let language = app.state::<AppState>().settings_or_default().language;
+        system::tell(&language::say(&notices::KEYS_TAKEN, language));
+        std::process::exit(1);
+    }
+    registered?;
     let handle = app.handle();
     socket::listen(handle.clone());
     tray::show(app)?;

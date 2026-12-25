@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 
 use super::kept_out::KeptOut;
+use super::own_windows::LeftOut;
 use super::window_list;
 use crate::region::{Rect, Shown, to_cover};
 
@@ -78,10 +79,12 @@ pub fn capture_area(out: &KeptOut, x: f64, y: f64, width: f64, height: f64) -> R
         (x + width).round() as i32,
         (y + height).round() as i32,
     );
+    let own = LeftOut::now();
     // Before and after: a window that moves or opens in between is covered in both places.
-    let mut cover = to_cover(&shown(out));
+    let mut cover = to_cover(&shown(out, &own));
     let mut img = pixels(&area)?;
-    cover.extend(to_cover(&shown(out)));
+    cover.extend(to_cover(&shown(out, &own)));
+    drop(own);
     for r in cover {
         let r = r.intersect(&area);
         for py in r.top..r.bottom {
@@ -97,7 +100,7 @@ pub fn capture_area(out: &KeptOut, x: f64, y: f64, width: f64, height: f64) -> R
     Ok(img)
 }
 
-fn shown(out: &KeptOut) -> Vec<Shown> {
+fn shown(out: &KeptOut, own: &LeftOut) -> Vec<Shown> {
     let window = |h: HWND| {
         // One whose program cannot be read stays in: it cannot be told from any other.
         let kept_out = window_list::app_of(h).is_some_and(|exe| out.covers(&exe));
@@ -109,6 +112,7 @@ fn shown(out: &KeptOut) -> Vec<Shown> {
     };
     window_list::on_screen()
         .into_iter()
+        .filter(|h| !own.has(*h))
         .filter_map(window)
         .collect()
 }

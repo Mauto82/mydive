@@ -245,6 +245,7 @@
   "notice.task_empty": "prima scrivi cosa fare",
   "notice.task_running": "c'è già un'attività in corso",
   "notice.lock_failed": "non riesco a controllare le altre esecuzioni di myDive: {detail}",
+  "notice.keys_taken": "myDive non può partire: un altro programma usa ⌘⇧⎋, i tasti che fermano myDive in ogni momento. Chiudi quel programma e riapri myDive.",
   "notice.key_empty": "la chiave è vuota",
   "notice.claude_missing": "Claude Code non trovato",
   "notice.claude_slow": "claude non ha risposto in {secs} s",
