@@ -2339,6 +2339,75 @@ three restarts find the orb where it was left. It passes on both, in 30 and 33 s
 orb, dragging it to the exact point, a restart, and a program connecting through the app (the
 question, the yes, 15 tools). No text the model reads changed, so the suites were not run again.
 
+## 72. Tasks and Claude's connection in the Windows app (2026-12-25)
+
+The second of four steps: tasks typed in the orb, the questions before a risky action, guide mode,
+the history, the emergency stop on a running task, and Claude driving the desktop through the app.
+Section 71 is the comparison of controls and pixels (PR #54).
+
+**The model is the test.** It answers Ollama's calls on the address the app has when nobody has
+changed its settings, with the actions the test tells it, and keeps the pictures it is sent. No
+cost, the same steps each time, and what the model sees can be compared with what the user sees at
+that moment. The real model did its tasks on Windows through the command line (section 69); a real
+model in the app has not been tried there.
+
+**On GitHub's Windows Server 2025 (x64) and Windows 11 (ARM)**, with real mouse and key events:
+
+| | Server 2025 | Windows 11 |
+|---|---|---|
+| Ctrl+Alt+Esc to the task stopped, 3 rounds | 0.3, 0.4, 2.1 s | 0.4, 0.4, 2.6 s |
+| A note written from the orb, with the check at its end | 7 to 8 s | 14 to 15 s |
+| The orb in the model's pictures | no | no |
+| All seven checks | 139 s | 145 s |
+
+The stop lets the action that is going on end, as on the Mac; the task it was tried on waits a
+second at each step.
+
+- A no to alt+f4 leaves Notepad open and ends the task; a yes closes it, and the keys go to
+  Notepad although the click on Allow was in the orb.
+- Guide mode's ring is on the place, lets clicks through and is not in the model's pictures.
+- A program that starts the relay (`mydive-app mcp`) is asked about; after a no it is not asked
+  again; the relay opens the app when it is closed; after the emergency stop a new connection
+  waits for the user.
+
+**The orb is left out of the model's pictures by Windows** (`WDA_EXCLUDEFROMCAPTURE`), only while a
+picture is taken. In section 70 its window was painted grey: 480 x 520 points that hid what was
+behind. What is there now is what is behind it, and the user's own screenshots still show the orb.
+
+**What the machines found that reasoning did not:**
+
+- Windows 11 has Windows Terminal 1.25, where the hidden window of a console belongs to
+  `OpenConsole.exe`; with 1.23, on the server, to the shell. The rule written from the older one
+  looked past the shell and named the program that had started it. The app now asks the shell's own
+  console for its window.
+- Guide mode's ring took the click it asks the user for. Showing a window writes its styles anew
+  there, and "lets clicks through" was gone. The ring looked right in the picture.
+- After the emergency stop Claude was told of ⌘⇧⎋, the Mac's keys.
+- A long path in the question ran out of the bubble, with a scroll bar. It wraps now.
+- Most of the five rounds went to mistakes of the tests themselves. In one a click on Allow had no
+  effect: the test had read the button's place while the bubble was still growing, the likely
+  cause but not a proven one. It now reads it when the bubble is still, and reports a lost click;
+  there was none in the last round.
+
+**What a red team pass found in Claude's connection** (a named pipe, read as code and not
+attacked live). No way in for another user, the network, or a normal program when myDive runs as
+administrator. The weak side was the relay, which trusted the process number of whoever served the
+pipe: a pipe can outlive the process that made it, and Windows gives the number to another. The
+relay now asks the pipe itself who owns it and how trusted its maker is. Three more: a yes could
+have gone to Explorer, and so to everything it starts (now nobody, refused); a pipe name taken by
+somebody else cut the connection until a restart (now tried again every 5 s); and the list of
+allowed programs is no wall on Windows, where any program of the user can write the Credential
+Manager. That last one stays, and is written down.
+
+**Not measured:** Claude Code and the Claude app themselves on Windows (the test stands in for
+them, and where the Claude app keeps its settings comes from reports), an app run as
+administrator, two users on one computer.
+
+**The Mac stays as it was**, checked in two disposable VMs with the built app: typing in the orb,
+dragging it, a restart; a program connecting through the app (the question, the yes, 15 tools), and
+the relay on its own with the app closed. No text the model reads changed, so the suites were not
+run again.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
