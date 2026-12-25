@@ -2319,7 +2319,7 @@ where it runs.
 events: the settings open the first time, closing them leaves the orb, clicks go through the empty
 part of the orb's window and land on the orb, a task can be typed in it ("@" and "%" included),
 Ctrl+Alt+Esc is taken, the orb is dragged, a second start shows the first one's settings and ends,
-a restart finds the orb where it was left. It passes on both, in 20 and 26 s.
+three restarts find the orb where it was left. It passes on both, in 30 and 33 s.
 
 **What it found that compiling for Windows from the Mac did not:**
 
