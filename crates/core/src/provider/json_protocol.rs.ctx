@@ -9,6 +9,7 @@ tensions:
   - "A reply with done and actions is not done: the actions run and the model is asked again"
   - "A malformed action becomes Action::Invalid and fails at run time with a message the model reads, instead of failing the whole turn"
   - "Action names match Claude's computer-use toolset, so a native computer-use provider maps onto the same Action type; open_app, open_settings, press, set_value and menu are myDive's own, and such a provider would need them as extra tools. They come first in the prompt, which tells the model to prefer them when a Controls list is there: they cannot miss. element is a string in the schema (e101), a number is accepted; a menu path may come as one string with > between titles"
+  - "Without the controls list (Shot::by_name false, the CLI's --no-controls) press, set_value and menu are in neither the prompt nor the schema, and a reply that uses one anyway gets unknown action: it is the baseline the list is compared with. Hiding the list alone left menu on offer, and the runs of experiments section 53 called no list used it"
   - "open_settings lists its panes twice, as the schema enum and in the prompt line: a model that only reads the prompt still sees them (70 more tokens per step, experiments section 37)"
 
 conceptualTests:
@@ -22,3 +23,7 @@ conceptualTests:
     steps:
       - action: "the first screenshot lists e101, the next one e201"
         expect: "only the last user message holds a controls list, the one with e201"
+  - name: "Pixels only"
+    steps:
+      - action: "a run with --no-controls; the model answers menu File > Save, press e101, then key cmd+s"
+        expect: "the prompt and the schema name none of press, set_value, menu; the first two actions come back as unknown action, cmd+s is planned"

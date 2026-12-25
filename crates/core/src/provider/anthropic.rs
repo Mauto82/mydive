@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn every_object_in_the_schema_is_closed() {
-        let s = closed(&schema(&TEST_OS));
+        let s = closed(&schema(&TEST_OS, true));
         assert_eq!(s["additionalProperties"], false);
         assert_eq!(
             s["properties"]["actions"]["items"]["additionalProperties"],
@@ -288,7 +288,7 @@ mod tests {
         let b = body(
             &AnthropicConfig::new(DEFAULT_MODEL, "k".into()),
             &msgs,
-            &schema(&TEST_OS),
+            &schema(&TEST_OS, true),
         );
         assert_eq!(b["system"], "rules");
         let turns = b["messages"].as_array().unwrap();
