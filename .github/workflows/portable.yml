@@ -96,7 +96,7 @@ jobs:
           assert "*" in typed and "[picture]" in typed, typed
       - name: Drive the desktop
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p mydive-windows -- --ignored --test-threads=1 --nocapture
+        run: cargo test --locked --no-fail-fast -p mydive-windows --lib --test desktop -- --ignored --test-threads=1 --nocapture
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@v7
