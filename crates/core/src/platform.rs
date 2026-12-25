@@ -136,6 +136,11 @@ pub trait Platform: Send + Sync {
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         None
     }
+    /// The extension left out of the file name in the focused field: what is typed there gets it
+    /// added (File Explorer, when it hides the extensions).
+    fn hidden_extension(&self) -> Option<String> {
+        None
+    }
     /// The apps mydive is running inside (terminal, IDE, the mydive app): keystrokes there are
     /// refused, a stray Return would run a command or send a message.
     fn host_apps(&self) -> Vec<String>;
@@ -209,6 +214,12 @@ pub struct Display {
     pub height: f64,
     /// The main display: it has the menu bar, and the origin of the coordinates.
     pub main: bool,
+}
+
+/// A file name without this extension, when it has it and something before it.
+pub fn without_extension<'a>(name: &'a str, ext: &str) -> Option<&'a str> {
+    let (stem, own) = name.rsplit_once('.')?;
+    (!stem.is_empty() && own.to_lowercase() == ext.to_lowercase()).then_some(stem)
 }
 
 /// Last path component of an app path, lowercase: "/Applications/Safari.app" -> "safari.app".

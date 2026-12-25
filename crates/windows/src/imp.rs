@@ -194,6 +194,10 @@ impl Platform for WindowsPlatform {
         elements::focused_text()
     }
 
+    fn hidden_extension(&self) -> Option<String> {
+        shell_items::hidden_extension()
+    }
+
     fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
         elements::scroll_position(x, y, horizontal)
     }

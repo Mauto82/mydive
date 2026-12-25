@@ -2235,6 +2235,79 @@ model reads has changed, so the suites were not run again.
 - Labels and questions are read in English and Italian only, and only English was tried.
 - Not tried: Windows 11 itself, a scaled display, more than one display.
 
+## 69. A model does its first tasks on Windows 11 (2026-12-24)
+
+GitHub's Windows 11 machine (`windows-11-arm`: Enterprise 25H2, English, 1024x768, 4 cores), thrown
+away after each run. glm-5.4 through Ollama cloud, `--verify 2`, 3 passes, nobody to say yes. Two
+suites of their own, 10 tasks to work on and 12 held out: File Explorer, Notepad, Edge, Settings,
+Calculator and Paint (`spike/tasks-windows*.toml`, `.github/workflows/windows-tasks.yml`).
+
+| | Succeeded | Median s/task | Median steps | Input tokens | False "done" |
+|---|---|---|---|---|---|
+| Development, first pass (once each) | 9/10 | 25.2 | 6.5 | 236k | 1 |
+| Development, after the rename fix | 30/30 | 19.7 | 6 | 644k | 0 |
+| **Development, now** | **30/30** | 16.4 | 6 | 660k | 0 |
+| Held-out, first time | 29/36 | 20.5 | 7.5 | 930k | 1, and 6 of broken checks |
+| Held-out, checks repaired | 35/36 | 22.5 | 8.5 | 1056k | 1 |
+| **Held-out, now** | **36/36** | 21.0 | 8 | 1036k | 0 |
+| The Mac's held-out suite, section 65 (15 other tasks, twice) | 30/30 | 16.0 | 5 | 726k | 0 |
+
+**How much the last held-out number is worth.** Less than it looks: two of the defects below were
+found by that suite, so it no longer says how myDive does on tasks it has not seen. The number that
+does is the first one, 29 of the 30 runs whose check worked. The tasks are short, and the Mac's are
+other tasks: the two columns do not compare one to one.
+
+**Two of my checks were wrong**, 6 of the 7 first failures: one lost a PowerShell variable to the
+shell and looked for nothing in the Recycle Bin; the other wrote "hide the extensions" in the
+registry, which the File Explorer already running never read, so the option was on when the model
+looked. The model had said so, rightly, three times.
+
+**Three defects of myDive, each with a false "done".** The screen looked right every time, so the
+model's own check could not catch them:
+
+- **An extension twice.** File Explorer hides extensions and adds them again: `new-name.txt` typed
+  in a rename field became `new-name.txt.txt`, shown as `new-name.txt`. Typed or set by number, the
+  hidden extension is now left out and the model is told.
+- **A list that shows a choice the app never got.** Set through accessibility, Paint's Save panel
+  said JPEG and the file was another format. By what was in the file: set as a value 0 of 3,
+  opened and selected 1 of 1, a real click 1 of 1; the arrows, my first fix, did not even reach the
+  choice. Lists are now opened and selected, and a web page's list, which ignored the value, takes it
+  (3 of 3).
+- **A name that shows and is not used.** The same in Notepad's Save panel: the name set and read
+  back right, the file saved with the old one in Documents. Names in panels, and File Explorer's
+  address bar, are now typed.
+
+My first probe of the lists measured the wrong thing: with "All files" chosen Notepad still added
+.txt, which seemed to prove the defect, until a real click did the same.
+
+**What Windows 11 showed before any model** (the desktop checks of sections 67 and 68, now 25 on
+each system):
+
+- The new Notepad reads characters sent without a key late and repeats the last one: "not saved"
+  came out "not ddddd". A text of 107 characters:
+
+  | How it is typed | Wrong on Windows 11 | On Windows Server |
+  |---|---|---|
+  | Characters without a key, 5 ms (before) | every time | 0 |
+  | The same, 15 or 30 ms | 1 of 4 each | |
+  | The characters' own keys, 5 ms | 4 of 4 (Shift lost) | |
+  | Own keys, 10 ms | 2 of about 70 | 0 |
+  | **Own keys, 15 ms, Shift held as long (now)** | 0 of 74 (2 of 24 while a terminal window was stealing the keys) | 0 |
+
+  It costs 1.8 s for 107 characters instead of 0.6. One "@" was still lost in about 8,000
+  characters.
+- An app opened with the Start menu open stayed behind it, on Windows Server too.
+- In the new Notepad the items of an open menu were not listed, and alt+n chose "Don't save"
+  without a question. Both fixed: 7 ways of choosing it, 7 questions.
+- The machine starts behind a first-run page, and something opens a terminal window every 30 s that
+  takes the keys. A script clears both before the checks (`.github/scripts/windows-desktop.ps1`):
+  that is the runner's, not Windows'.
+
+**On the Mac** no text the model reads changed, so the suites were not run again.
+
+**Known gaps:** a scaled display, several displays, Windows in Italian, a real user's machine with
+its own apps and notifications; a confirmation answered yes by a person; the lost character above.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

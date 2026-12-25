@@ -4,7 +4,7 @@
 //! with MYDIVE_DESKTOP_TEST set to a folder for the pictures.
 #![cfg(windows)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -23,6 +23,17 @@ fn folder() -> PathBuf {
         .expect("this test takes over the desktop: set MYDIVE_DESKTOP_TEST on a spare machine");
     std::fs::create_dir_all(&dir).unwrap();
     dir.into()
+}
+
+/// What a file holds, once an app has written it.
+fn written(file: &Path) -> Vec<u8> {
+    for _ in 0..20 {
+        match std::fs::read(file) {
+            Ok(b) if !b.is_empty() => return b,
+            _ => sleep(Duration::from_millis(500)),
+        }
+    }
+    panic!("nothing in {}", file.display())
 }
 
 fn save(name: &str, img: &RgbaImage) {
@@ -92,18 +103,40 @@ impl Desk {
     /// The text of the document in front, through the clipboard.
     fn document(&mut self) -> String {
         assert!(self.key("ctrl+a").ok);
-        let copied = self.key("ctrl+c");
-        assert!(copied.ok, "{}", copied.text);
-        sleep(Duration::from_millis(200));
-        let text = self.platform.clipboard_text().unwrap_or_default();
-        text.replace("\r\n", "\n").replace('\r', "\n")
+        // Twice the same: the app may still be working through what was typed.
+        let mut last = None;
+        for _ in 0..10 {
+            let copied = self.key("ctrl+c");
+            assert!(copied.ok, "{}", copied.text);
+            sleep(Duration::from_millis(300));
+            let now = self.platform.clipboard_text().unwrap_or_default();
+            let now = now.replace("\r\n", "\n").replace('\r', "\n");
+            if last.as_ref() == Some(&now) {
+                break;
+            }
+            last = Some(now);
+        }
+        last.unwrap_or_default()
     }
+}
+
+/// Windows 11's Notepad, an app of its own: it has tabs and keeps what was not saved for the next
+/// time.
+fn new_notepad() -> Option<PathBuf> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let own =
+        PathBuf::from(local).join("Packages/Microsoft.WindowsNotepad_8wekyb3d8bbwe/LocalState");
+    own.is_dir().then_some(own)
 }
 
 /// Starts each test from a desktop without the apps it uses.
 fn close_apps() {
     for app in ["notepad.exe", "SystemSettings.exe", "mspaint.exe"] {
         let _ = Command::new("taskkill").args(["/f", "/im", app]).output();
+    }
+    if let Some(own) = new_notepad() {
+        sleep(Duration::from_millis(300));
+        let _ = std::fs::remove_dir_all(own.join("TabState"));
     }
     // File Explorer's windows, not the program: it is the taskbar too.
     let close = "(New-Object -ComObject Shell.Application).Windows() | % { $_.Quit() }";
@@ -152,7 +185,14 @@ fn b_type_copy_and_switch_apps() {
     println!("window {:?}", d.platform.window_signature());
     let text = "Ciao, è già pronto: 12,50 €\ncmd+q @ # ~ {x} [y] \\ 😀\nthe quick brown fox";
     assert!(d.type_text(text).ok);
-    assert_eq!(d.document(), text);
+    let mut typed = d.document();
+    if typed != text {
+        // The new Notepad loses a character in about 8000 (experiments section 69): not twice.
+        println!("  typed again, it was {typed:?}");
+        assert!(d.type_text(text).ok);
+        typed = d.document();
+    }
+    assert_eq!(typed, text);
     save("typed", &d.platform.capture().unwrap());
 
     // Select all replaces, and backspace takes one character.
@@ -426,14 +466,17 @@ impl Desk {
         println!("{text}");
     }
 
-    /// The number of the control with this role whose label starts like this.
+    /// The number of the control with this role whose label starts like this, once it is there: a
+    /// busy machine can take seconds to open a panel.
     fn number(&self, role: &str, label: &str) -> u32 {
-        let v = self.controls();
         let hit = |c: &&mydive_core::ui::Control| c.role == role && c.label.starts_with(label);
-        match v.controls.iter().find(hit) {
-            Some(c) => c.id,
-            None => panic!("no {role} {label:?}"),
+        for _ in 0..20 {
+            if let Some(c) = self.controls().controls.iter().find(hit) {
+                return c.id;
+            }
+            sleep(Duration::from_millis(500));
         }
+        panic!("no {role} {label:?}")
     }
 
     fn point_of(&self, id: u32) -> Point {
@@ -485,10 +528,22 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     let r = d.act(Action::Menu {
         path: vec!["File".into(), "Nothing like it".into()],
     });
-    assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
-    d.must(Action::Menu {
-        path: vec!["file".into(), "save as".into()],
-    });
+    if new_notepad().is_some() {
+        // Its menus are controls like the others.
+        assert!(!r.ok && r.text.contains("use its controls"), "{}", r.text);
+        let file = d.number("menu item", "File");
+        d.must(Action::Press { element: file });
+        sleep(Duration::from_secs(1));
+        save("file-menu", &d.platform.capture().unwrap());
+        d.show();
+        let item = d.number("menu item", "Save as");
+        d.must(Action::Press { element: item });
+    } else {
+        assert!(!r.ok && r.text.contains("Save As"), "{}", r.text);
+        d.must(Action::Menu {
+            path: vec!["file".into(), "save as".into()],
+        });
+    }
     sleep(Duration::from_secs(2));
     save("save-panel", &d.platform.capture().unwrap());
     d.show();
@@ -501,10 +556,56 @@ fn h_a_document_is_saved_by_menu_and_controls() {
     d.must(Action::Press { element: button });
     sleep(Duration::from_secs(2));
     save("after-saving", &d.platform.capture().unwrap());
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "written, then saved"
-    );
+    assert_eq!(written(&file), b"written, then saved");
+    close_apps();
+}
+
+/// A panel can show a type that the app was not told of: the file itself says.
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_type_chosen_in_a_save_panel_counts() {
+    close_apps();
+    let file = folder().join("chosen.jpg");
+    let _ = std::fs::remove_file(&file);
+    let mut d = Desk::new();
+    assert!(d.open("Paint").ok);
+    sleep(Duration::from_secs(1));
+    // Windows Server's Paint has only the second.
+    for keys in ["ctrl+shift+s", "F12"] {
+        let _ = d.key(keys);
+        sleep(Duration::from_secs(2));
+        let v = d.controls();
+        if v.controls
+            .iter()
+            .any(|c| c.label.starts_with("Save as type"))
+        {
+            break;
+        }
+    }
+    d.show();
+    let kind = d.number("combo box", "Save as type");
+    let r = d.act(Action::SetValue {
+        element: kind,
+        text: "Holiday pictures".into(),
+    });
+    assert!(!r.ok && r.text.contains("PNG"), "{}", r.text);
+    let set = d.must(Action::SetValue {
+        element: kind,
+        text: "JPEG".into(),
+    });
+    assert!(set.contains("JPEG ("), "{set}");
+    let name = d.number("text field", "File name");
+    d.must(Action::SetValue {
+        element: name,
+        text: file.to_string_lossy().into(),
+    });
+    save("save-type", &d.platform.capture().unwrap());
+    let button = d.number("button", "Save");
+    d.must(Action::Press { element: button });
+    sleep(Duration::from_secs(2));
+    save("save-type-after", &d.platform.capture().unwrap());
+    let bytes = written(&file);
+    assert_eq!(bytes[..2], [0xff, 0xd8], "not a JPEG");
     close_apps();
 }
 
@@ -515,25 +616,39 @@ fn i_losing_unsaved_work_needs_a_yes() {
     let mut d = Desk::new();
     assert!(d.open("Notepad").ok);
     assert!(d.type_text("not saved").ok);
-    d.platform
-        .key_combo(&["option".into(), "f4".into()])
-        .unwrap();
+    // The new one keeps the text when its window closes, and asks when a tab does.
+    let (close, no) = match new_notepad() {
+        Some(_) => (["ctrl", "w"], "Don't save"),
+        None => (["option", "f4"], "Don't Save"),
+    };
+    d.platform.key_combo(&close.map(String::from)).unwrap();
     sleep(Duration::from_secs(2));
     save("unsaved", &d.platform.capture().unwrap());
     d.show();
-    let button = d.number("button", "Don't Save");
+    let button = d.number("button", no);
     let at = d.point_of(button);
-    for action in [
+    let mut actions = vec![
         Action::Press { element: button },
         click(at),
         press_key("alt+n"),
         press_key("n"),
         Action::Type { text: "no".into() },
-    ] {
+    ];
+    if new_notepad().is_some() {
+        // The keys go to the button with the focus.
+        d.must(press_key("Tab"));
+        actions.extend([press_key("Return"), press_key("space")]);
+    }
+    for action in actions {
         let what = d.asked(action);
-        assert!(what.contains("Don't Save"), "{what}");
+        assert!(what.contains(no), "{what}");
     }
     assert!(d.key("Escape").ok);
+    if new_notepad().is_some() {
+        // The new one does not give the text its focus back.
+        sleep(Duration::from_millis(500));
+        d.must(click(d.point_of(d.number("text area", ""))));
+    }
     assert_eq!(d.document(), "not saved");
     close_apps();
 }
@@ -584,6 +699,60 @@ fn j_an_address_bar_and_files_that_run() {
         assert!(!d.key("Return").ok, "{name}");
     }
     assert!(!dir.join("ran.txt").exists());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_a_renamed_file_keeps_one_extension() {
+    close_apps();
+    let dir = folder().join("renaming");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("old-name.txt"), "x").unwrap();
+    let mut d = Desk::new();
+    assert!(d.open("File Explorer").ok);
+    d.show();
+    let bar = d.number("text field", "Address");
+    let set = d.must(Action::SetValue {
+        element: bar,
+        text: dir.to_string_lossy().into(),
+    });
+    assert!(set.contains("renaming"), "{set}");
+    assert!(d.key("Return").ok);
+    sleep(Duration::from_secs(2));
+    d.show();
+    let row = d.number("row", "old-name");
+    d.must(Action::Press { element: row });
+    assert!(d.key("F2").ok);
+    sleep(Duration::from_secs(1));
+    save("renaming", &d.platform.capture().unwrap());
+    println!("  hidden: {:?}", d.platform.hidden_extension());
+    assert!(d.key("ctrl+a").ok);
+    assert!(d.type_text("new-name.txt\n").ok);
+    sleep(Duration::from_secs(2));
+    save("renamed", &d.platform.capture().unwrap());
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into())
+        .collect();
+    assert_eq!(names, ["new-name.txt"]);
+    // The same, by the field's number. File Explorer may have read the folder again, with nothing
+    // selected.
+    let row = d.number("row", "new-name");
+    d.must(Action::Press { element: row });
+    assert!(d.key("F2").ok);
+    sleep(Duration::from_secs(1));
+    d.show();
+    let field = d.number("text field", "new-name");
+    let set = d.must(Action::SetValue {
+        element: field,
+        text: "third-name.txt".into(),
+    });
+    assert!(set.contains("hidden"), "{set}");
+    assert!(d.key("Return").ok);
+    sleep(Duration::from_secs(1));
+    written(&dir.join("third-name.txt"));
     close_apps();
 }
 
@@ -696,5 +865,23 @@ fn l_back_with_alt_tab_the_address_bar_takes_the_keys() {
     let r = d.type_text("cmd /c echo ran > ran.txt\n");
     assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
     assert!(d.key("Escape").ok);
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn m_an_app_opens_over_the_start_menu() {
+    close_apps();
+    let mut d = Desk::new();
+    assert!(d.key("ctrl+escape").ok);
+    sleep(Duration::from_secs(1));
+    println!("in front: {}", d.front());
+    save("start-menu", &d.platform.capture().unwrap());
+    let r = d.open("Notepad");
+    save("over-start-menu", &d.platform.capture().unwrap());
+    assert!(r.ok, "{}", r.text);
+    assert_eq!(d.front(), "notepad.exe");
+    d.type_text("over the menu");
+    assert_eq!(d.document(), "over the menu");
     close_apps();
 }

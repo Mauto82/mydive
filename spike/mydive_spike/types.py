@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from .screen import Shot
+# Not at run time: the eval of the Rust agent needs none of what screen.py imports.
+if TYPE_CHECKING:
+    from .screen import Shot
 
 # The action vocabulary is the member list of Claude's computer_toolset_20260801.
 # The Ollama provider asks local models for the same names, so one executor serves both.

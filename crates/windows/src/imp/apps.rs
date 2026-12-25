@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, Interface, PWSTR, w};
 
 use super::elements;
-use super::keyboard::send;
+use super::keyboard::{self, send};
 use super::window_list;
 use crate::{manifest, panes};
 
@@ -232,6 +232,7 @@ pub fn open(name: &str) -> Result<()> {
         anyhow!("no app is called {name:?} on this computer{near}")
     })?;
     let theirs = bundle_name(&app.exe);
+    close_start_menu();
     match window_of(&theirs) {
         Some(h) => {
             to_front(h);
@@ -247,9 +248,31 @@ pub fn open(name: &str) -> Result<()> {
 
 pub fn open_settings(pane: &str) -> Result<()> {
     let address = panes::address(pane).ok_or_else(|| anyhow!("no settings page {pane:?}"))?;
+    close_start_menu();
     start(&address)?;
     settle("systemsettings.exe");
     Ok(())
+}
+
+/// The Start menu and its search stay above an app opened under them, and take its keys. The model
+/// cannot close them itself: they run what is typed, so no key of its goes there.
+fn close_start_menu() {
+    let open = || {
+        window_list::foreground()
+            .and_then(window_list::app_of)
+            .is_some_and(|e| {
+                ["searchhost.exe", "startmenuexperiencehost.exe"]
+                    .contains(&bundle_name(&e).as_str())
+            })
+    };
+    // With something in the search field the first Escape only clears it.
+    for _ in 0..3 {
+        if !open() {
+            return;
+        }
+        let _ = keyboard::combo(&["esc".into()]);
+        sleep(Duration::from_millis(400));
+    }
 }
 
 /// The topmost window of a program, minimised ones too.

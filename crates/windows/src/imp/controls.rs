@@ -3,15 +3,15 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
-use mydive_core::platform::UiTarget;
+use mydive_core::platform::{UiTarget, bundle_name, without_extension};
 use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, UiView};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::*;
 use windows::core::BSTR;
 
-use super::elements::{question, settle};
+use super::elements::{is_address_bar, question, settle};
 use super::uia::{Node, Reader, ask};
-use super::{menus, window_list};
+use super::{keyboard, menus, shell_items, window_list};
 
 /// The whole list stops here: a step must not wait for an app with thousands of elements.
 const READ_LIMIT: Duration = Duration::from_millis(1500);
@@ -144,8 +144,15 @@ impl Walk<'_> {
                 return;
             }
             self.visited += 1;
-            // The scroll bars' own arrows are for the wheel.
-            if k.offscreen || k.kind == UIA_ScrollBarControlTypeId {
+            // The new apps hold an open menu in a frame of no size, which counts as off the screen.
+            let (left, top, right, bottom) = k.rect;
+            let frame = right <= left && bottom <= top && k.kind == UIA_WindowControlTypeId;
+            // The scroll bars' own arrows are for the wheel; an open menu's window is read by
+            // itself.
+            if k.offscreen && !frame
+                || k.kind == UIA_ScrollBarControlTypeId
+                || k.class == window_list::POPUP_HOST
+            {
                 continue;
             }
             let row = is_row(&k);
@@ -274,7 +281,7 @@ pub fn target(id: u32) -> Option<UiTarget> {
             center: h.node.center(),
             role: h.role.clone(),
             label: h.label.clone(),
-            question: question(r, h.window),
+            question: question(r, Some(&h.node), h.window),
         })
     })?
 }
@@ -365,8 +372,150 @@ pub fn press(id: u32) -> Result<String> {
     })
 }
 
-pub fn set_value(id: u32, text: &str) -> Result<String> {
+/// Gives the focus to a field that only believes the keyboard, and says whether it is one and the
+/// keys go there: the name in an Open or Save panel (a name set in any other way shows in the
+/// field, and Windows 11's Notepad saves with the one that was there before), and an address bar
+/// (File Explorer's stays as it was).
+fn focus_typed_field(id: u32) -> bool {
+    ask(move |r| {
+        let h = r.held.get(&id)?;
+        let window = HWND(h.window as *mut _);
+        let combo = |n: &Node| n.kind == UIA_ComboBoxControlTypeId;
+        let name = || {
+            window_list::class(window) == "#32770" && r.around(h.node.clone(), 2).iter().any(combo)
+        };
+        let address = || {
+            window_list::app_of(window)
+                .is_some_and(|a| is_address_bar(r, &h.node, &bundle_name(&a)))
+        };
+        if h.node.password || !(name() || address()) {
+            return None;
+        }
+        unsafe { h.node.el.SetFocus() }.ok()?;
+        Some(has_keys(r, h, UIA_EditControlTypeId))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
+/// Whether the keys go to a control of this kind, where the listed one is.
+fn has_keys(r: &Reader, h: &Held, kind: UIA_CONTROLTYPE_ID) -> bool {
+    let Some(has) = r.focused().filter(|n| n.kind == kind) else {
+        return false;
+    };
+    let (left, top, right, bottom) = h.node.rect;
+    has.center().is_some_and(|(x, y)| {
+        (left as f64..=right as f64).contains(&x) && (top as f64..=bottom as f64).contains(&y)
+    }) && window_list::foreground() == Some(HWND(h.window as *mut _))
+}
+
+/// The place of the choice a text means: the whole name, then its beginning, then a part of it.
+fn choice(names: &[String], text: &str) -> Option<usize> {
+    let names: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).collect();
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let first = |is: &dyn Fn(&String) -> bool| names.iter().position(is);
+    first(&|n| *n == text)
+        .or_else(|| first(&|n| n.starts_with(&text)))
+        .or_else(|| first(&|n| n.contains(&text)))
+}
+
+/// Chooses in a drop-down list by opening it and selecting, as a person does. Set as a value it
+/// shows the choice and the app is not told: Paint wrote another format in a file called .jpg.
+/// `None` when its choices cannot be read, or when it takes any text.
+fn choose(id: u32, text: &str) -> Option<Result<String>> {
     let text = text.to_string();
+    ask(move |r| {
+        let h = r.held.get(&id)?;
+        let now = r.read(&h.node.el)?;
+        if now.kind != UIA_ComboBoxControlTypeId
+            || !now.enabled
+            || !r.inside(&now, &[UIA_EditControlTypeId]).is_empty()
+        {
+            return None;
+        }
+        let list: IUIAutomationExpandCollapsePattern =
+            unsafe { now.el.GetCurrentPatternAs(UIA_ExpandCollapsePatternId) }.ok()?;
+        // Some lists have their choices only while open.
+        let _ = unsafe { list.Expand() };
+        settle();
+        let items = r.inside(&now, &[UIA_ListItemControlTypeId]);
+        let names: Vec<String> = items.iter().map(|n| n.name.clone()).collect();
+        let what = format!("e{id} {} {:?}", h.role, h.label);
+        let chosen = choice(&names, &text).map(|i| {
+            unsafe {
+                items[i]
+                    .el
+                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    )
+                    .and_then(|p| p.Select())
+            }
+            .map_err(|e| anyhow!("choosing in {what} failed: {e}: open it and click the choice"))
+        });
+        settle();
+        let _ = unsafe { list.Collapse() };
+        settle();
+        match chosen {
+            _ if names.is_empty() => None,
+            Some(done) => Some(done.map(|()| value_now(r, &now.el, &what, &text))),
+            None => {
+                let shown: Vec<_> = names.iter().take(30).map(|n| format!("{n:?}")).collect();
+                let shown = shown.join(", ");
+                Some(Err(anyhow!(
+                    "{what} has no choice {text:?}: it has {shown}"
+                )))
+            }
+        }
+    })?
+}
+
+/// What a control says after a value was given to it.
+fn value_now(r: &Reader, el: &IUIAutomationElement, what: &str, text: &str) -> String {
+    let plain = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
+    let now = r.read(el);
+    match now.and_then(|n| n.value.or(n.range.map(|v| v.to_string()))) {
+        Some(v) if plain(&v) == plain(text) => format!("set {what} to {text:?}"),
+        Some(v) => format!("set {what}: it now says {v:?}"),
+        None => format!("set {what}"),
+    }
+}
+
+pub fn set_value(id: u32, text: &str) -> Result<String> {
+    // The name of a file being renamed, where its extension is hidden and added again.
+    if text.contains('.')
+        && let Some(ext) = shell_items::hidden_extension()
+        && let Some(stem) = without_extension(text, &ext)
+        && ask(move |r| has_keys(r, r.held.get(&id)?, UIA_EditControlTypeId).then_some(()))
+            .flatten()
+            .is_some()
+    {
+        return Ok(format!(
+            "{} (extensions are hidden here and the file's own is added: myDive left it out, so \
+             it is not doubled)",
+            set_value(id, stem)?
+        ));
+    }
+    let text = text.to_string();
+    if let Some(chosen) = choose(id, &text) {
+        return chosen;
+    }
+    // A line break would press the panel's button.
+    if !text.contains(char::is_control) && focus_typed_field(id) {
+        keyboard::combo(&["home".into()])?;
+        keyboard::combo(&["shift".into(), "end".into()])?;
+        if text.is_empty() {
+            keyboard::combo(&["delete".into()])?;
+        }
+        keyboard::type_text(&text)?;
+        return on_control(id, move |r, h, now| {
+            settle();
+            let what = format!("e{id} {} {:?}", h.role, h.label);
+            Ok(value_now(r, &now.el, &what, &text))
+        });
+    }
     on_control(id, move |r, h, now| {
         let el = &now.el;
         let _ = unsafe { el.SetFocus() };
@@ -395,16 +544,32 @@ pub fn set_value(id: u32, text: &str) -> Result<String> {
         if now.password {
             return Ok(format!("set {what}"));
         }
-        let after = r.read(el);
-        let now = after.and_then(|n| n.value.or(n.range.map(|v| v.to_string())));
-        Ok(match now {
-            Some(v)
-                if v.replace("\r\n", "\n").trim_end() == text.replace("\r\n", "\n").trim_end() =>
-            {
-                format!("set {what} to {text:?}")
-            }
-            Some(v) => format!("set {what}: it now says {v:?}"),
-            None => format!("set {what}"),
-        })
+        Ok(value_now(r, el, &what, &text))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choice;
+
+    #[test]
+    fn a_choice_by_its_name_or_a_part_of_it() {
+        let names = [
+            "Paint Project File",
+            "PNG (*.png)",
+            "JPEG (*.jpg;*.jpeg)",
+            "All",
+        ];
+        let names = names.map(String::from);
+        for (text, at) in [
+            ("JPEG", Some(2)),
+            ("png (*.png)", Some(1)),
+            ("*.jpg", Some(2)),
+            ("al", Some(3)),
+            ("GIF", None),
+            (" ", None),
+        ] {
+            assert_eq!(choice(&names, text), at, "{text}");
+        }
+    }
 }

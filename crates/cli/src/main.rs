@@ -236,6 +236,9 @@ fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
         ProviderKind::Ollama => {
             let mut cfg = OllamaConfig::new(&a.model);
             cfg.host = a.ollama_host.clone();
+            cfg.key = std::env::var("OLLAMA_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty());
             Box::new(OllamaProvider::new(cfg)?)
         }
         ProviderKind::Openrouter => {

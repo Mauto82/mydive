@@ -319,6 +319,11 @@ mod tests {
         keyboard::type_text("cmd").unwrap();
         sleep(Duration::from_millis(500));
         let took = elements::return_runs().as_deref() == Some("cmd");
+        if !took {
+            let front = window_list::foreground().and_then(window_list::app_of);
+            println!("  the keys went elsewhere, in front {front:?}");
+            focus("after typing");
+        }
         keys(&["esc"]);
         keys(&["esc"]);
         took
@@ -383,6 +388,66 @@ mod tests {
         }
     }
 
+    /// Where the new apps put an open menu and a question: only printed.
+    #[test]
+    #[ignore = "takes over the desktop"]
+    fn what_new_apps_open() {
+        let windows = |when: &str| {
+            println!("OPEN {when}");
+            for h in window_list::on_screen() {
+                let id = h.0 as isize;
+                let kids = ask(move |r| {
+                    let root = r.window(id)?;
+                    let inside = r.children(&root);
+                    let all: Vec<String> = inside
+                        .iter()
+                        .map(|n| {
+                            format!(
+                                "{} {:?} {:?} off {}",
+                                n.kind.0, n.class, n.name, n.offscreen
+                            )
+                        })
+                        .collect();
+                    let items = r.inside(&root, &[UIA_MenuItemControlTypeId]).len();
+                    Some(format!("{items} menu items, children {all:?}"))
+                });
+                println!(
+                    "OPEN   {id} pid {} {:?} {:?} {:?} opaque {} {:?}",
+                    window_list::pid_of(h),
+                    window_list::class(h),
+                    window_list::title(h),
+                    window_list::rect_of(h, false),
+                    window_list::is_opaque(h),
+                    kids.flatten().unwrap_or_default()
+                );
+            }
+            println!("OPEN   in front {:?}", window_list::foreground());
+            ask(|r| {
+                let chain = r.focused().map(|n| r.around(n, 12)).unwrap_or_default();
+                for n in chain {
+                    println!(
+                        "OPEN     {} {:?} {:?} {:?} {:?}",
+                        n.kind.0, n.class, n.id, n.name, n.rect
+                    );
+                }
+            });
+        };
+        kill_notepad();
+        apps::open("Notepad").unwrap();
+        sleep(Duration::from_secs(2));
+        keyboard::type_text("not saved").unwrap();
+        keys(&["option", "f"]);
+        windows("the File menu, by alt+f");
+        keys(&["esc"]);
+        keys(&["esc"]);
+        keys(&["ctrl", "w"]);
+        windows("the question of a closed tab");
+        keys(&["tab"]);
+        focus("one tab further");
+        keys(&["esc"]);
+        kill_notepad();
+    }
+
     #[test]
     #[ignore = "looks at the desktop"]
     fn what_the_taskbar_names() {
@@ -430,6 +495,14 @@ mod tests {
         apps::open("Notepad").unwrap();
         sleep(Duration::from_secs(1));
         keys(&["ctrl", "o"]);
+        // A busy machine can take seconds to open it: the keys would go to the document.
+        for _ in 0..50 {
+            if window_list::foreground().is_some_and(|w| window_list::class(w) == "#32770") {
+                break;
+            }
+            sleep(Duration::from_millis(200));
+        }
+        sleep(Duration::from_millis(500));
         focus("the name in an Open panel");
         let name = elements::return_runs();
         keys(&["option", "d"]);

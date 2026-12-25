@@ -1,5 +1,5 @@
 //! Ollama's `/api/chat`: local models, or Ollama cloud models (`glm-5.4:cloud`) through the
-//! local Ollama app. Structured outputs (`format` = JSON schema) keep replies parseable.
+//! local Ollama app, or straight from ollama.com with a key. Structured outputs (`format` = JSON schema) keep replies parseable.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -21,6 +21,8 @@ pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
 #[derive(Debug, Clone)]
 pub struct OllamaConfig {
     pub host: String,
+    /// For ollama.com itself: the local app signs in on its own.
+    pub key: Option<String>,
     pub model: String,
     pub num_ctx: u32,
     pub think: bool,
@@ -30,6 +32,7 @@ impl OllamaConfig {
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             host: DEFAULT_HOST.into(),
+            key: None,
             model: model.into(),
             num_ctx: 16384,
             think: false,
@@ -37,7 +40,12 @@ impl OllamaConfig {
     }
 
     pub fn is_cloud(&self) -> bool {
-        self.model.ends_with(":cloud") || self.model.ends_with("-cloud")
+        self.model.ends_with(":cloud") || self.model.ends_with("-cloud") || self.at_ollama_com()
+    }
+
+    fn at_ollama_com(&self) -> bool {
+        let host = self.host.trim_end_matches('/');
+        host == "https://ollama.com"
     }
 }
 
@@ -82,10 +90,12 @@ impl Transport for OllamaTransport {
             "options": {"temperature": temperature, "num_ctx": self.cfg.num_ctx},
         });
         let url = format!("{}/api/chat", self.cfg.host.trim_end_matches('/'));
-        let resp = self
-            .http
-            .post(&url)
-            .json(&body)
+        let mut req = self.http.post(&url).json(&body);
+        // To no other address: the host is a setting, the key is the user's account.
+        if let Some(key) = self.cfg.key.as_ref().filter(|_| self.cfg.at_ollama_com()) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req
             .send()
             .with_context(|| format!("cannot reach Ollama at {url}"))?;
         let status = resp.status();
@@ -168,6 +178,29 @@ impl Provider for OllamaProvider {
             (true, _) => notice::AT_OLLAMA_CLOUD.plain(),
             (false, true) => notice::AT_THIS_COMPUTER.plain(),
             (false, false) => notice::AT_OLLAMA_SERVER.with(&[("host", &self.cfg.host)]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_ollama_com_is_the_cloud_and_gets_the_key() {
+        let at = |host: &str| OllamaConfig {
+            host: host.into(),
+            ..OllamaConfig::new("glm-5.4")
+        };
+        assert!(at("https://ollama.com").at_ollama_com());
+        assert!(at("https://ollama.com/").is_cloud());
+        for host in [
+            DEFAULT_HOST,
+            "http://ollama.com",
+            "https://ollama.com.example.org",
+            "https://ollama.com@example.org",
+        ] {
+            assert!(!at(host).at_ollama_com(), "{host}");
         }
     }
 }

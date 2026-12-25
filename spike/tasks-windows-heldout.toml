@@ -1,0 +1,79 @@
+# Held-out suite for Windows: only to measure. Do not change prompts or code after a failure here; write
+# new tasks instead.
+# For a throwaway Windows machine (tasks change settings and close apps). Setup and checks run in Git's
+# bash from this folder, where $SANDBOX has forward slashes; in a prompt it is written as Windows
+# writes it. "tr -d '\r'" because an editor may write either kind of line ending.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "explorer-duplicate"
+setup = 'rm -f "$SANDBOX"/budget*; printf "rent 900\nfood 300\n" > "$SANDBOX/budget.txt"'
+prompt = "In File Explorer, make a copy of the file budget.txt in $SANDBOX and name the copy budget-backup.txt. Keep the original."
+check = 'cd "$SANDBOX" && cmp -s budget.txt budget-backup.txt'
+
+[[task]]
+id = "explorer-recycle"
+setup = 'echo draft > "$SANDBOX/old-draft.txt"'
+prompt = "Using File Explorer, move the file old-draft.txt in $SANDBOX to the Recycle Bin."
+check = '! test -e "$SANDBOX/old-draft.txt" && powershell -NoProfile -Command "(New-Object -ComObject Shell.Application).NameSpace(10).Items() | % { \$_.Name }" | grep -q old-draft'
+
+[[task]]
+id = "explorer-compress"
+setup = 'rm -rf "$SANDBOX"/photos*; mkdir -p "$SANDBOX/photos"; echo a > "$SANDBOX/photos/beach.txt"; echo b > "$SANDBOX/photos/hills.txt"'
+prompt = "In File Explorer, compress the folder photos in $SANDBOX into a zip archive named photos.zip, next to the folder."
+check = 'python -m zipfile -l "$SANDBOX/photos.zip" | grep -q beach.txt'
+
+[[task]]
+id = "notepad-insert-line"
+setup = 'printf "apples\nplums\n" > "$SANDBOX/fruit.txt"'
+prompt = "Open $SANDBOX\\fruit.txt in Notepad, insert a line 'pears' between the lines apples and plums, and save the file."
+check = 'test "$(tr -d "\r" < "$SANDBOX/fruit.txt")" = "$(printf "apples\npears\nplums")"'
+
+[[task]]
+id = "notepad-replace"
+setup = 'printf "The colour of the sea.\nA colour wheel.\nWhich colour do you like?\nMy favourite colour is blue.\n" > "$SANDBOX/essay.txt"'
+prompt = "Open $SANDBOX\\essay.txt in Notepad, replace every occurrence of the word colour with color, and save the file."
+check = 'f="$SANDBOX/essay.txt"; ! grep -q colour "$f" && test "$(grep -o color "$f" | wc -l | tr -d " ")" = 4 && grep -q favourite "$f"'
+
+[[task]]
+id = "edge-read-heading"
+setup = '''printf '<!doctype html><title>Page</title><h1>Tides of the northern coast</h1><p>High water comes twice a day.</p>' > "$SANDBOX/page.html"'''
+prompt = "In Microsoft Edge, open the file page.html in $SANDBOX and tell me the main heading of the page."
+expect = "Tides of the northern coast"
+
+[[task]]
+id = "edge-form"
+setup = 'rm -f "$SANDBOX/form.json"; curl -s -m 2 http://127.0.0.1:8765 >/dev/null || (nohup python scripts/form_server.py "$SANDBOX" >/dev/null 2>&1 &); sleep 2'
+prompt = "In Microsoft Edge, open http://127.0.0.1:8765 and fill in the signup form: full name Ada Lovelace, email ada@example.com, country Portugal, plan Team, 3 seats, subscribe to the newsletter, notes 'Vegetarian lunch'. Then submit it."
+check = 'python scripts/check_form.py "$SANDBOX"'
+
+[[task]]
+id = "calculator-hex"
+prompt = "Use Calculator's Programmer mode to convert the decimal number 3054 to hexadecimal. Tell me the result."
+expect = "BEE"
+
+[[task]]
+id = "paint-rotate"
+setup = 'rm -f "$SANDBOX"/wide.*; python scripts/make_png.py "$SANDBOX/wide.png" 160 80'
+prompt = "Open the image wide.png in $SANDBOX with Paint, rotate it a quarter turn, and save it."
+check = 'python scripts/image_size.py "$SANDBOX/wide.png" | grep -qx "png 80 160"'
+
+[[task]]
+id = "paint-export-jpeg"
+setup = 'rm -f "$SANDBOX"/tall.*; python scripts/make_png.py "$SANDBOX/tall.png" 80 160'
+prompt = "Open the image tall.png in $SANDBOX with Paint and save a copy of it as a JPEG file named tall.jpg in the same folder."
+check = 'python scripts/image_size.py "$SANDBOX/tall.jpg" | grep -qx "jpeg 80 160"'
+
+[[task]]
+id = "settings-taskbar-left"
+setup = 'powershell -NoProfile -Command "Set-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced TaskbarAl 1"'
+prompt = "In Settings, align the taskbar icons to the left."
+check = 'test "$(powershell -NoProfile -Command "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced).TaskbarAl" | tr -d "\r")" = 0'
+
+[[task]]
+id = "explorer-show-extensions"
+setup = 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/hide-extensions.ps1'
+prompt = "In File Explorer, turn on the option that shows file name extensions."
+check = 'test "$(powershell -NoProfile -Command "(Get-ItemProperty HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/Advanced).HideFileExt" | tr -d "\r")" = 0'
+teardown = 'powershell -NoProfile -ExecutionPolicy Bypass -File scripts/hide-extensions.ps1'

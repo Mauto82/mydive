@@ -13,7 +13,7 @@ use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, trun
 use crate::keys::{MODIFIERS, has, parse_combo};
 use crate::notice::{self, Notice};
 use crate::os::Os;
-use crate::platform::{Platform, UiTarget, WindowSig, bundle_name};
+use crate::platform::{Platform, UiTarget, WindowSig, bundle_name, without_extension};
 use crate::screen::Screen;
 use crate::ui;
 
@@ -426,6 +426,10 @@ impl Executor {
                 ),
             ));
         }
+        // File Explorer adds the extension it hides: "new.txt" typed there becomes "new.txt.txt",
+        // and nothing on the screen says so.
+        let hidden = self.without_hidden_extension(text);
+        let text = hidden.as_deref().unwrap_or(text);
         // Finder's rename field and the Save panel's name field select the name without its
         // extension: "budget-backup.txt" typed there becomes "budget-backup.txt.txt". Models
         // retype the full name every time, so select the whole name first.
@@ -483,6 +487,13 @@ impl Executor {
             }
             typed += piece.chars().count();
         }
+        if hidden.is_some() {
+            return Ok(ActionResult::text(
+                id,
+                "OK (extensions are hidden here and this field adds the file's own: myDive typed \
+                 the name without it, so it is not doubled)",
+            ));
+        }
         if whole_name {
             return Ok(ActionResult::text(
                 id,
@@ -491,6 +502,16 @@ impl Executor {
             ));
         }
         Ok(ActionResult::ok(id))
+    }
+
+    /// A file name to type where its extension is hidden and added again, without the extension.
+    fn without_hidden_extension(&self, text: &str) -> Option<String> {
+        let name = text.trim_end_matches('\n');
+        if name.contains('\n') || !name.contains('.') {
+            return None;
+        }
+        let stem = without_extension(name, &self.platform.hidden_extension()?)?;
+        Some(format!("{stem}{}", &text[name.len()..]))
     }
 
     /// The focused field holds a file name with only its stem selected, and the text to type ends
