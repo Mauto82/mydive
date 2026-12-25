@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -34,6 +34,11 @@ pub struct Model(Arc<Mutex<Script>>);
 impl Model {
     /// At the address the settings have until they are changed.
     pub fn start() -> Self {
+        static ONE: OnceLock<Model> = OnceLock::new();
+        ONE.get_or_init(Self::listen).clone()
+    }
+
+    fn listen() -> Self {
         let model = Self(Arc::default());
         let listener = TcpListener::bind("127.0.0.1:11434").unwrap();
         let answering = model.clone();

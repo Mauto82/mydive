@@ -126,10 +126,7 @@ fn under(x: i32, y: i32) -> HWND {
 /// Whether the orb is drawn around this point: its dark violet, beside the drawing in its middle.
 /// Clicks do not tell: the app knows the right place even when the page draws it elsewhere.
 fn orb_drawn(desk: &WindowsPlatform, x: i32, y: i32) -> bool {
-    orb_in(&desk.capture().unwrap(), x, y)
-}
-
-fn orb_in(img: &RgbaImage, x: i32, y: i32) -> bool {
+    let img = desk.capture().unwrap();
     let violet = |(dx, dy): &(i32, i32)| {
         // Its window can reach out of the screen.
         let (Ok(x), Ok(y)) = (u32::try_from(x + dx), u32::try_from(y + dy)) else {
@@ -152,6 +149,37 @@ fn orb_in(img: &RgbaImage, x: i32, y: i32) -> bool {
         (14, 14),
     ];
     around.iter().filter(|d| violet(d)).count() >= 4
+}
+
+/// The average colour of the orb's middle in a picture of the desktop, whatever its size.
+fn colour_at(img: &RgbaImage, desk: &WindowsPlatform, at: (i32, i32)) -> [i32; 3] {
+    let scale = img.width() as f64 / desk.screen_size().unwrap().0;
+    let (mut sum, mut n) = ([0i64; 3], 0);
+    for dx in -20..20 {
+        for dy in -20..20 {
+            let to = |v: i32| (v as f64 * scale) as u32;
+            let p = img.get_pixel(to(at.0 + dx), to(at.1 + dy)).0;
+            (0..3).for_each(|c| sum[c] += p[c] as i64);
+            n += 1;
+        }
+    }
+    sum.map(|s| (s / n) as i32)
+}
+
+/// A model's picture has something else where the user's screen has the orb: what is behind it, not
+/// the grey a window that is kept out is painted with.
+fn orb_only_on_screen(
+    seen: &RgbaImage,
+    screen: &RgbaImage,
+    desk: &WindowsPlatform,
+    orb: (i32, i32),
+) {
+    let (model, user) = (colour_at(seen, desk, orb), colour_at(screen, desk, orb));
+    println!("  at the orb's place {model:?}, on the screen {user:?}");
+    let apart: i32 = (0..3).map(|c| (model[c] - user[c]).abs()).sum();
+    assert!(apart > 60, "the orb is in the picture");
+    let grey = model.iter().all(|c| (c - 128).abs() <= 4);
+    assert!(!grey, "a grey window is in the picture");
 }
 
 fn picture(desk: &WindowsPlatform, name: &str) {

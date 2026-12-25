@@ -1,10 +1,13 @@
 //! Processes, asked to the kernel: the program of one, and who runs myDive.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use mydive_core::platform::bundle_name;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
-use windows::Win32::System::Console::GetConsoleWindow;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND};
+use windows::Win32::System::Console::{
+    AttachConsole, FreeConsole, GetConsoleWindow, SetConsoleCtrlHandler,
+};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -135,6 +138,25 @@ pub fn own_hosts() -> Vec<String> {
     apps_in(&hosts)
 }
 
+/// What `ask` says of the window of a process's console. This process enters that console for a
+/// moment, as Windows wants to tell it: none when it is in one already (a command, a debug build).
+fn in_console_of<T>(pid: u32, ask: impl FnOnce(HWND) -> Option<T>) -> Option<T> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // A Ctrl+C typed there meanwhile would end this process too.
+    let deaf = |on: bool| {
+        let _ = unsafe { SetConsoleCtrlHandler(None, on) };
+    };
+    deaf(true);
+    let said = unsafe { AttachConsole(pid) }.ok().and_then(|()| {
+        let said = ask(unsafe { GetConsoleWindow() });
+        let _ = unsafe { FreeConsole() };
+        said
+    });
+    deaf(false);
+    said
+}
+
 /// The programs whose windows a process is shown in, nearest first: that of the first process from
 /// it up that has a window (an app, a shell in a console of its own), and what draws that window
 /// when it is another: a console, or the terminal Windows handed the console to.
@@ -143,7 +165,10 @@ pub fn shown_in(pid: u32) -> Vec<String> {
         if apps_in(std::slice::from_ref(&exe)).is_empty() {
             return Vec::new();
         }
-        let screens = window_list::screens_of(pid);
+        let mut screens = window_list::screens_of(pid);
+        if screens.is_empty() {
+            screens.extend(in_console_of(pid, window_list::terminal_of));
+        }
         if screens.is_empty() {
             continue;
         }
@@ -195,6 +220,8 @@ mod tests {
             .creation_flags(NEW_CONSOLE)
             .spawn()
             .unwrap();
+        // The app has no console, and only then can it ask for another's.
+        let _ = unsafe { FreeConsole() };
         let mut names = Vec::new();
         // A console of its own, or the terminal the user chose for them.
         let right = |n: &[String]| n == ["cmd.exe", "conhost.exe"] || n == ["windowsterminal.exe"];

@@ -133,7 +133,7 @@ jobs:
         run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture open::"
       - name: Tasks in the orb, with a model that is the test itself
         if: ${{ !cancelled() }}
-        run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture tasks::"
+        run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture --test-threads=1 tasks::"
       - name: Claude's connection
         if: ${{ !cancelled() }}
         run: "cargo test --locked -p mydive-windows --test app -- --ignored --nocapture claude::"

@@ -12,7 +12,7 @@ use mydive_core::platform::Platform;
 use mydive_windows::WindowsPlatform;
 use serde_json::{Value, json};
 
-use crate::{Found, ORB, Orb, exe, orb_drawn, orb_in, picture, start, visible, wait, window};
+use crate::{Found, ORB, Orb, exe, orb_only_on_screen, picture, start, visible, wait, window};
 
 struct Claude {
     relay: Child,
@@ -94,6 +94,7 @@ fn through_the_app() {
     // A no closes the connection, and the same program does not ask again.
     let app = start();
     let orb = app.ready();
+    let at = orb.center();
     let claude = Claude::start();
     let asks = orb.wait_for("Needs you");
     picture(&desk, "claude-asks");
@@ -112,7 +113,6 @@ fn through_the_app() {
     let _app = Found(pid);
     std::thread::sleep(Duration::from_secs(3));
     let orb = Orb::new(window);
-    let at = orb.center();
     orb.wait_for("Needs you");
     orb.press("Allow");
     let hello = claude.answer(20).expect("no answer to initialize");
@@ -127,10 +127,7 @@ fn through_the_app() {
     let img = img.to_rgba8();
     let dir = std::path::PathBuf::from(std::env::var("MYDIVE_DESKTOP_TEST").unwrap());
     img.save(dir.join("model-claude.png")).unwrap();
-    let scale = img.width() as f64 / desk.screen_size().unwrap().0;
-    let to = |v: i32| (v as f64 * scale).round() as i32;
-    assert!(orb_drawn(&desk, at.0, at.1), "it is on the user's screen");
-    assert!(!orb_in(&img, to(at.0), to(at.1)), "Claude sees the orb");
+    orb_only_on_screen(&img, &desk.capture().unwrap(), &desk, at);
 
     // The emergency stop: Claude's next action waits for the user, and so does a new connection.
     desk.key_combo(&["ctrl".into(), "option".into(), "esc".into()])

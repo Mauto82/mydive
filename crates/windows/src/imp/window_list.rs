@@ -200,17 +200,25 @@ pub struct Screen {
     pub terminal: bool,
 }
 
+/// The terminal that a console was handed to: the console's window never shows, and the terminal's
+/// owns it.
+pub fn terminal_of(console: HWND) -> Option<Screen> {
+    if console.is_invalid() || class(console) != "PseudoConsoleWindow" {
+        return None;
+    }
+    let owner = unsafe { GetAncestor(console, GA_ROOTOWNER) };
+    (!owner.is_invalid() && owner != console).then_some(Screen {
+        window: owner,
+        terminal: true,
+    })
+}
+
 /// The windows with a title that are process `pid`'s, minimised ones too. A console counts as the
-/// first program's in it; one handed to a terminal is a window that never shows, owned by the
-/// terminal's.
+/// first program's in it.
 pub fn screens_of(pid: u32) -> Vec<Screen> {
     let screen = |h: HWND| {
         if class(h) == "PseudoConsoleWindow" {
-            let owner = unsafe { GetAncestor(h, GA_ROOTOWNER) };
-            return (!owner.is_invalid() && owner != h).then_some(Screen {
-                window: owner,
-                terminal: true,
-            });
+            return terminal_of(h);
         }
         let shows = unsafe { IsWindowVisible(h) }.as_bool() && !title(h).is_empty();
         shows.then_some(Screen {
