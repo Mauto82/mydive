@@ -15,7 +15,20 @@ use super::{Purpose, Setup};
 use crate::notices;
 
 /// The oldest macOS the helper runs on (SpeechAnalyzer).
-pub const MIN_MACOS: u32 = 26;
+#[cfg(target_os = "macos")]
+const MIN_MACOS: u32 = 26;
+
+/// Whether this system can run the helper.
+pub fn runs_here() -> Result<(), Notice> {
+    #[cfg(target_os = "macos")]
+    if mydive_macos::os_major() < MIN_MACOS {
+        return Err(notices::VOICE_MACOS.with(&[("version", &MIN_MACOS)]));
+    }
+    #[cfg(windows)]
+    return Err(notices::VOICE_NOT_HERE.plain());
+    #[cfg(not(windows))]
+    Ok(())
+}
 
 #[derive(Deserialize)]
 pub struct Line {

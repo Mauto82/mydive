@@ -2720,6 +2720,7 @@ dependencies = [
  "mydive-macos",
  "mydive-mcp",
  "mydive-store",
+ "mydive-windows",
  "serde",
  "serde_json",
  "tauri",

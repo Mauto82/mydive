@@ -1,0 +1,23 @@
+{
+  "orb.stopHint": " · clicca per fermare (Ctrl+Alt+Esc)",
+  "idle.hold": "clicca e di' cosa fare, clicca di nuovo per eseguire",
+  "set.usingText": "Clicca l'orb e scrivi cosa fare. Ctrl+Alt+Esc ferma un'attività in corso; se muovi il mouse si mette in pausa.",
+  "set.languageAuto": "Come Windows",
+  "set.keyPlaceholder": "salvata in Gestione credenziali di Windows",
+  "set.keySaved": "Salvata in Gestione credenziali",
+  "set.keychainWait": "In attesa di Gestione credenziali di Windows.",
+  "set.driver": "Chi usa il PC",
+  "set.found": "Trovati su questo PC",
+  "set.claudeHow": "Dai il compito in Claude Code o nell'app Claude: Claude guarda lo schermo e usa mouse e tastiera attraverso myDive, con i permessi e le regole di sicurezza di myDive (Ctrl+Alt+Esc e muovere il mouse lo fermano). La prima volta che un programma si collega, l'orb chiede se consentirlo.",
+  "set.clients": "Possono usare il PC",
+  "set.voiceHold": "Clic sull'orb",
+  "set.voiceFoot": "La voce non è ancora disponibile su Windows.",
+  "set.micGainWhy": "solo per myDive: il volume d'ingresso del PC resta com'è",
+  "set.logsWhy": "su questo PC, per il debug",
+  "set.profileFoot": "Un profilo è un file di testo: esportalo per portarlo su un altro PC o darlo ai colleghi. Non contiene chiavi né password. È un consiglio, non un lucchetto: il modello segue un profilo, non ne è vincolato.",
+  "notice.resume_killed": "myDive si è fermato perché hai premuto Ctrl+Alt+Esc.\n\nPuò continuare a usare mouse e tastiera?",
+  "notice.keychain_read": "non riesco a leggere Gestione credenziali",
+  "notice.keychain_write": "non riesco a scrivere in Gestione credenziali",
+  "notice.client_asks": "{name} ({path}) vuole usare questo PC attraverso myDive: vedere lo schermo e usare mouse e tastiera, con le regole di sicurezza di myDive. Tutto ciò che parte da {name} conta come {name}.\n\nLo consenti da ora in poi?",
+  "set.displaysMain": "Solo il principale"
+}

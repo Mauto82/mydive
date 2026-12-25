@@ -7,11 +7,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import en from "./locales/en.json";
 import it from "./locales/it.json";
+import winEn from "./locales/windows/en.json";
+import winIt from "./locales/windows/it.json";
 
 export type Lang = "en" | "it";
 export type Key = keyof typeof en;
 
-const words: Record<Lang, Record<Key, string>> = { en, it };
+/** Windows's web view says so. The page looks and speaks a little differently there: locales/windows
+ * has the words that name the Mac, its keys or its Keychain. */
+const onWindows = navigator.userAgent.includes("Windows");
+document.documentElement.classList.toggle("windows", onWindows);
+
+const words: Record<Lang, Record<Key, string>> = onWindows
+  ? { en: { ...en, ...winEn }, it: { ...it, ...winIt } }
+  : { en, it };
 export let lang: Lang = "en";
 
 type Values = Record<string, string | number>;

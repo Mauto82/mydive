@@ -3,15 +3,17 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::system;
+
 /// The ring's window, in points.
 const GUIDE_MARK: f64 = 96.0;
 
 /// Keeps the window ready: over everything, never taking a click.
 pub fn prepare(app: &AppHandle) {
     if let Some(mark) = app.get_webview_window("guide") {
-        let _ = mark.set_ignore_cursor_events(true);
-        if let Ok(ns) = mark.ns_window() {
-            mydive_macos::float_everywhere(ns);
+        system::let_clicks_through(&mark, true);
+        if let Some(w) = system::handle(&mark) {
+            system::float_everywhere(w);
         }
     }
 }
@@ -33,16 +35,16 @@ pub fn mark(app: &AppHandle, at: Option<[f64; 2]>, kind: &str, step: u32) {
     let hud = app.get_webview_window("hud");
     let _ = app.run_on_main_thread(move || {
         if let Some(hud) = hud
-            && let Ok(ns) = hud.ns_window()
+            && let Some(w) = system::handle(&hud)
         {
-            let inside = mydive_macos::point_in_window(ns, (x, y));
+            let inside = system::point_in_window(w, (x, y));
             let _ = hud.emit("guide-at", GuideAt { step, at: inside });
         }
-        let Ok(ns) = shown.ns_window() else {
+        let Some(w) = system::handle(&shown) else {
             return;
         };
-        mydive_macos::center_window_at(ns, (x, y), GUIDE_MARK);
-        let _ = shown.set_ignore_cursor_events(true);
+        system::center_window_at(w, (x, y), GUIDE_MARK);
+        system::let_clicks_through(&shown, true);
         let _ = shown.show();
     });
 }

@@ -9,11 +9,10 @@ use std::time::{Duration, Instant};
 
 use mydive_core::Notice;
 
-use super::helper::{self, Helper, Line, MIN_MACOS};
+use super::helper::{self, Helper, Line};
 use super::log::{Log, loggable};
 use super::session::{Do, Heard, Next, QuickEnds, Session};
 use super::{Purpose, Setup};
-use crate::notices;
 
 /// After "stop", how long the helper gets to hand over what it heard before it is ended.
 pub const STOP_GRACE: Duration = Duration::from_secs(4);
@@ -148,9 +147,7 @@ impl Ears {
         purpose: Purpose,
         file: Option<String>,
     ) -> Result<(Child, ChildStdout), Notice> {
-        if mydive_macos::os_major() < MIN_MACOS {
-            return Err(notices::VOICE_MACOS.with(&[("version", &MIN_MACOS)]));
-        }
+        helper::runs_here()?;
         let mut args = helper::args(setup, purpose);
         if let Some(file) = file {
             args.extend(["--file".into(), file]);
@@ -371,6 +368,7 @@ mod tests {
     use std::process::{Command, Stdio};
 
     use super::*;
+    use crate::notices;
     use crate::voice::helper::stand_in;
     use mydive_core::notice::Kind;
     use std::sync::mpsc::{Receiver, Sender, channel};

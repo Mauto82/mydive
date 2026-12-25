@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use mydive_store::Language;
 use tauri::State;
 
-use crate::AppState;
+use crate::{AppState, system};
 
 /// The language the app speaks: the one chosen, or with Auto the Mac's first preferred language
 /// when it is Italian, English otherwise. The pages translate with it (i18n.ts).
@@ -14,7 +14,7 @@ pub fn ui_lang(chosen: Language) -> &'static str {
     match chosen {
         Language::It => "it",
         Language::En => "en",
-        Language::Auto if mydive_macos::preferred_language().starts_with("it") => "it",
+        Language::Auto if system::preferred_language().starts_with("it") => "it",
         Language::Auto => "en",
     }
 }

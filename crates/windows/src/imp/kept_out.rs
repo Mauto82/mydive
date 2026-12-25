@@ -32,6 +32,13 @@ impl KeptOut {
             .collect();
     }
 
+    /// The programs running myDive, plus `extra`.
+    pub fn add_hosts(&self, extra: &[String]) {
+        let mut hosts = own_hosts();
+        hosts.extend(extra.iter().cloned());
+        let _ = self.hosts.set(hosts);
+    }
+
     pub fn hosts(&self) -> &[String] {
         self.hosts.get_or_init(own_hosts)
     }

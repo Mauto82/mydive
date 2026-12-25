@@ -11,7 +11,6 @@ use mydive_core::{
     Event, Guide, Notice, Platform, Previous, Provider, RunLock, RunOptions, RunResult, Screen,
     run_task,
 };
-use mydive_macos::MacPlatform;
 use mydive_store::profiles::Profiles;
 use mydive_store::{Confirm, Keychain, Settings};
 use serde::Serialize;
@@ -19,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::language::ui_lang;
 use crate::questions::HudConfirmer;
+use crate::system::Desktop;
 use crate::talk::listen_always;
 use crate::{AppState, CmdResult, err, guide, hud, notices};
 
@@ -175,7 +175,7 @@ fn run(app: &AppHandle, mut job: Job) {
 fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
     let state = app.state::<AppState>();
     let settings = &job.settings;
-    let platform: Arc<dyn Platform> = Arc::new(MacPlatform::new().hiding(&settings.hidden_apps));
+    let platform: Arc<dyn Platform> = Arc::new(Desktop::new().hiding(&settings.hidden_apps));
     let screen = Screen::new(platform.clone(), settings.max_edge)?
         .with_format(settings.image_format)
         .with_displays(settings.displays)

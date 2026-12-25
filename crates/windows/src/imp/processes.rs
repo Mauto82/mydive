@@ -130,10 +130,18 @@ pub fn own_hosts() -> Vec<String> {
             }
         }
     }
-    hosts.retain(|h| !SYSTEM.contains(&bundle_name(h).as_str()));
+    apps_in(&hosts)
+}
+
+/// The programs of a chain without the system's own, each once, nearest first.
+pub fn apps_in(chain: &[String]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    hosts.retain(|h| seen.insert(h.to_lowercase()));
-    hosts
+    chain
+        .iter()
+        .filter(|h| !SYSTEM.contains(&bundle_name(h).as_str()))
+        .filter(|h| seen.insert(h.to_lowercase()))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

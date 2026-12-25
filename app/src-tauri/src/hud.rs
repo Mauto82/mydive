@@ -6,12 +6,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mydive_macos::give_keys_to_front_app;
 use mydive_store::HudPosition;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::AppState;
+use crate::{AppState, system};
 
 /// The orb, and its window (the orb in a corner, room for a cloud or bubble), in points.
 const HUD_ORB: (f64, f64) = (88.0, 88.0);
@@ -90,8 +89,8 @@ impl Hud {
 pub fn open(app: &AppHandle) -> tauri::Result<()> {
     place(app);
     if let Some(hud) = app.get_webview_window("hud") {
-        if let Ok(ns) = hud.ns_window() {
-            mydive_macos::float_everywhere(ns);
+        if let Some(w) = system::handle(&hud) {
+            system::float_everywhere(w);
         }
         hud.show()?;
     }
@@ -120,7 +119,7 @@ pub fn run_starts(app: &AppHandle) {
     if let Some(hud) = app.get_webview_window("hud") {
         let _ = hud.show();
     }
-    let _ = app.run_on_main_thread(give_keys_to_front_app);
+    let _ = app.run_on_main_thread(system::give_keys_to_front_app);
 }
 
 /// What the HUD shows, as rectangles in points from its window's top-left corner: the orb and any
@@ -133,7 +132,7 @@ pub fn hud_shows(app: AppHandle, rects: Vec<[f64; 4]>, focus: bool) {
     if focus && let Some(hud) = app.get_webview_window("hud") {
         // Through the hit test's own record, or it would never let clicks through again.
         state.hud.takes_clicks.store(true, Ordering::SeqCst);
-        let _ = hud.set_ignore_cursor_events(false);
+        system::let_clicks_through(&hud, false);
         let _ = hud.set_focus();
     }
 }
@@ -143,14 +142,13 @@ fn hit_test(app: &AppHandle) {
     let Some(hud) = app.get_webview_window("hud") else {
         return;
     };
-    let Ok(ns) = hud.ns_window() else { return };
-    let Some(cursor) = mydive_macos::cursor_in_window(ns) else {
+    let Some(cursor) = system::handle(&hud).and_then(system::cursor_in_window) else {
         return;
     };
     let state = app.state::<AppState>();
     let over = state.hud.takes_click_at(cursor, state.questions.up());
     if state.hud.takes_clicks.swap(over, Ordering::SeqCst) != over {
-        let _ = hud.set_ignore_cursor_events(!over);
+        system::let_clicks_through(&hud, !over);
     }
 }
 
@@ -166,11 +164,11 @@ fn place(app: &AppHandle) {
     let at = state.hud.at.lock().unwrap().clone();
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
-        let Ok(ns) = hud.ns_window() else {
+        let Some(window) = system::handle(&hud) else {
             return;
         };
         let side =
-            mydive_macos::place_window(ns, &at.screen, (at.right, at.bottom), HUD_ORB.0, (w, h));
+            system::place_window(window, &at.screen, (at.right, at.bottom), HUD_ORB.0, (w, h));
         let Some((left, up)) = side else {
             return;
         };
@@ -199,11 +197,11 @@ pub fn hud_drag(app: AppHandle) {
     // The page's commands run on the main thread, where the window can be read.
     let held = app
         .get_webview_window("hud")
-        .and_then(|hud| hud.ns_window().ok())
-        .and_then(mydive_macos::cursor_in_window);
+        .and_then(|hud| system::handle(&hud))
+        .and_then(system::cursor_in_window);
     std::thread::spawn(move || {
         while let Some(held) = held
-            && mydive_macos::left_mouse_down()
+            && system::left_mouse_down()
         {
             let main = app.clone();
             let _ = app.run_on_main_thread(move || follow(&main, held));
@@ -219,9 +217,9 @@ fn follow(app: &AppHandle, held: (f64, f64)) {
     let state = app.state::<AppState>();
     let HudSide { left, up } = *state.hud.side.lock().unwrap();
     if let Some(hud) = app.get_webview_window("hud")
-        && let Ok(ns) = hud.ns_window()
+        && let Some(w) = system::handle(&hud)
     {
-        mydive_macos::drag_window(ns, held, (left, up), HUD_ORB.0);
+        system::drag_window(w, held, (left, up), HUD_ORB.0);
     }
 }
 
@@ -232,8 +230,8 @@ fn dropped(app: &AppHandle) {
     let HudSide { left, up } = *state.hud.side.lock().unwrap();
     let dropped_at = app
         .get_webview_window("hud")
-        .and_then(|hud| hud.ns_window().ok())
-        .and_then(|ns| mydive_macos::orb_place(ns, (left, up), HUD_ORB.0));
+        .and_then(|hud| system::handle(&hud))
+        .and_then(|w| system::orb_place(w, (left, up), HUD_ORB.0));
     if let Some((right, bottom, screen)) = dropped_at {
         let at = HudPosition {
             right,

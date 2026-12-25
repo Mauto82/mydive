@@ -104,3 +104,37 @@ jobs:
           name: desktop-test-${{ matrix.os }}
           path: desktop-test
           retention-days: 7
+
+  # The app opens on the same desktops: its windows, and where they take clicks.
+  windows-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      MYDIVE_DESKTOP_TEST: ${{ github.workspace }}\desktop-test
+      MYDIVE_APP: ${{ github.workspace }}\target\debug\mydive-app.exe
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+      - name: Build the app
+        working-directory: app
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx tauri build --debug --no-bundle -- --locked
+      - run: cargo test --locked --no-run -p mydive-windows --test app
+      - name: Uncover the desktop
+        run: .github\scripts\windows-desktop.ps1
+      - name: Open the app and use it
+        run: cargo test --locked -p mydive-windows --test app -- --ignored --nocapture
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-test-${{ matrix.os }}
+          path: desktop-test
+          retention-days: 7
