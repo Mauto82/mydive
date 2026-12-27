@@ -1,0 +1,9 @@
+purpose: "Reads and acts on controls through AT-SPI, the accessibility bus, on a thread of its own"
+
+tensions:
+  - "One thread with one connection, asked with a time limit: an app that hangs holds the thread and not the executor. A job that panics gives no answer, as an app that hangs does, and the thread goes on"
+  - "turn_on sets org.a11y.Status IsEnabled when the platform is made: without it Chromium, Firefox and Qt put nothing on the bus. ScreenReaderEnabled is left alone: it can make a desktop start speaking, and it did not make Chromium show its pages (experiments section 75)"
+  - "Many elements are asked for at once (TOGETHER) and answered in any order: one by one, a page of 240 elements took seconds"
+  - "The element of a window is found by process, title and place, since AT-SPI does not know X windows. GTK 4 counts places from its own window and not from the screen: Shift corrects them"
+  - "Collection.GetMatches answers in one call what a walk answers in hundreds, but GTK 4 and Qt do not have it: every caller has a walk to fall back on"
+  - "Firefox gives an empty text when asked for more characters than there are, and no places at the first question after a page loads: hence length before text, and place asks twice"

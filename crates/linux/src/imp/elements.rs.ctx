@@ -1,0 +1,9 @@
+purpose: "The element at a point and the focused one, and what they stand for: the button a click or a key would press, the text in a field, how far a list is scrolled"
+
+tensions:
+  - "In a dialog the buttons say Yes and No and the text says what they do, so the target carries the dialog's texts as its question (mydive-core ui::risky_answer)"
+  - "The app is asked first what is at a point, then what is in that: GTK 3 stops at a row of tabs"
+  - "In a web form Return in a field presses the button that sends it, though no toolkit marks it: the first button of the form, as browsers do. In a page without a form, a message that Return sends is not told"
+  - "Thunar's and PCManFM's icon views are one element without children: opens_at says it cannot tell (UNREADABLE) and the executor refuses the click. Which file is selected there is read in the status bar"
+  - "Not covered: buttons of panels and docks (they do not say which app they start), a file without an ending (it may be a program), names cut short by the file manager, a file chosen inside an Open panel"
+  - "What an address bar holds is read until it stays the same for 240 ms: the keys arrive one by one, and a folder's path can be the beginning of a program's"

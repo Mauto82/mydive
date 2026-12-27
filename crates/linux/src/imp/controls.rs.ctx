@@ -1,0 +1,10 @@
+purpose: "The front app's controls: listed for the model, pressed and set by number"
+
+tensions:
+  - "The list stops at 1.5 s, 4000 elements, 25 rows of one list: it comes with every screenshot, and a step must not wait for an app with thousands of elements"
+  - "In GTK 3 a button is clicked with the mouse, not pressed through the bus: its action runs before it answers, and one that opens a dialog leaves the app deaf until the dialog closes: its controls cannot be read, and the question before Delete or Pay cannot be asked. The pointer goes back where it was, or the move would look like the user's"
+  - "Pressing a row selects it and never runs its action: on a file, the action opens it. Opening stays a double click or a Return, which the executor checks"
+  - "What a press or a value did is read back: some fields accept the call and change nothing, and the model must hear it"
+  - "A value set through the bus can change what a page shows and send it no event: a number in Chromium, a choice in Firefox. The page then works with the old value while the field shows the new one, so in a page numbers are typed, and a choice is pressed in the open list (Chromium) or typed by its name (Firefox, where the list that opens is not the one read). Tested on what the page's events said, not on what the fields hold"
+  - "Chromium's fields take no text through the bus: they get the focus, checked, then the keys. Its list stays open after a choice and has to be closed"
+  - "GTK's tables have an element for each cell, and one more for each picture: a line of them on the screen is one row of the list, with all its texts"
