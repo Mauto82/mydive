@@ -2644,6 +2644,9 @@ The held-out suite has not been run on Linux.
   seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
 - **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
 
+The last run: 21 of 21 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
+and the core's 115 other tests on Linux.
+
 **What a red team pass found** (an agent that read the code and tried it in the container; all fixed
 and tested unless it says otherwise). Three were critical, all ways to start a program:
 
