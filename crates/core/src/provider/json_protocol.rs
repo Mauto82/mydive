@@ -51,9 +51,11 @@ const BY_NAME: [&str; 3] = ["press", "set_value", "menu"];
 
 /// What the reply must look like. Without `by_name` only the actions that go by pixels and keys.
 pub fn schema(os: &Os, by_name: bool) -> Value {
+    let has_panes = !os.settings.panes.is_empty();
     let names: Vec<&str> = ACTION_NAMES
         .into_iter()
         .filter(|n| by_name || !BY_NAME.contains(n))
+        .filter(|n| has_panes || *n != "open_settings")
         .collect();
     let mut schema = json!({
         "type": "object",
@@ -85,13 +87,17 @@ pub fn schema(os: &Os, by_name: bool) -> Value {
         },
         "required": ["observation", "actions", "done", "message"]
     });
-    if !by_name
-        && let Some(fields) = schema
-            .pointer_mut("/properties/actions/items/properties")
-            .and_then(Value::as_object_mut)
+    if let Some(fields) = schema
+        .pointer_mut("/properties/actions/items/properties")
+        .and_then(Value::as_object_mut)
     {
-        fields.remove("element");
-        fields.remove("path");
+        if !by_name {
+            fields.remove("element");
+            fields.remove("path");
+        }
+        if !has_panes {
+            fields.remove("pane");
+        }
     }
     schema
 }
@@ -157,6 +163,16 @@ pub fn system_prompt(os: &Os, width: u32, height: u32, by_name: bool) -> String 
     } else {
         ("", "")
     };
+    // A system whose settings myDive does not know (Linux has as many as desktops) has no such line.
+    let settings = match os.settings.panes {
+        [] => String::new(),
+        panes @ [first, ..] => format!(
+            r#"- {{"name": "open_settings", "pane": "{first}"}} (opens that {} pane; panes: {})
+"#,
+            os.settings.app,
+            panes.join(", ")
+        ),
+    };
     format!(
         r#"{rules}
 You see one screenshot per turn and answer ONLY with JSON:
@@ -166,8 +182,7 @@ You see one screenshot per turn and answer ONLY with JSON:
 
 Actions (only these fields):
 {by_name_actions}- {{"name": "open_app", "app": "Calculator"}} (opens the app or brings it to the front)
-- {{"name": "open_settings", "pane": "{pane}"}} (opens that {settings} pane; panes: {panes})
-- {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
+{settings}- {{"name": "left_click" | "right_click" | "double_click" | "triple_click", "coordinate": [x, y]}}
 - {{"name": "left_click_drag", "start_coordinate": [x, y], "coordinate": [x, y]}}
 - {{"name": "mouse_move", "coordinate": [x, y]}}
 - {{"name": "scroll", "coordinate": [x, y], "scroll_direction": "up|down|left|right", "scroll_amount": 3}}
@@ -181,9 +196,6 @@ After your actions run you get a new screenshot. Click the center of the element
         width - 1,
         height - 1,
         rules = common_rules(os),
-        settings = os.settings.app,
-        pane = os.settings.panes[0],
-        panes = os.settings.panes.join(", "),
         keys = os.words.key_examples
     )
 }
@@ -787,6 +799,23 @@ mod tests {
         assert!(prompt.contains("opens that Settings pane; panes: display, sound)"));
         let panes = &schema(&TEST_OS, true)["properties"]["actions"]["items"]["properties"]["pane"];
         assert_eq!(panes["enum"], json!(["display", "sound"]));
+    }
+
+    #[test]
+    fn a_system_without_settings_panes_has_no_open_settings() {
+        let mut os = crate::os::test_os();
+        os.settings.panes = &[];
+        let os: &'static Os = Box::leak(Box::new(os));
+        for by_name in [true, false] {
+            let prompt = system_prompt(os, 1280, 800, by_name);
+            assert!(!prompt.contains("open_settings"));
+            assert!(
+                prompt.contains("- {\"name\": \"open_app\"")
+                    && prompt.contains("\n- {\"name\": \"left_click\"")
+            );
+            let schema = schema(os, by_name).to_string();
+            assert!(!schema.contains("open_settings") && !schema.contains("pane"));
+        }
     }
 
     #[test]

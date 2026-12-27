@@ -893,6 +893,7 @@ impl Executor {
                 // Terminal" launches Terminal, so every .app in it is checked. A path with no
                 // .app in it is a file or a URL, which `open` would hand to its default app.
                 let ext = self.os().apps.extension;
+                let meant = self.platform.app_path(app);
                 if app.contains(std::path::is_separator) {
                     let bundles: Vec<&str> = app
                         .split(std::path::is_separator)
@@ -904,7 +905,10 @@ impl Executor {
                              not a file or a URL. Open files from the app's own Open panel."
                         ));
                     }
-                    return if bundles.iter().any(|b| self.is_terminal(Some(b))) {
+                    // And by what it is, where a file with any name can start a terminal (Linux).
+                    return if bundles.iter().any(|b| self.is_terminal(Some(b)))
+                        || self.is_terminal(meant.as_deref())
+                    {
                         Err(TERMINAL_BLOCKED.into())
                     } else {
                         Ok(())
@@ -917,7 +921,6 @@ impl Executor {
                 } else {
                     format!("{app}{ext}")
                 };
-                let meant = self.platform.app_path(app);
                 return if self.is_terminal(Some(&named)) || self.is_terminal(meant.as_deref()) {
                     Err(TERMINAL_BLOCKED.into())
                 } else {
@@ -1303,6 +1306,12 @@ impl Executor {
     fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
         let pane = pane.trim().to_lowercase().replace([' ', '-'], "_");
         let settings = &self.os().settings;
+        if settings.panes.is_empty() {
+            bail!(
+                "myDive knows no settings panes on {}: open the desktop's settings app with open_app",
+                self.os().name
+            );
+        }
         if !settings.panes.contains(&pane.as_str()) {
             bail!(
                 "unknown settings pane {pane:?}; open_settings takes one of: {}",

@@ -13,6 +13,7 @@ pub mod os;
 pub mod platform;
 pub mod prompts;
 pub mod provider;
+pub mod region;
 pub mod run_lock;
 pub mod screen;
 pub mod ui;

@@ -146,43 +146,48 @@ pub struct Settings {
 
 /// A made-up system for the core's own tests, unlike a Mac wherever it can be.
 #[cfg(test)]
-pub(crate) static TEST_OS: Os = Os {
-    name: "TestOS",
-    words: Words {
-        basics: "- Shortcuts use ctrl.",
-        new_document: "ctrl+n",
-        date_fields: "- Type dates as they are written.",
-        shortcut_example: "ctrl+l to type a folder",
-        key_examples: r#""Return" | "ctrl+s""#,
-        closing_keys: "ctrl+w and alt+f4",
-        keyboard: "a PC keyboard (Ctrl, Alt, Enter)",
-        launcher: "taskbar",
-        other_window: "open_app its app",
-        stop_keys: "the stop keys",
-    },
-    keys: Shortcuts {
-        main: "ctrl",
-        risky: &[&["option", "f4"]],
-        opens_window: &[&["ctrl", "o"], &["ctrl", "s"]],
-        closes: &[&["ctrl", "w"], &["option", "f4"]],
-        switch_app: ["option", "tab"],
-        switches_desktop: |_| false,
-    },
-    apps: Apps {
-        extension: ".exe",
-        terminals: &["cmd.exe"],
-        mydive: "mydive.exe",
-        calculator: "calc.exe",
-    },
-    settings: Settings {
-        app: "Settings",
-        panes: &["display", "sound"],
-        note: |_| None,
-    },
-    risky_commands: &[],
-    main_display: "the main display, with the taskbar",
-    top_strip: 0.0,
-};
+pub(crate) static TEST_OS: Os = test_os();
+
+#[cfg(test)]
+pub(crate) const fn test_os() -> Os {
+    Os {
+        name: "TestOS",
+        words: Words {
+            basics: "- Shortcuts use ctrl.",
+            new_document: "ctrl+n",
+            date_fields: "- Type dates as they are written.",
+            shortcut_example: "ctrl+l to type a folder",
+            key_examples: r#""Return" | "ctrl+s""#,
+            closing_keys: "ctrl+w and alt+f4",
+            keyboard: "a PC keyboard (Ctrl, Alt, Enter)",
+            launcher: "taskbar",
+            other_window: "open_app its app",
+            stop_keys: "the stop keys",
+        },
+        keys: Shortcuts {
+            main: "ctrl",
+            risky: &[&["option", "f4"]],
+            opens_window: &[&["ctrl", "o"], &["ctrl", "s"]],
+            closes: &[&["ctrl", "w"], &["option", "f4"]],
+            switch_app: ["option", "tab"],
+            switches_desktop: |_| false,
+        },
+        apps: Apps {
+            extension: ".exe",
+            terminals: &["cmd.exe"],
+            mydive: "mydive.exe",
+            calculator: "calc.exe",
+        },
+        settings: Settings {
+            app: "Settings",
+            panes: &["display", "sound"],
+            note: |_| None,
+        },
+        risky_commands: &[],
+        main_display: "the main display, with the taskbar",
+        top_strip: 0.0,
+    }
+}
 
 #[cfg(test)]
 mod tests {

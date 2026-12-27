@@ -21,7 +21,7 @@ use windows::core::BOOL;
 use super::apps::Com;
 use super::processes::exe_of;
 use crate::os::RUN_DIALOG;
-use crate::region::Rect;
+use mydive_core::region::Rect;
 
 /// Holds the windows of packaged apps: the app itself is a window inside.
 const FRAME_HOST: &str = "applicationframehost.exe";
