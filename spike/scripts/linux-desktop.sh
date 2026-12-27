@@ -3,6 +3,7 @@
 # drive it over MCP. Nothing is built or run on this machine's own desktop.
 # Usage: spike/scripts/linux-desktop.sh            build the command line, start the desktop with it
 #        spike/scripts/linux-desktop.sh test [..]  run the desktop tests (a name runs only those)
+#        spike/scripts/linux-desktop.sh mcp [B]    fill a form in browser B (Chromium) over MCP
 #        spike/scripts/linux-desktop.sh check      clippy and the crates' own tests on Linux
 #        spike/scripts/linux-desktop.sh shot F     save a picture of its screen
 #        spike/scripts/linux-desktop.sh exec ..    run a command in its session
@@ -10,12 +11,13 @@
 #        spike/scripts/linux-desktop.sh clean      remove the images and the build cache too
 # Register it in Claude Code once it is started:
 #   claude mcp add mydive-linux -- docker exec -i mydive-linux mydive mcp --no-delegate --confirm none
-# LINUX_BOX names another container, SCREEN sets its size (1280x800x24).
+# LINUX_BOX names another container, SCREEN sets its size (1280x800x24), PROFILE=dev builds faster.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOX=${LINUX_BOX:-mydive-linux}
 IMAGE=mydive-linux
 OUT=${LINUX_OUT:-target/linux}
+PROFILE=${PROFILE:-release}
 
 images() {
   docker build -q -t "$IMAGE-desktop" --target desktop spike/linux >/dev/null
@@ -44,9 +46,9 @@ up() {
 case "${1:-start}" in
   start)
     images
-    cargo_in_box cargo build --release --locked -p mydive-cli
+    cargo_in_box cargo build --profile "$PROFILE" --locked -p mydive-cli
     up
-    docker exec -u root "$BOX" install -m 755 /target/release/mydive /usr/local/bin/mydive
+    docker exec -u root "$BOX" install -m 755 "/target/${PROFILE/dev/debug}/mydive" /usr/local/bin/mydive
     docker exec "$BOX" mydive --version
     echo "$BOX ready" ;;
   test)
@@ -64,6 +66,7 @@ case "${1:-start}" in
     docker cp -q "$BOX:/tmp/desktop-test/." "$OUT" 2>/dev/null || true
     echo "pictures in $OUT"
     exit $status ;;
+  mcp) shift; python3 spike/scripts/linux_mcp_check.py "$BOX" "$@" ;;
   check)
     images
     cargo_in_box sh -c 'cargo clippy --locked --all-targets -p mydive-core -p mydive-linux -p mydive-cli -- -D warnings &&
@@ -75,5 +78,5 @@ case "${1:-start}" in
     docker rm -f "$BOX" 2>/dev/null || true
     docker rmi "$IMAGE-desktop" "$IMAGE-build" 2>/dev/null || true
     docker volume rm "$IMAGE-target" "$IMAGE-cargo" ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,15p' "$0"; exit 2 ;;
 esac

@@ -54,7 +54,10 @@ class H(BaseHTTPRequestHandler):
         self._send("<!doctype html><title>Thanks</title><h1>Thanks, you are signed up.</h1>")
 
 
-class Server(HTTPServer):
+# One thread per connection: a browser that keeps one open made the next browser wait for ever.
+class Server(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
     def server_bind(self):
         # HTTPServer.server_bind does a reverse DNS lookup (getfqdn) that can hang in a VM.
         socketserver.TCPServer.server_bind(self)
