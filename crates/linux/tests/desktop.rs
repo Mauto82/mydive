@@ -379,6 +379,25 @@ fn c_windows_and_apps() {
     d.type_text("one");
     let before = d.platform.window_signature().unwrap();
     println!("window {before:?}");
+    // A second window of the same app counts, and the first alone does not.
+    assert_eq!(before.sheets, 0);
+    d.key("ctrl+shift+n");
+    until("the second window counts", || {
+        d.platform.window_signature().unwrap().sheets == 1
+    });
+    // Closing asks the user, who says no here: the empty window is closed from outside.
+    d.asks(key("alt+f4"));
+    let close = "xdotool windowclose $(xdotool getactivewindow)";
+    assert!(
+        Command::new("sh")
+            .args(["-c", close])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until("one window again", || {
+        d.platform.window_signature().is_some_and(|s| s == before)
+    });
     d.open("Thunar");
     assert_eq!(d.front(), "thunar.desktop");
     let keys = d.platform.active_app().unwrap();
@@ -750,6 +769,51 @@ fn j_a_web_form_in_chromium() {
 #[ignore = "takes over the desktop"]
 fn j_a_web_form_in_firefox() {
     a_form_in("Firefox", "firefox-esr.desktop");
+}
+
+/// Many pages keep what their events said, not what the fields hold: a value set without them is
+/// lost when the page is sent.
+fn events_in(browser: &str) {
+    close_apps();
+    let page = "<!doctype html><title>Events</title>\
+        <label>Name <input data-n=name></label> <label>Seats <input type=number data-n=seats></label>\
+        <label>City <select data-n=city><option>Rome<option>Milan<option>Turin</select></label>\
+        <label>Notes <textarea data-n=notes></textarea></label>\
+        <label>Volume <input type=range data-n=volume></label>\
+        <label><input type=checkbox data-n=agree> I agree</label>\
+        <script>const seen = {};\
+        for (const kind of ['input', 'change']) document.addEventListener(kind, e => {\
+          const f = e.target; seen[f.dataset.n] = f.type == 'checkbox' ? f.checked : f.value;\
+          document.title = 'Events ' + Object.entries(seen).map(p => p.join('=')).sort().join(' ')});\
+        </script>";
+    let dir = files("events", &[("events.html", page)]);
+    let mut d = Desk::new();
+    d.open(browser);
+    d.key("ctrl+l");
+    d.type_text(&format!("file://{}/events.html\n", dir.display()));
+    d.set("text field", "Name", "Zoë");
+    d.set("stepper", "Seats", "7");
+    d.set("combo box", "City", "Turin");
+    d.set("text area", "Notes", "così");
+    d.set("slider", "Volume", "80");
+    d.press("checkbox", "I agree");
+    let title = || d.platform.window_signature().unwrap().title;
+    let wanted = "Events agree=true city=Turin name=Zoë notes=così seats=7 volume=80";
+    wait(500);
+    assert!(title().starts_with(wanted), "{}", title());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_events_in_chromium() {
+    events_in("Chromium");
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_events_in_firefox() {
+    events_in("Firefox");
 }
 
 /// A button that pays, and a message Return sends, on a page.

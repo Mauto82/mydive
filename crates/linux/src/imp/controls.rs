@@ -542,6 +542,13 @@ pub fn press(id: u32) -> Result<String> {
     })
 }
 
+/// Whether it is in a web page. Some values set through the bus change what a page shows and send
+/// it no event: a number in Chromium, a choice in Firefox. The page then works with the old one.
+fn on_page(r: &Reader, n: &Node) -> bool {
+    let up = r.around(n.clone(), Shift::default(), 60);
+    up.iter().any(|n| n.role == role::DOCUMENT_WEB)
+}
+
 /// The place of the choice a text means: the whole name, then its beginning, then a part of it.
 fn choice(names: &[String], text: &str) -> Option<usize> {
     let names: Vec<String> = names.iter().map(|n| n.trim().to_lowercase()).collect();
@@ -556,7 +563,7 @@ fn choice(names: &[String], text: &str) -> Option<usize> {
 }
 
 /// Chooses in a drop-down list. `None` when its choices cannot be read.
-fn choose(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Option<Result<String>> {
+fn choose(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Option<Set> {
     let options = [role::MENU_ITEM, role::LIST_ITEM, role::CHECK_MENU_ITEM];
     let t = r.tree(now, h.shift, &Limits::of(READ_LIMIT), |n| {
         !options.contains(&n.role)
@@ -573,43 +580,41 @@ fn choose(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Option<Resul
     let Some(i) = choice(&names, text) else {
         let shown: Vec<_> = names.iter().take(30).map(|n| format!("{n:?}")).collect();
         let shown = shown.join(", ");
-        return Some(Err(anyhow!(
+        return Some(Set::Done(Err(anyhow!(
             "{what} has no choice {text:?}: it has {shown}"
-        )));
+        ))));
     };
     let is_set = || value_of(r, now).or_else(|| r.read(&now.at, h.shift).map(|n| n.name));
     let done = || {
         settle();
         is_set().is_some_and(|v| one_line(&v) == names[i])
     };
-    // The list inside has the choices in the browsers, the control itself in GTK.
-    for list in [Some(now.at.clone()), r.parent(&items[i].at)]
-        .into_iter()
-        .flatten()
-    {
-        let by_place = r.call::<bool>(&list, SELECTION, "SelectChild", &(i as i32));
+    let said = || Some(Set::Done(Ok(format!("set {what} to {:?}", names[i]))));
+    if !on_page(r, now) {
+        let by_place = r.call::<bool>(&now.at, SELECTION, "SelectChild", &(i as i32));
         if by_place == Some(true) && done() {
-            return Some(Ok(format!("set {what} to {:?}", names[i])));
+            return said();
         }
     }
-    // As a person does: open it, and press the choice.
-    act_on(r, &now.at);
-    settle();
-    act_on(r, &items[i].at);
-    let set = done();
-    // Chromium's list stays open.
-    let open = r.read(&now.at, h.shift);
-    if open.is_some_and(|n| n.is(state::EXPANDED)) {
+    // As a person does: open it, and press the choice. Firefox opens a list that is not this one.
+    if r.toolkit(&now.at).as_deref() != Some("Gecko") {
         act_on(r, &now.at);
         settle();
+        act_on(r, &items[i].at);
+        let set = done();
+        // Chromium's list stays open.
+        let open = r.read(&now.at, h.shift);
+        if open.is_some_and(|n| n.is(state::EXPANDED)) {
+            act_on(r, &now.at);
+            settle();
+        }
+        if set {
+            return said();
+        }
     }
-    if set {
-        return Some(Ok(format!("set {what} to {:?}", names[i])));
-    }
-    Some(Err(anyhow!(
-        "{what} did not take {:?}: take a screenshot, open it and click the choice",
-        names[i]
-    )))
+    // Every list goes to the choice whose name is typed.
+    focus(r, &now.at);
+    Some(Set::Type(names[i].clone()))
 }
 
 /// What a control says after a value was given to it.
@@ -631,7 +636,10 @@ fn holds(r: &Reader, n: &Node, text: &str) -> bool {
 /// What is left to do for a value that was not taken: the keys.
 enum Set {
     Done(Result<String>),
-    TypeIt,
+    /// This text, in place of what the field holds.
+    Replace,
+    /// The name of a choice, in a closed list.
+    Type(String),
 }
 
 fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
@@ -640,9 +648,13 @@ fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
         && !now.is(state::EDITABLE)
         && let Some(done) = choose(r, h, now, id, text)
     {
-        return Set::Done(done);
+        return done;
     }
     let numeric = [role::SLIDER, role::SPIN_BUTTON].contains(&now.role);
+    if now.role == role::SPIN_BUTTON && on_page(r, now) {
+        focus(r, &now.at);
+        return Set::Replace;
+    }
     if numeric && let Ok(n) = text.trim().replace(',', ".").parse::<f64>() {
         r.set_property(&now.at, VALUE, "CurrentValue", Variant::from(n));
         settle();
@@ -658,7 +670,7 @@ fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
     }
     focus(r, &now.at);
     if r.call::<bool>(&now.at, EDITABLE, "SetTextContents", &text) != Some(true) {
-        return Set::TypeIt;
+        return Set::Replace;
     }
     settle();
     if now.role == role::PASSWORD {
@@ -667,45 +679,60 @@ fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
     if holds(r, now, text) {
         return Set::Done(Ok(value_now(r, now, &what, text)));
     }
-    Set::TypeIt
+    Set::Replace
 }
 
 pub fn set_value(id: u32, text: &str) -> Result<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let wanted = text.to_string();
     let said = on_control(id, move |r, h, now| {
-        match give_value(r, h, now, id, &wanted) {
-            Set::Done(done) => done,
-            Set::TypeIt => {
-                let has = r
-                    .read(&now.at, h.shift)
-                    .is_some_and(|n| n.is(state::FOCUSED));
-                let front = window_list::foreground() == Some(h.window);
-                if !has || !front {
+        let keys = match give_value(r, h, now, id, &wanted) {
+            Set::Done(done) => return done,
+            keys => keys,
+        };
+        let has = r
+            .read(&now.at, h.shift)
+            .is_some_and(|n| n.is(state::FOCUSED));
+        if !has || window_list::foreground() != Some(h.window) {
+            bail!(
+                "{} took no value and did not take the focus: click it and type instead",
+                h.what(id)
+            );
+        }
+        let _ = tx.send(keys);
+        Ok(String::new())
+    })?;
+    // Some fields only believe the keyboard.
+    match rx.try_recv() {
+        Ok(Set::Type(choice)) => {
+            keyboard::type_text(&choice)?;
+            on_control(id, move |r, h, now| {
+                settle();
+                let what = h.what(id);
+                let is = value_of(r, now).unwrap_or_default();
+                if one_line(&is) != choice {
                     bail!(
-                        "{} took no value and did not take the focus: click it and type instead",
-                        h.what(id)
+                        "{what} did not take {choice:?}, it now says {is:?}: take a screenshot, \
+                         open it and click the choice"
                     );
                 }
-                let _ = tx.send(());
-                Ok(String::new())
-            }
+                Ok(format!("set {what} to {choice:?}"))
+            })
         }
-    })?;
-    if rx.try_recv().is_err() {
-        return Ok(said);
+        Ok(_) => {
+            keyboard::combo(&["ctrl".into(), "a".into()])?;
+            if text.is_empty() {
+                keyboard::combo(&["delete".into()])?;
+            }
+            keyboard::type_text(text)?;
+            let wanted = text.to_string();
+            on_control(id, move |r, h, now| {
+                settle();
+                Ok(value_now(r, now, &h.what(id), &wanted))
+            })
+        }
+        Err(_) => Ok(said),
     }
-    // Some fields only believe the keyboard.
-    keyboard::combo(&["ctrl".into(), "a".into()])?;
-    if text.is_empty() {
-        keyboard::combo(&["delete".into()])?;
-    }
-    keyboard::type_text(text)?;
-    let wanted = text.to_string();
-    on_control(id, move |r, h, now| {
-        settle();
-        Ok(value_now(r, now, &h.what(id), &wanted))
-    })
 }
 
 #[cfg(test)]

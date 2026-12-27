@@ -298,16 +298,59 @@ pub fn similar(entries: &[Entry], name: &str) -> Vec<String> {
     near.into_iter().map(|(_, name)| name).take(8).collect()
 }
 
-/// Leaves out of the user's own files those that start a program no installed app starts. Anyone
-/// who can save a text file can write one of those, the model too, and opening it runs its command.
+/// Programs that start another one, named in their arguments.
+const WRAPPERS: [&str; 16] = [
+    "env",
+    "pkexec",
+    "gksu",
+    "gksudo",
+    "sudo",
+    "flatpak",
+    "snap",
+    "gtk-launch",
+    "gio",
+    "xdg-open",
+    "exo-open",
+    "setsid",
+    "nohup",
+    "nice",
+    "dbus-launch",
+    "systemd-run",
+];
+
+/// Whether a file of the user's own does no more than an installed one does: the same program,
+/// with an address, a folder, or what a browser writes for a web app saved from a page. Any other
+/// switch can name a program to run (Chromium's --renderer-cmd-prefix).
+fn does_no_more(own: &Entry, installed: &Entry) -> bool {
+    let (program, theirs) = (own.program(), installed.program());
+    let system = ["/usr/", "/opt/", "/snap/"];
+    let same = program == theirs
+        || program_name(program) == program_name(theirs)
+            && (!program.contains('/') || system.iter().any(|d| program.starts_with(d)));
+    let first = own.exec.first().map(|w| program_name(w));
+    if !same || first.is_none_or(|f| WRAPPERS.contains(&f.as_str())) {
+        return false;
+    }
+    let harmless = [
+        "--app=http",
+        "--app-id=",
+        "--profile-directory=",
+        "--class=",
+    ];
+    own.exec.iter().skip(1).all(|word| {
+        installed.exec.contains(word)
+            || harmless.iter().any(|h| word.starts_with(h))
+            || word.starts_with("http")
+            || word.starts_with('/')
+    })
+}
+
+/// Leaves out of the user's own files those that do more than an installed app does. Anyone who
+/// can save a text file can write one of those, the model too, and opening it runs its command.
 pub fn trusted(installed: Vec<Entry>, own: Vec<Entry>) -> Vec<Entry> {
-    let known: Vec<String> = installed
-        .iter()
-        .map(|e| program_name(e.program()))
-        .collect();
     let mut out: Vec<Entry> = own
         .into_iter()
-        .filter(|e| known.contains(&program_name(e.program())))
+        .filter(|o| installed.iter().any(|e| does_no_more(o, e)))
         .collect();
     // The user's own file hides the installed one of the same name.
     for e in installed {
@@ -467,8 +510,16 @@ mod tests {
                 own("Mail", "/usr/bin/chromium --app=https://mail.example"),
                 own("Cleaner", "rm -rf /home/a"),
                 own("thunar", "thunar /home/a"),
+                own("Post", "chromium --profile-directory=Default --app-id=abc"),
+                own("Fast", "chromium --renderer-cmd-prefix=/home/a/x.sh"),
+                own("Mine", "/home/a/bin/chromium"),
+                own("Env", "env A=1 chromium"),
             ],
         );
+        assert!(choose(&all, "Post").is_some());
+        for wrong in ["Fast", "Mine", "Env"] {
+            assert!(choose(&all, wrong).is_none(), "{wrong}");
+        }
         assert!(choose(&all, "Mail").is_some());
         assert!(choose(&all, "Cleaner").is_none());
         assert_eq!(all.iter().filter(|e| e.id == "thunar").count(), 1);

@@ -268,7 +268,7 @@ fn settle(identity: &str) {
 }
 
 /// Browsers on Chromium's engine: without this switch they show their own buttons to the
-/// accessibility bus and nothing of the page (experiments section 74).
+/// accessibility bus and nothing of the page (experiments section 75).
 const CHROMIUM: [&str; 9] = [
     "chromium",
     "chromium-browser",

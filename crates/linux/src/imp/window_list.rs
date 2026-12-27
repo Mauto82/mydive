@@ -312,8 +312,8 @@ pub fn activate(w: Window) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The window with the keys, and how many windows its app shows: a dialog or a menu is one more,
-/// also when it has the title of the window under it.
+/// The window with the keys, and how many others its app shows: a dialog, a menu or a second
+/// window, also when it has the title of the first.
 pub fn signature() -> Option<WindowSig> {
     let w = front_window()?;
     let pid = pid_of(w)?;
@@ -323,7 +323,7 @@ pub fn signature() -> Option<WindowSig> {
     Some(WindowSig {
         pid: pid as i32,
         title: title(w),
-        sheets: windows.count() as u32,
+        sheets: windows.count().saturating_sub(1) as u32,
     })
 }
 

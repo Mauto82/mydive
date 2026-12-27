@@ -27,6 +27,11 @@ RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --no-first-run"' \
     && useradd -m -u 1000 -s /bin/bash agent \
     && install -d -o agent -g agent -m 700 /run/user/1000 \
     && install -d -m 1777 /tmp/.X11-unix
+# Firefox's welcome pages take the keys a moment after it opens.
+RUN install -d /etc/firefox/policies && echo '{"policies": {"OverrideFirstRunPage": "", \
+        "OverridePostUpdatePage": "", "SkipTermsOfUse": true, "DontCheckDefaultBrowser": true, \
+        "DisableTelemetry": true, "UserMessaging": {"SkipOnboarding": true}}}' \
+        > /etc/firefox/policies/policies.json
 COPY session.sh /usr/local/bin/session
 USER agent
 WORKDIR /home/agent
