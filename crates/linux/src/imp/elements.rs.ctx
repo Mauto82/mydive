@@ -3,6 +3,7 @@ purpose: "The element at a point and the focused one, and what they stand for: t
 tensions:
   - "In a dialog the buttons say Yes and No and the text says what they do, so the target carries the dialog's texts as its question (mydive-core ui::risky_answer)"
   - "The app is asked first what is at a point, then what is in that: GTK 3 stops at a row of tabs"
+  - "From what is hit to the button around it there is no limit of levels: in GTK 4 a button's text is seven levels inside, and with a limit of five the question before Discard was never asked"
   - "In a web form Return in a field presses the button that sends it, though no toolkit marks it: the first button of the form, as browsers do. In a page without a form, a message that Return sends is not told"
   - "Thunar's and PCManFM's icon views are one element without children: opens_at says it cannot tell (UNREADABLE) and the executor refuses the click. Which file is selected there is read in the status bar"
   - "Not covered: buttons of panels and docks (they do not say which app they start), a file without an ending (it may be a program), names cut short by the file manager, a file chosen inside an Open panel"

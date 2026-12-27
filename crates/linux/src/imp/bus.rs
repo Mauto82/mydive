@@ -39,8 +39,9 @@ pub const VALUE: &str = "org.a11y.atspi.Value";
 pub const SELECTION: &str = "org.a11y.atspi.Selection";
 const COLLECTION: &str = "org.a11y.atspi.Collection";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-/// Coordinates of the screen, and not of the window.
+/// What the numbers of a place are counted from.
 const SCREEN: u32 = 0;
+const WINDOW: u32 = 1;
 
 /// AtspiRole, the ones that mean something here.
 pub mod role {
@@ -293,11 +294,20 @@ impl Node {
     }
 }
 
-/// How far an app's idea of the screen is from the real one: GTK 4 counts from its own window.
+/// How far an app's idea of the screen is from the real one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Shift {
     pub dx: i32,
     pub dy: i32,
+    /// Asked for places on the screen it says 0, 0 for everything: GTK 4, which only knows its own
+    /// window.
+    pub in_window: bool,
+}
+
+impl Shift {
+    fn from(self) -> u32 {
+        if self.in_window { WINDOW } else { SCREEN }
+    }
 }
 
 /// A window and its element.
@@ -319,6 +329,8 @@ pub struct Tree {
 pub struct Reader {
     conn: Connection,
     pids: HashMap<String, Option<u32>>,
+    /// Whether an app is made with GTK 4.
+    gtk4: HashMap<String, bool>,
     /// The controls of the last list, by number.
     pub held: HashMap<u32, Held>,
 }
@@ -341,27 +353,18 @@ fn text_of(v: Option<&OwnedVariant>) -> String {
 }
 
 async fn read(conn: &Connection, at: Ref, shift: Shift) -> Option<Node> {
-    let all = call::<HashMap<String, OwnedVariant>>(conn, &at, PROPERTIES, "GetAll", &ACCESSIBLE);
+    // One by one: asked for all of them together, Qt 6 crashes, and the user's work goes with it.
+    let one = |name: &'static str| {
+        let at = &at;
+        async move { call::<OwnedVariant>(conn, at, PROPERTIES, "Get", &(ACCESSIBLE, name)).await }
+    };
+    let words = join_all(["Name", "Description", "ChildCount"].map(one));
     let role = call::<u32>(conn, &at, ACCESSIBLE, "GetRole", &());
     let states = call::<Vec<u32>>(conn, &at, ACCESSIBLE, "GetState", &());
-    let place = call::<(i32, i32, i32, i32)>(conn, &at, COMPONENT, "GetExtents", &SCREEN);
-    let (all, role, states, place) = join4(all, role, states, place).await;
+    let from = shift.from();
+    let place = call::<(i32, i32, i32, i32)>(conn, &at, COMPONENT, "GetExtents", &from);
+    let (words, role, states, place) = join4(words, role, states, place).await;
     let (role, states) = (role?, states?);
-    let all = match all {
-        Some(a) => a,
-        // Qt answers for one property at a time.
-        None => {
-            let one = |name: &'static str| {
-                let at = &at;
-                async move {
-                    let v = call(conn, at, PROPERTIES, "Get", &(ACCESSIBLE, name)).await;
-                    v.map(|v: OwnedVariant| (name.to_string(), v))
-                }
-            };
-            let some = join_all(["Name", "Description", "ChildCount"].map(one)).await;
-            some.into_iter().flatten().collect()
-        }
-    };
     let rect = place.and_then(|p| rect_from(p, shift));
     Some(Node {
         role,
@@ -370,9 +373,9 @@ async fn read(conn: &Connection, at: Ref, shift: Shift) -> Option<Node> {
             .take(2)
             .enumerate()
             .fold(0, |a, (i, s)| a | (*s as u64) << (32 * i)),
-        name: text_of(all.get("Name")),
-        description: text_of(all.get("Description")),
-        children: match all.get("ChildCount").map(|v| &**v) {
+        name: text_of(words[0].as_ref()),
+        description: text_of(words[1].as_ref()),
+        children: match words[2].as_deref() {
             Some(Variant::I32(n)) => *n,
             _ => 0,
         },
@@ -381,9 +384,11 @@ async fn read(conn: &Connection, at: Ref, shift: Shift) -> Option<Node> {
     })
 }
 
-/// An app gives -1, or the lowest number there is, for what has no place on the screen.
+/// An app gives -1, or the lowest number there is, for what has no place on the screen, and GTK 4 a
+/// size of millions for something without one: it would be at every point.
 fn rect_from((left, top, w, h): (i32, i32, i32, i32), shift: Shift) -> Option<Rect> {
-    let on = w > 1 && h > 1 && left > -30_000 && top > -30_000;
+    let sized = |n: i32| (2..1_000_000).contains(&n);
+    let on = sized(w) && sized(h) && left > -30_000 && top > -30_000;
     let (left, top) = (left.checked_add(shift.dx)?, top.checked_add(shift.dy)?);
     on.then(|| Rect::new(left, top, left.saturating_add(w), top.saturating_add(h)))
 }
@@ -415,6 +420,7 @@ impl Reader {
         Some(Self {
             conn: block_on(b.build()).ok()?,
             pids: HashMap::new(),
+            gtk4: HashMap::new(),
             held: HashMap::new(),
         })
     }
@@ -484,7 +490,7 @@ impl Reader {
             return;
         }
         let places: Vec<Option<(i32, i32, i32, i32)>> =
-            self.call_each(&at, COMPONENT, "GetExtents", &SCREEN);
+            self.call_each(&at, COMPONENT, "GetExtents", &shift.from());
         for (n, p) in nodes.iter_mut().filter(|n| lost(n)).zip(places) {
             n.rect = p.and_then(|p| rect_from(p, shift));
         }
@@ -558,22 +564,36 @@ impl Reader {
         pid
     }
 
-    /// The windows a process shows on the bus.
-    fn tops_of(&mut self, pid: u32) -> Vec<Node> {
+    fn is_gtk4(&mut self, app: &Ref) -> bool {
+        if let Some(known) = self.gtk4.get(&app.app) {
+            return *known;
+        }
+        let Some(name) = self.toolkit(app) else {
+            return false;
+        };
+        let is = name == "GTK";
+        self.gtk4.insert(app.app.clone(), is);
+        is
+    }
+
+    /// The windows a process shows on the bus, and what their places are counted from.
+    fn tops_of(&mut self, pid: u32) -> (Vec<Node>, Shift) {
         let mut out = Vec::new();
+        let mut shift = Shift::default();
         for app in self.apps().unwrap_or_default() {
             if self.pid_of(&app.app) == Some(pid) {
                 let tops = self.children(&app);
-                out.extend(self.read_each(tops, Shift::default()));
+                shift.in_window = self.is_gtk4(&app);
+                out.extend(self.read_each(tops, shift));
             }
         }
-        out
+        (out, shift)
     }
 
     /// The element of a window, and how to correct the places its app gives.
     pub fn top(&mut self, w: Window) -> Option<Top> {
-        let tops = self.tops_of(window_list::pid_of(w)?);
-        match_window(&tops, &Shape::of(w)?)
+        let (tops, shift) = self.tops_of(window_list::pid_of(w)?);
+        match_window(&tops, &Shape::of(w)?, shift)
     }
 
     /// The elements of several windows of one app, those that have one.
@@ -581,10 +601,10 @@ impl Reader {
         let Some(pid) = windows.iter().find_map(|w| window_list::pid_of(*w)) else {
             return Vec::new();
         };
-        let mut tops = self.tops_of(pid);
+        let (mut tops, shift) = self.tops_of(pid);
         let mut out = Vec::new();
         for w in windows {
-            let found = Shape::of(*w).and_then(|s| match_window(&tops, &s));
+            let found = Shape::of(*w).and_then(|s| match_window(&tops, &s, shift));
             if let Some(t) = found {
                 tops.retain(|n| n.at != t.node.at);
                 out.push((*w, t));
@@ -717,8 +737,8 @@ impl Reader {
     }
 
     /// What the app says is at a point inside an element.
-    pub fn child_at(&self, at: &Ref, x: i32, y: i32) -> Option<Ref> {
-        let body = (x, y, SCREEN);
+    pub fn child_at(&self, at: &Ref, x: i32, y: i32, shift: Shift) -> Option<Ref> {
+        let body = (x - shift.dx, y - shift.dy, shift.from());
         Ref::from_raw(self.call(at, COMPONENT, "GetAccessibleAtPoint", &body)?)
     }
 
@@ -800,10 +820,11 @@ fn same_size(a: &Rect, b: &Rect) -> bool {
     close(a.right - a.left, b.right - b.left) && close(a.bottom - a.top, b.bottom - b.top)
 }
 
-fn match_window(tops: &[Node], w: &Shape) -> Option<Top> {
+fn match_window(tops: &[Node], w: &Shape, from: Shift) -> Option<Top> {
     let placed = |n: &Node| {
-        n.rect
-            .is_some_and(|r| near(&r, &w.window) || near(&r, &w.frame))
+        !from.in_window
+            && n.rect
+                .is_some_and(|r| near(&r, &w.window) || near(&r, &w.frame))
     };
     let titled = |n: &Node| !w.title.is_empty() && n.name == w.title;
     let whole = |n: &Node| {
@@ -817,23 +838,29 @@ fn match_window(tops: &[Node], w: &Shape) -> Option<Top> {
         .or_else(|| find(&|n| titled(n) && sized(n)))
         .or_else(|| find(&titled))
         .or_else(|| find(&|n| sized(n) && whole(n) && n.is(state::SHOWING)))?;
-    // Counted from the window and not from the screen: the corner says by how much.
-    let shift = match node.rect {
-        Some(r) if !placed(node) => Shift {
-            dx: w.window.left - r.left,
-            dy: w.window.top - r.top,
-        },
-        _ => Shift::default(),
-    };
     let mut node = node.clone();
-    node.rect = node.rect.map(|r| {
-        Rect::new(
-            r.left + shift.dx,
-            r.top + shift.dy,
-            r.right + shift.dx,
-            r.bottom + shift.dy,
-        )
-    });
+    let shift = match node.rect {
+        // GTK 4 adds up the corners from the window down, and the window's own is its border, which
+        // comes before 0: it is there twice.
+        Some(r) if from.in_window => {
+            node.rect = Some(w.window);
+            Shift {
+                dx: w.window.left - 2 * r.left,
+                dy: w.window.top - 2 * r.top,
+                ..from
+            }
+        }
+        // Counted from its window all the same: the corner says by how much.
+        Some(r) if !placed(&node) => {
+            node.rect = Some(w.window);
+            Shift {
+                dx: w.window.left - r.left,
+                dy: w.window.top - r.top,
+                ..from
+            }
+        }
+        _ => from,
+    };
     Some(Top { node, shift })
 }
 
@@ -873,18 +900,33 @@ mod tests {
             node("notes", role::FRAME, (300, 280, 900, 680)),
             node("", role::WINDOW, (320, 330, 500, 600)),
         ];
-        let at = |t: &str, r| match_window(&tops, &shape(t, r)).unwrap();
+        let at = |t: &str, r| match_window(&tops, &shape(t, r), Shift::default()).unwrap();
         assert_eq!(at("notes", (301, 300, 899, 675)).node.at, tops[1].at);
         assert_eq!(at("", (320, 330, 500, 600)).node.at, tops[2].at);
         assert_eq!(at("notes", (301, 300, 899, 675)).shift, Shift::default());
-        assert!(match_window(&tops, &shape("other", (900, 0, 950, 40))).is_none());
+        assert!(
+            match_window(&tops, &shape("other", (900, 0, 950, 40)), Shift::default()).is_none()
+        );
     }
 
     #[test]
     fn an_app_that_counts_from_its_window_is_corrected() {
+        // As GNOME Text Editor says them, with its window's corner at 580, 0.
+        let tops = [node("notes", role::FRAME, (-5, -5, 695, 515))];
+        let from = Shift {
+            in_window: true,
+            ..Shift::default()
+        };
+        let top = match_window(&tops, &shape("notes", (580, 0, 1280, 520)), from).unwrap();
+        assert_eq!(top.node.rect, Some(Rect::new(580, 0, 1280, 520)));
+        // The content begins inside the border, at 585, 5.
+        assert_eq!(
+            rect_from((-5, -5, 690, 510), top.shift),
+            Some(Rect::new(585, 5, 1275, 515))
+        );
         let tops = [node("Calculator", role::FRAME, (0, 0, 400, 500))];
-        let top = match_window(&tops, &shape("Calculator", (500, 200, 900, 700))).unwrap();
-        assert_eq!(top.shift, Shift { dx: 500, dy: 200 });
-        assert_eq!(top.node.rect, Some(Rect::new(500, 200, 900, 700)));
+        let of = shape("Calculator", (500, 200, 900, 700));
+        let top = match_window(&tops, &of, Shift::default()).unwrap();
+        assert_eq!((top.shift.dx, top.shift.dy), (500, 200));
     }
 }

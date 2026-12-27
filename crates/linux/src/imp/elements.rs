@@ -160,14 +160,11 @@ fn deepest(r: &Reader, top: &Top, px: f64, py: f64) -> Option<Node> {
 }
 
 fn asked(r: &Reader, top: &Top, px: f64, py: f64) -> Option<Node> {
-    let (x, y) = (
-        px.round() as i32 - top.shift.dx,
-        py.round() as i32 - top.shift.dy,
-    );
+    let (x, y) = (px.round() as i32, py.round() as i32);
     let mut found: Option<Node> = None;
     for _ in 0..40 {
         let at = found.as_ref().map_or(&top.node.at, |n| &n.at);
-        let Some(next) = r.child_at(at, x, y).filter(|n| n != at) else {
+        let Some(next) = r.child_at(at, x, y, top.shift).filter(|n| n != at) else {
             break;
         };
         let Some(n) = r.read(&next, top.shift) else {
@@ -216,8 +213,8 @@ fn open_items(r: &Reader, top: &Top) -> Vec<Node> {
 pub fn button_at(px: f64, py: f64) -> Option<UiTarget> {
     ask(move |r| {
         let f = hit(r, px, py)?;
-        // The hit can be the text or the picture inside a button.
-        let i = f.chain.iter().take(5).position(presses)?;
+        // The hit can be the text or the picture inside a button, in GTK 4 seven levels inside.
+        let i = f.chain.iter().position(presses)?;
         target(r, &f.chain[i..], f.window, f.shift)
     })?
 }
@@ -226,9 +223,7 @@ pub fn menu_item_at(px: f64, py: f64) -> bool {
     ask(move |r| {
         let f = hit(r, px, py)?;
         // Not the titles in the bar: a click there opens the menu.
-        let near = f.chain.iter().take(3);
-        let mut item = near.filter(|n| MENU_ITEMS[..3].contains(&n.role));
-        Some(item.next().is_some())
+        Some(f.chain.iter().any(|n| MENU_ITEMS[..3].contains(&n.role)))
     })
     .flatten()
     .unwrap_or(false)
@@ -424,7 +419,7 @@ pub fn insert(c: char) -> bool {
     ask(move |r| {
         let f = focused(r)?;
         let n = &f.chain[0];
-        if !n.is(state::EDITABLE) || r.toolkit(&n.at)? != "gtk" {
+        if !n.is(state::EDITABLE) || !r.toolkit(&n.at)?.eq_ignore_ascii_case("gtk") {
             return None;
         }
         let selected = r.call::<(i32, i32)>(&n.at, TEXT, "GetSelection", &0i32);
@@ -527,7 +522,7 @@ pub fn opens_at(px: f64, py: f64) -> Option<String> {
         if is_mute(&f.chain) {
             return Some(None);
         }
-        let item = f.chain.iter().take(4).find(|n| is_item(n))?;
+        let item = f.chain.iter().find(|n| is_item(n))?;
         Some(Some(row_names(r, item, f.shift)))
     })??;
     match names {

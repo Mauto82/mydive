@@ -36,7 +36,7 @@ fn wait(ms: u64) {
 }
 
 /// Waits up to ten seconds for this to be so.
-fn until(what: &str, is: impl Fn() -> bool) {
+fn until(what: &str, mut is: impl FnMut() -> bool) {
     let t0 = Instant::now();
     while !is() {
         assert!(t0.elapsed() < Duration::from_secs(10), "not yet: {what}");
@@ -210,12 +210,17 @@ fn close_apps() {
         "zenity",
         "chromium",
         "firefox-esr",
+        "featherpad",
+        // As much of gnome-text-editor as the system keeps.
+        "gnome-text-edit",
     ] {
         let _ = Command::new("pkill").args(["-x", app]).status();
     }
-    // Mousepad asks whether to bring back what was not saved.
+    // The editors bring back what was not saved, or ask whether to.
     let home = PathBuf::from(std::env::var("HOME").unwrap());
-    let _ = std::fs::remove_dir_all(home.join(".local/share/Mousepad"));
+    for own in ["Mousepad", "org.gnome.TextEditor"] {
+        let _ = std::fs::remove_dir_all(home.join(".local/share").join(own));
+    }
     let _ = Command::new("setxkbmap").args(["us"]).status();
     wait(500);
 }
@@ -404,7 +409,7 @@ fn c_windows_and_apps() {
     assert_eq!(bundle_name(&keys), "thunar.desktop");
     d.picture("two-apps");
     // Back to the same window, not a new one.
-    d.open("Text Editor");
+    d.open("mousepad");
     assert_eq!(d.platform.window_signature().unwrap().pid, before.pid);
     d.key("alt+tab");
     until("alt+tab went back", || d.front() == "thunar.desktop");
@@ -647,6 +652,58 @@ fn h_losing_unsaved_work_needs_a_yes() {
     d.press("button", "Cancel");
     assert_eq!(d.document(), "not saved");
     close_apps();
+}
+
+/// Two toolkits the other programs here do not use. GTK 4 only knows places in its own window; Qt 6
+/// crashed when asked for all the properties of an element at once.
+fn another_toolkit(app: &str, close: &str) {
+    close_apps();
+    let mut d = Desk::new();
+    let text = "Perché È ＠ # { } € Привет 日本 🙂";
+    d.open(app);
+    d.type_text(text);
+    assert_eq!(d.document(), text);
+    let all = d.controls();
+    for c in &all {
+        println!("  {} {:?} {:?}", c.role, c.label, c.center);
+    }
+    assert!(all.iter().any(|c| c.value.as_deref() == Some(text)));
+    // Each is where it says it is.
+    for c in all
+        .iter()
+        .filter(|c| c.role == "button" && !c.states.iter().any(|s| s == "disabled"))
+    {
+        let (x, y) = c.center.unwrap();
+        let there = d.platform.button_at(x, y);
+        assert_eq!(there.map(|b| b.label).as_ref(), Some(&c.label));
+    }
+    // Not through the executor, which asks before some of these.
+    let keys = Command::new("xdotool").args(["key", close]).status();
+    assert!(keys.unwrap().success());
+    let mut lose = None;
+    until("it asks before losing the text", || {
+        let mut all = d.controls().into_iter();
+        lose = all.find(|c| c.role == "button" && c.label.contains("Discard"));
+        lose.is_some()
+    });
+    d.picture(app);
+    let lose = lose.unwrap();
+    println!("  {:?}", d.platform.ui_target(lose.id));
+    d.asks(click(&lose));
+    d.asks(Action::Press { element: lose.id });
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_gtk_4_app() {
+    another_toolkit("org.gnome.TextEditor", "ctrl+w");
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_qt_app() {
+    another_toolkit("featherpad", "ctrl+shift+q");
 }
 
 #[test]

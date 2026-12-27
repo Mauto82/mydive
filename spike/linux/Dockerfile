@@ -21,6 +21,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends locales \
         fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme shared-mime-info \
         mousepad thunar xterm zenity chromium firefox-esr \
     && rm -rf /var/lib/apt/lists/*
+# The toolkits the programs above do not use: GTK 4 and Qt 6.
+RUN apt-get update && apt-get install -y --no-install-recommends gnome-text-editor featherpad \
+    && rm -rf /var/lib/apt/lists/*
 # In a container Chromium cannot make its own sandbox. A virtual machine needs none of this.
 RUN echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --no-first-run"' \
         > /etc/chromium.d/container \

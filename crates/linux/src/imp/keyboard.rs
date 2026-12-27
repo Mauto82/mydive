@@ -339,7 +339,7 @@ pub fn type_text(text: &str) -> Result<()> {
     done
 }
 
-/// Characters whose number GTK 3 cuts to the one of a dead key or of Compose, which take the next
+/// Characters whose number GTK cuts to the one of a dead key or of Compose, which take the next
 /// ones with them: the full-width ＠ and the small forms.
 fn cut_by_gtk(symbol: u32) -> bool {
     symbol > 0xffff && matches!(symbol & 0xffff, 0xfe50..=0xfe93 | 0xff20)
