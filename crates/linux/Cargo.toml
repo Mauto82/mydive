@@ -1,0 +1,20 @@
+[package]
+name = "mydive-linux"
+description = "Linux adapter (X11): screen capture, synthetic input, apps, windows, clipboard, AT-SPI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mydive-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+serde.workspace = true
+x11rb = { version = "0.13", features = ["randr", "res", "shape", "xfixes", "xkb", "xtest"] }
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+
+[dev-dependencies]
+image = { workspace = true, features = ["png"] }

@@ -2737,6 +2737,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "mydive-core",
+ "mydive-linux",
  "mydive-macos",
  "mydive-mcp",
  "mydive-store",
@@ -2760,6 +2761,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "mydive-linux"
+version = "0.2.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "image",
+ "mydive-core",
+ "serde",
+ "x11rb",
+ "zbus 6.7.0",
 ]
 
 [[package]]

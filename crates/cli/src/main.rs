@@ -20,6 +20,11 @@ use mydive_core::provider::openai::{GEMINI_DEFAULT_MODEL, OpenAiConfig, OpenAiPr
 
 /// The desktop of the system this is built for: each crate gives the same names.
 mod desktop {
+    #[cfg(target_os = "linux")]
+    pub use mydive_linux::{
+        DialogConfirmer, LinuxPlatform as NativePlatform, PERMISSIONS_HELP, missing, permissions,
+        run_main_loop_until,
+    };
     #[cfg(target_os = "macos")]
     pub use mydive_macos::{
         DialogConfirmer, MacPlatform as NativePlatform, PERMISSIONS_HELP, permissions,
@@ -30,13 +35,18 @@ mod desktop {
         DialogConfirmer, PERMISSIONS_HELP, WindowsPlatform as NativePlatform, permissions,
         run_main_loop_until,
     };
-    #[cfg(not(any(target_os = "macos", windows)))]
+    /// What the desktop lacks past the permissions: elsewhere it comes with the system.
+    #[cfg(not(target_os = "linux"))]
+    pub fn missing() -> Vec<String> {
+        Vec::new()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     compile_error!("myDive cannot see or drive a desktop on this system yet");
 }
 
 /// --model's default: the best model in the spike's measurements, through Ollama.
 const DEFAULT_MODEL: &str = "glm-5.4:cloud";
-use desktop::{DialogConfirmer, NativePlatform, PERMISSIONS_HELP, permissions};
+use desktop::{DialogConfirmer, NativePlatform, PERMISSIONS_HELP, missing, permissions};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
 use mydive_mcp::{Config, Delegate, MydiveServer};
@@ -281,9 +291,10 @@ fn provider(a: &RunArgs) -> Result<Box<dyn Provider>> {
 
 /// Where no model's work has been measured yet.
 fn warn_early() {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "linux")) {
+        let os = if cfg!(windows) { "Windows" } else { "Linux" };
         eprintln!(
-            "warning: myDive on Windows is an early test, tried only on spare machines: use it in a \
+            "warning: myDive on {os} is an early test, tried only on spare machines: use it in a \
              virtual machine"
         );
     }
@@ -615,6 +626,9 @@ fn doctor(ollama_host: &str, hide_apps: &[String], save: Option<&std::path::Path
     );
     if !p.accessibility || !p.screen_recording {
         println!("  {PERMISSIONS_HELP}");
+    }
+    for m in missing() {
+        println!("MISSING: {m}");
     }
     let platform: Arc<dyn Platform> =
         Arc::new(NativePlatform::new().hiding(&hidden_apps(hide_apps)));
