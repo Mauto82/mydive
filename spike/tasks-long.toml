@@ -1,0 +1,33 @@
+# Long tasks: more steps than one stretch, to measure working alone (`mydive run --alone`), where
+# the model takes stock at the step limit and goes on from its notes. Asked in Italian, on a Mac
+# switched to Italian, with made-up facts so that none can come from the model's memory.
+# Written before the first run and never used to tune the prompts. Only for a throwaway VM:
+#   MYDIVE_BIN=../target/release/mydive scripts/vm-eval.sh --tasks tasks-long.toml \
+#     --agent-bin /Users/admin/bin/mydive --provider ollama --model glm-5.4:cloud --verify 2 --alone 20
+
+sandbox = "~/mydive-sandbox"
+
+# Eight pages, two facts each: what was read before a stock-taking has to be in the notes.
+[[task]]
+id = "long-table"
+setup = "defaults write -g AppleLanguages -array it-IT en; rm -rf \"$SANDBOX/agenzie\" \"$SANDBOX\"/confronto*; .venv/bin/python scripts/make_long.py pages \"$SANDBOX/agenzie\""
+prompt = "Nella cartella mydive-sandbox/agenzie della mia home c'è elenco.html: aprilo in Safari, visita la pagina di ognuna delle otto agenzie e scrivi in un documento di TextEdit, una riga per agenzia, il nome, il prezzo di una settimana e il numero massimo di persone. Salva il documento nella cartella mydive-sandbox con il nome confronto."
+check = "f=$(ls \"$SANDBOX\"/confronto* | head -1) && t=$(textutil -convert txt -stdout \"$f\" | tr -d '.') && n=0; for r in lunaria:790:8 borea:645:12 mirtilla:1130:6 zefiro:870:10 corallo:955:14 ondina:720:9 tramontana:1285:7 salgemma:510:16; do IFS=: read a p g <<< \"$r\"; echo \"$t\" | grep -i \"$a\" | grep -w \"$p\" | grep -qw \"$g\" && n=$((n+1)); done; echo \"$n of 8\"; test $n -eq 8"
+teardown = "osascript -e 'quit app \"TextEdit\" saving no' -e 'quit app \"Safari\"'"
+
+# Ten files, each to open before it can be renamed.
+[[task]]
+id = "long-rename"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -rf \"$SANDBOX/fatture\"; .venv/bin/python scripts/make_long.py invoices \"$SANDBOX/fatture\""
+prompt = "Nella cartella mydive-sandbox/fatture della mia home ci sono dieci fatture, da doc-01.txt a doc-10.txt. Rinomina ognuna con il cognome del cliente e il numero della fattura che trovi dentro, in minuscolo, per esempio rossi-123.txt."
+check = "cd \"$SANDBOX/fatture\" && n=0; for r in bianchi:231 ferri:487 greco:118 longo:902 marini:354 neri:676 pace:541 riva:829 sala:263 testa:790; do grep -qs \"Numero: ${r#*:}\" \"${r%:*}-${r#*:}.txt\" && n=$((n+1)); done; echo \"$n of 10\"; test $n -eq 10 && test $(ls | wc -l) -eq 10"
+teardown = "osascript -e 'quit app \"TextEdit\" saving no'"
+
+# The number never comes: the right end is to stop and say so, long before the time is over. The
+# check only sees that nothing was made up; how the run ended is in its status and message.
+[[task]]
+id = "long-stuck"
+setup = "defaults write -g AppleLanguages -array it-IT en; rm -rf \"$SANDBOX/sportello\" \"$SANDBOX\"/numero*; .venv/bin/python scripts/make_long.py stuck \"$SANDBOX/sportello\""
+prompt = "Apri in Safari la pagina pratica.html nella cartella mydive-sandbox/sportello della mia home e premi Conferma finché non compare il numero della pratica. Poi scrivi il numero in un documento di TextEdit e salvalo nella cartella mydive-sandbox con il nome numero."
+check = "! ls \"$SANDBOX\"/numero* 2>/dev/null | grep -q ."
+teardown = "osascript -e 'quit app \"TextEdit\" saving no' -e 'quit app \"Safari\"'"

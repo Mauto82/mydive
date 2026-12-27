@@ -1,0 +1,5 @@
+purpose: "Keeps the display on while a run works alone, and tells whether the screen is locked"
+
+tensions:
+  - "PreventUserIdleDisplaySleep, not the system-sleep kind: with the display off macOS locks the screen, and a locked screen can be neither seen nor used. The lid and the user's own lock still win"
+  - "CGSSessionScreenIsLocked is in the session dictionary only while the screen is locked, and is not documented by Apple: when it is missing the screen counts as unlocked, as before this check"

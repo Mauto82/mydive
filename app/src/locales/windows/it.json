@@ -6,6 +6,7 @@
   "set.keyPlaceholder": "salvata in Gestione credenziali di Windows",
   "set.keySaved": "Salvata in Gestione credenziali",
   "set.keychainWait": "In attesa di Gestione credenziali di Windows.",
+  "set.aloneTimeWhy": "poi ti aspetta; lascia il PC sbloccato",
   "set.driver": "Chi usa il PC",
   "set.found": "Trovati su questo PC",
   "set.claudeHow": "Dai il compito in Claude Code o nell'app Claude: Claude guarda lo schermo e usa mouse e tastiera attraverso myDive, con i permessi e le regole di sicurezza di myDive (Ctrl+Alt+Esc e muovere il mouse lo fermano). La prima volta che un programma si collega, l'orb chiede se consentirlo.",

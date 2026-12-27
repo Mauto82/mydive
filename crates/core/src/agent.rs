@@ -15,8 +15,8 @@ use serde_json::json;
 use crate::action::{Action, ActionResult, PlannedAction, Point};
 use crate::executor::{Abort, Executor};
 use crate::notice::{self, Notice};
-use crate::prompts::{follow_up_task, guide_task};
-use crate::provider::{Decision, Provider, Stop, Usage};
+use crate::prompts::{alone_task, follow_up_task, guide_task};
+use crate::provider::{Decision, Progress, Provider, State, Stop, Usage};
 use crate::screen::{Shot, Waited};
 
 /// The longest wait for the screen to stop moving before the model looks at it (after the
@@ -38,6 +38,10 @@ pub struct RunOptions {
     pub more_steps: u32,
     /// Who judges at the step limit whether the task is done.
     pub at_limit: AtLimit,
+    /// Work with nobody at the computer: every max_steps the model takes stock and goes on from its
+    /// notes, without a question, until the time is over or it is stuck. more_steps and at_limit
+    /// are not used then.
+    pub alone: Option<Alone>,
     /// Guide mode (the app only): the model shows the user one action at a time and the user
     /// does it; nothing the model plans is run but screenshot and zoom.
     pub guide: Option<Guide>,
@@ -55,6 +59,21 @@ pub struct Previous {
     /// The run's own last words (its message), or how it ended.
     pub outcome: String,
 }
+
+/// Working alone.
+#[derive(Debug, Clone, Copy)]
+pub struct Alone {
+    /// How long before the user is asked whether to go on. Time spent waiting for the user does
+    /// not count.
+    pub max_time: Duration,
+}
+
+/// Stuck this many times in a row, the run stops and waits for the user. After the first the model
+/// is told to try another way.
+const STUCK_MAX: u32 = 2;
+
+/// Time to finish and check for a run that says it is done when its time is over.
+const FINISHING: Duration = Duration::from_secs(120);
 
 /// Guide mode's settings.
 #[derive(Debug, Clone)]
@@ -99,6 +118,7 @@ impl Default for RunOptions {
             instructions: None,
             more_steps: 0,
             at_limit: AtLimit::AskUser,
+            alone: None,
             guide: None,
             previous: Vec::new(),
         }
@@ -180,6 +200,15 @@ pub enum Event {
     Note {
         text: String,
     },
+    /// Working alone, the model took stock and goes on.
+    Stock {
+        state: State,
+        summary: String,
+    },
+    /// The run waits for the user (a locked screen).
+    Waiting {
+        why: Notice,
+    },
     /// Guide mode: the user should do this. `at` is where, in logical points, for actions with
     /// a place; `typed` the text to type or the keys to press.
     Guide {
@@ -250,6 +279,12 @@ enum End {
     Error(anyhow::Error),
 }
 
+impl From<Abort> for End {
+    fn from(a: Abort) -> Self {
+        End::Abort(a)
+    }
+}
+
 impl From<anyhow::Error> for End {
     fn from(e: anyhow::Error) -> Self {
         End::Error(e)
@@ -273,16 +308,21 @@ fn run_loop(
         followed = follow_up_task(task, &opts.previous);
         followed.as_str()
     };
+    ex.wait_unlocked(&mut || say_locked(on_event))?;
     let shot = ex.screen.capture()?;
     res.capture_s += shot.capture_ms / 1000.0;
     log.shot("step00.png", &shot);
     let first = match &opts.guide {
         Some(g) => guide_task(ex.os(), task, &g.language),
+        None if opts.alone.is_some() => alone_task(task),
         None => task.to_string(),
     };
+    let mut alone = opts.alone.map(OnItsOwn::new);
     let mut decision = provider.start(ex.os(), &first, opts.instructions.as_deref(), &shot)?;
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
     let mut checked = false;
+    // Checks since the last stock-taking: hours later a done is checked again.
+    let mut verified = 0;
 
     let mut limit = opts.max_steps;
     let mut step = 0;
@@ -291,14 +331,26 @@ fn run_loop(
         if ex.stopped() {
             return Err(End::Abort(Abort::Stopped));
         }
-        if step > limit {
+        if let Some(a) = &mut alone {
+            // A done at the limit goes on to be checked and accepted, as below.
+            if (step > limit || a.time_over(ex)) && !decision.done && decision.stop == Stop::Normal
+            {
+                account(res, &decision);
+                let Some(d) = a.take_stock(task, provider, ex, on_event, res, log, step)? else {
+                    break;
+                };
+                decision = d;
+                checked = false;
+                verified = 0;
+                limit = step + opts.max_steps.max(1) - 1;
+                res.extended += 1;
+            }
+        } else if step > limit {
             if opts.more_steps == 0 {
                 break;
             }
             if !decision.done && opts.at_limit == AtLimit::ModelJudges {
-                ex.settle();
-                let shot = ex.screen.capture_still(STILL_MAX)?;
-                res.capture_s += shot.capture_ms / 1000.0;
+                let shot = look(ex, res, on_event)?;
                 log.shot(&format!("step{step:02}.limit.png"), &shot);
                 account(res, &decision);
                 on_event(Event::Note {
@@ -344,16 +396,15 @@ fn run_loop(
             return Ok(());
         }
 
-        if decision.done && res.verify_rounds < opts.verify && !checked {
+        if decision.done && verified < opts.verify && !checked {
+            verified += 1;
             res.verify_rounds += 1;
-            ex.settle();
-            let vshot = ex.screen.capture_still(STILL_MAX)?;
-            res.capture_s += vshot.capture_ms / 1000.0;
+            let vshot = look(ex, res, on_event)?;
             log.shot(&format!("step{step:02}.verify.png"), &vshot);
             log.step(json!({"step": step, "model_ms": decision.model_ms.round(), "usage": decision.usage,
                 "message": decision.message, "verify": res.verify_rounds, "actions": [], "results": []}));
             on_event(Event::Verify {
-                round: res.verify_rounds,
+                round: verified,
                 of: opts.verify,
             });
             decision = provider.verify(task, &vshot)?;
@@ -396,6 +447,15 @@ fn run_loop(
                     ));
                     continue;
                 }
+                if ex.wait_unlocked(&mut || say_locked(on_event))? {
+                    results.push(ActionResult::skipped(
+                        &pa.id,
+                        "not executed: the user locked the screen and has unlocked it now. The \
+                         screen may have changed: look at it before acting again.",
+                    ));
+                    failed = true;
+                    continue;
+                }
                 let r = match ex.execute(pa) {
                     Ok(r) => r,
                     // The user took the mouse: pause and ask. Yes skips the rest of this batch, and
@@ -435,10 +495,7 @@ fn run_loop(
 
         // Always hand the model a fresh view: if the batch did not end with an image, take one.
         let obs = if results.last().is_none_or(|r| r.image.is_none()) {
-            ex.settle();
-            let s = ex.screen.capture_still(STILL_MAX)?;
-            res.capture_s += s.capture_ms / 1000.0;
-            Some(s)
+            Some(look(ex, res, on_event)?)
         } else {
             None
         };
@@ -467,6 +524,166 @@ fn run_loop(
     }
     res.status = RunStatus::MaxSteps;
     Ok(())
+}
+
+/// The screen as it is now, still, and not the lock screen.
+fn look(
+    ex: &mut Executor,
+    res: &mut RunResult,
+    on_event: &mut dyn FnMut(Event),
+) -> Result<Shot, End> {
+    ex.wait_unlocked(&mut || say_locked(on_event))?;
+    ex.settle();
+    let shot = ex.screen.capture_still(STILL_MAX)?;
+    res.capture_s += shot.capture_ms / 1000.0;
+    Ok(shot)
+}
+
+fn say_locked(on_event: &mut dyn FnMut(Event)) {
+    on_event(Event::Waiting {
+        why: notice::LOCKED.plain(),
+    });
+}
+
+/// What follows a stock-taking.
+#[derive(Debug, PartialEq)]
+enum Next {
+    GoOn,
+    /// The time is over but it says it is done: a little longer, to end the task and be checked.
+    Finish,
+    AskTime,
+    AskStuck,
+}
+
+/// A run with nobody at the computer, from one stock-taking to the next.
+struct OnItsOwn {
+    max_time: Duration,
+    /// Working time after which the user is asked.
+    until: Duration,
+    started: Instant,
+    /// The summary of the last time.
+    before: Option<String>,
+    stuck: u32,
+    /// The last time it said the task was done, and it was not.
+    said_done: bool,
+    /// The time to finish (FINISHING) was given: once, or it could be asked for again and again.
+    finishing: bool,
+}
+
+impl OnItsOwn {
+    fn new(a: Alone) -> Self {
+        Self {
+            max_time: a.max_time,
+            until: a.max_time,
+            started: Instant::now(),
+            before: None,
+            stuck: 0,
+            said_done: false,
+            finishing: false,
+        }
+    }
+
+    /// The time worked: without the waits for the user.
+    fn worked(&self, ex: &Executor) -> Duration {
+        self.started.elapsed().saturating_sub(ex.waited())
+    }
+
+    fn time_over(&self, ex: &Executor) -> bool {
+        self.worked(ex) >= self.until
+    }
+
+    /// The model says where the work is and starts over from its notes: the conversation would
+    /// not fit otherwise, and the notes are what the next stretch is judged against. The user is
+    /// asked only when the time is over or the work does not advance, however long that takes.
+    /// `None`: the run ends here.
+    #[allow(clippy::too_many_arguments)]
+    fn take_stock(
+        &mut self,
+        task: &str,
+        provider: &mut dyn Provider,
+        ex: &mut Executor,
+        on_event: &mut dyn FnMut(Event),
+        res: &mut RunResult,
+        log: &mut Log,
+        step: u32,
+    ) -> Result<Option<Decision>, End> {
+        let mut shot = look(ex, res, on_event)?;
+        log.shot(&format!("step{step:02}.stock.png"), &shot);
+        let p = provider.progress(task, self.before.as_deref(), &shot)?;
+        if ex.stopped() {
+            return Err(End::Abort(Abort::Stopped));
+        }
+        res.model_s += p.model_ms / 1000.0;
+        res.usage.add(&p.usage);
+        res.cost_usd += p.cost_usd;
+        res.json_retries += p.retries;
+        self.stuck = if p.state == State::Stuck {
+            self.stuck + 1
+        } else {
+            0
+        };
+        log.step(
+            json!({"step": step, "model_ms": p.model_ms.round(), "usage": p.usage,
+            "stock": p.state, "summary": p.summary, "notes": p.notes,
+            "worked_s": self.worked(ex).as_secs(), "actions": [], "results": []}),
+        );
+        on_event(Event::Stock {
+            state: p.state,
+            summary: p.summary.clone(),
+        });
+        // Done is not taken at its word: the model says it again from the screen, and it is checked.
+        // It gets one more stretch for that, or a done that never comes would go on for ever.
+        let question = match self.next(p.state, self.time_over(ex)) {
+            Next::GoOn => None,
+            Next::Finish => {
+                self.finishing = true;
+                self.until = self.worked(ex) + FINISHING;
+                None
+            }
+            Next::AskTime => Some(self.ask_time(&p)),
+            Next::AskStuck => Some(notice::ALONE_STUCK.with(&[("summary", &p.summary)])),
+        };
+        if let Some(q) = question {
+            let yes = ex.ask_user(&q);
+            if ex.stopped() {
+                return Err(End::Abort(Abort::Stopped));
+            }
+            if !yes {
+                res.message = p.summary;
+                return Ok(None);
+            }
+            self.until = self.worked(ex) + self.max_time;
+            self.stuck = 0;
+            self.finishing = false;
+            // The user was here: the screen is not the one the notes were taken on.
+            shot = look(ex, res, on_event)?;
+        }
+        self.said_done = p.state == State::Done;
+        let stuck = p.state == State::Stuck;
+        let decision = provider.start_over(&p, step - 1, stuck, &shot)?;
+        self.before = Some(p.summary);
+        Ok(Some(decision))
+    }
+
+    fn next(&self, state: State, over: bool) -> Next {
+        let claims = state == State::Done;
+        if claims && !self.said_done && !over {
+            Next::GoOn
+        } else if claims && !self.said_done && !self.finishing {
+            Next::Finish
+        } else if over {
+            Next::AskTime
+        } else if claims || self.stuck >= STUCK_MAX {
+            Next::AskStuck
+        } else {
+            Next::GoOn
+        }
+    }
+
+    fn ask_time(&self, p: &Progress) -> Notice {
+        let minutes = self.max_time.as_secs().div_ceil(60);
+        notice::ALONE_TIME.with(&[("minutes", &minutes), ("summary", &p.summary)])
+    }
 }
 
 /// Guide mode, one turn: a look (screenshot, zoom, wait) is done here; any other first action is
@@ -643,5 +860,26 @@ impl Log {
                 serde_json::to_vec_pretty(res).unwrap_or_default(),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saying_done_now_and_then_does_not_stretch_the_time() {
+        let mut run = OnItsOwn::new(Alone {
+            max_time: Duration::ZERO,
+        });
+        assert_eq!(run.next(State::Done, true), Next::Finish);
+        // It got its two minutes, then said it was not done, then done again.
+        run.finishing = true;
+        assert_eq!(run.next(State::Advancing, false), Next::GoOn);
+        assert_eq!(run.next(State::Done, true), Next::AskTime);
+        // Before the time is over, done twice in a row without ending the task is being stuck.
+        assert_eq!(run.next(State::Done, false), Next::GoOn);
+        run.said_done = true;
+        assert_eq!(run.next(State::Done, false), Next::AskStuck);
     }
 }

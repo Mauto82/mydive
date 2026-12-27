@@ -65,6 +65,9 @@ impl ProviderKind {
 pub enum AtLimit {
     User,
     Model,
+    /// Nobody is asked: myDive goes on by itself for up to alone_minutes, and what needs the user
+    /// waits for them.
+    Alone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +146,8 @@ pub struct Settings {
     pub more_steps: u32,
     /// At the step limit, who judges whether the task is done first.
     pub at_limit: AtLimit,
+    /// How long a task may go on by itself (AtLimit::Alone).
+    pub alone_minutes: u32,
     pub confirm: Confirm,
     /// Keep screenshots and steps of each run on disk (they show whatever was on screen).
     pub keep_run_logs: bool,
@@ -186,6 +191,7 @@ impl Default for Settings {
             max_steps: 30,
             more_steps: 10,
             at_limit: AtLimit::User,
+            alone_minutes: 60,
             confirm: Confirm::Risky,
             keep_run_logs: false,
             max_edge: 1280,

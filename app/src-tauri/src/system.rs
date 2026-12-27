@@ -9,8 +9,8 @@ use tauri_plugin_global_shortcut::Modifiers;
 
 #[cfg(target_os = "macos")]
 pub use mydive_macos::{
-    DialogConfirmer, MacPlatform as Desktop, OptionKey, ancestors, apps_in, audio_inputs,
-    center_window_at, cursor_in_window, drag_window, exe_of, float_everywhere,
+    DialogConfirmer, KeepAwake, MacPlatform as Desktop, OptionKey, ancestors, apps_in,
+    audio_inputs, center_window_at, cursor_in_window, drag_window, exe_of, float_everywhere,
     give_keys_to_front_app, left_mouse_down, orb_place, permissions, place_window, point_in_window,
     preferred_language, request_screen_capture, watch_right_option,
 };
@@ -163,6 +163,14 @@ mod not_yet {
         Down,
         Up,
         Other,
+    }
+
+    pub struct KeepAwake;
+
+    impl KeepAwake {
+        pub fn new() -> Option<Self> {
+            None
+        }
     }
 
     pub fn watch_right_option(_: impl Fn(OptionKey) + 'static) {}

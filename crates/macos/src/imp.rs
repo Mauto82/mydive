@@ -25,6 +25,7 @@ mod mouse;
 mod option_key;
 mod overlay;
 mod permissions;
+mod power;
 mod processes;
 mod screen;
 mod settings_panes;
@@ -41,6 +42,7 @@ pub use overlay::{
     point_in_window,
 };
 pub use permissions::{Permissions, permissions, request_screen_capture};
+pub use power::KeepAwake;
 pub use processes::{ancestors, apps_in, exe_of};
 pub use system::{os_major, preferred_language};
 
@@ -177,6 +179,10 @@ impl Platform for MacPlatform {
 
     fn keyboard_panel(&self) -> Option<String> {
         window_list::keyboard_panel()
+    }
+
+    fn locked(&self) -> bool {
+        power::locked()
     }
 
     fn host_apps(&self) -> Vec<String> {

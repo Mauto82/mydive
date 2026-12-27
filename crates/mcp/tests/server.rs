@@ -242,6 +242,23 @@ impl Provider for Script {
     fn at_limit(&mut self, _: &str, _: &Shot) -> Result<Decision> {
         anyhow::bail!("do_task keeps a fixed step limit")
     }
+    fn progress(
+        &mut self,
+        _: &str,
+        _: Option<&str>,
+        _: &Shot,
+    ) -> Result<mydive_core::provider::Progress> {
+        anyhow::bail!("do_task never works alone")
+    }
+    fn start_over(
+        &mut self,
+        _: &mydive_core::provider::Progress,
+        _: u32,
+        _: bool,
+        _: &Shot,
+    ) -> Result<Decision> {
+        anyhow::bail!("do_task never works alone")
+    }
     fn data_location(&self) -> Notice {
         Notice::raw("this test")
     }
@@ -288,6 +305,7 @@ async fn setup_with(
             takeover: TakeoverMode::Batch,
             allow_terminal: false,
             settle: Duration::ZERO,
+            ..ExecutorOptions::default()
         },
         run: RunOptions {
             max_steps: 10,

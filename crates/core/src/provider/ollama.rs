@@ -13,7 +13,7 @@ use crate::action::ActionResult;
 use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
-use crate::provider::{Decision, Provider, Usage};
+use crate::provider::{Decision, Progress, Provider, Usage, send_retrying};
 use crate::screen::Shot;
 
 pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
@@ -95,11 +95,7 @@ impl Transport for OllamaTransport {
         if let Some(key) = self.cfg.key.as_ref().filter(|_| self.cfg.at_ollama_com()) {
             req = req.bearer_auth(key);
         }
-        let resp = req
-            .send()
-            .with_context(|| format!("cannot reach Ollama at {url}"))?;
-        let status = resp.status();
-        let text = resp.text()?;
+        let (status, text) = send_retrying(req, &format!("Ollama at {url}"))?;
         if !status.is_success() {
             let msg = serde_json::from_str::<Value>(&text)
                 .ok()
@@ -168,6 +164,20 @@ impl Provider for OllamaProvider {
 
     fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
         self.agent.at_limit(task, shot)
+    }
+
+    fn progress(&mut self, task: &str, before: Option<&str>, shot: &Shot) -> Result<Progress> {
+        self.agent.progress(task, before, shot)
+    }
+
+    fn start_over(
+        &mut self,
+        progress: &Progress,
+        steps: u32,
+        stuck: bool,
+        shot: &Shot,
+    ) -> Result<Decision> {
+        self.agent.start_over(progress, steps, stuck, shot)
     }
 
     fn data_location(&self) -> Notice {

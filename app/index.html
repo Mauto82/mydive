@@ -89,17 +89,27 @@
                 </select>
               </label>
               <label class="row">
-                <span class="label"><span data-i18n="set.steps">Step limit</span><small data-i18n="set.stepsWhy">then myDive asks whether to go on</small></span>
+                <span class="label"><span data-i18n="set.steps">Step limit</span><small data-i18n="set.stepsWhy">then comes the choice whether to go on</small></span>
                 <input name="max_steps" type="number" min="5" max="100" class="narrow" />
               </label>
               <label class="row">
-                <span class="label"><span data-i18n="set.atLimit">At the step limit</span><small data-i18n="set.atLimitWhy">who judges whether the task is done</small></span>
+                <span class="label"><span data-i18n="set.atLimit">At the step limit</span><small data-i18n="set.atLimitWhy">who decides whether to go on</small></span>
                 <select name="at_limit">
                   <option value="user" data-i18n="set.atLimitUser">Ask me</option>
                   <option value="model" data-i18n="set.atLimitModel">The model, then me</option>
+                  <option value="alone" data-i18n="set.atLimitAlone">Go on alone</option>
                 </select>
               </label>
-              <label class="row">
+              <label class="row" id="alone-row" hidden>
+                <span class="label"><span data-i18n="set.aloneTime">Alone for at most</span><small data-i18n="set.aloneTimeWhy">then it waits for you; leave the Mac unlocked, with the lid open</small></span>
+                <select name="alone_minutes">
+                  <option value="30" data-i18n="set.alone30">30 minutes</option>
+                  <option value="60" data-i18n="set.alone60">1 hour</option>
+                  <option value="120" data-i18n="set.alone120">2 hours</option>
+                  <option value="240" data-i18n="set.alone240">4 hours</option>
+                </select>
+              </label>
+              <label class="row" id="more-row">
                 <span class="label"><span data-i18n="set.moreSteps">More steps</span><small data-i18n="set.moreStepsWhy">for each yes at the limit; 0 stops there</small></span>
                 <input name="more_steps" type="number" min="0" max="30" class="narrow" />
               </label>

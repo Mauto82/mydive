@@ -6,6 +6,7 @@
   "set.keyPlaceholder": "stored in the Windows Credential Manager",
   "set.keySaved": "Saved in the Credential Manager",
   "set.keychainWait": "Waiting for the Windows Credential Manager.",
+  "set.aloneTimeWhy": "then it waits for you; leave the PC unlocked",
   "set.driver": "Who uses the PC",
   "set.found": "Found on this PC",
   "set.claudeHow": "Give the task in Claude Code or the Claude app: Claude looks at the screen and uses the mouse and keyboard through myDive, with myDive's permissions and safety rules (Ctrl+Alt+Esc and moving the mouse stop it). The first time a program connects, the orb asks whether to allow it.",

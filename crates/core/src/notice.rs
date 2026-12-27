@@ -127,6 +127,13 @@ notices! {
     /// `last`: the model's last words, which say where it got to.
     LIMIT_LAST = "limit_last",
         "myDive used its {used} steps and the task is not finished.\n\nLast step: {last}\n\nGo on for {more} more steps?";
+    /// Working alone, the time the user gave is over; `summary`: the model's words on where it is.
+    ALONE_TIME = "alone_time",
+        "myDive worked on its own for {minutes} minutes, the time you gave it, and the task is not finished.\n\n{summary}\n\nGo on for another {minutes} minutes?";
+    ALONE_STUCK = "alone_stuck",
+        "myDive is stuck and stopped to wait for you.\n\n{summary}\n\nLet it try again?";
+    /// The screen was locked and is waited for.
+    LOCKED = "locked", "the screen is locked: waiting until you unlock it";
     RESUME = "resume",
         "myDive paused because you moved the mouse.\n\nLet it continue using the mouse and keyboard?";
     /// The user said no to `what`, one action.

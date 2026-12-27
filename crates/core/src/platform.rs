@@ -146,6 +146,12 @@ pub trait Platform: Send + Sync {
     fn host_apps(&self) -> Vec<String>;
     fn window_signature(&self) -> Option<WindowSig>;
 
+    /// Whether the screen is locked: a screenshot shows the lock screen, and keys would go into
+    /// its password field.
+    fn locked(&self) -> bool {
+        false
+    }
+
     /// Changes every time something is copied; `None` when the platform cannot tell.
     fn clipboard_change_count(&self) -> Option<i64>;
     /// Text on the clipboard, or `Err(kinds)` naming the non-text data it holds.

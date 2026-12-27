@@ -13,11 +13,11 @@ use mydive_core::executor::{
 };
 use mydive_core::os::{Apps, Settings, Shortcuts};
 use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
-use mydive_core::provider::{Decision, Provider, Stop, Usage};
+use mydive_core::provider::{Decision, Progress, Provider, State, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
 use mydive_core::{
-    AtLimit, Event, Guide, Notice, Os, RunOptions, RunStatus, Screen, Shot, run_task,
+    Alone, AtLimit, Event, Guide, Notice, Os, RunOptions, RunStatus, Screen, Shot, run_task,
 };
 
 #[derive(Default)]
@@ -65,6 +65,9 @@ struct Fake {
     hidden_extension: Option<&'static str>,
     /// Another system than macOS.
     os: Option<&'static Os>,
+    /// How many more times the screen is found locked, from the first call that runs on.
+    locked: Mutex<u32>,
+    locks_after: Option<usize>,
 }
 
 impl Fake {
@@ -203,6 +206,14 @@ impl Platform for Fake {
     fn active_app(&self) -> Option<String> {
         self.active.lock().unwrap().clone()
     }
+    fn locked(&self) -> bool {
+        let mut left = self.locked.lock().unwrap();
+        if *left == 0 || self.locks_after.is_some_and(|n| self.calls().len() < n) {
+            return false;
+        }
+        *left -= 1;
+        true
+    }
     fn host_apps(&self) -> Vec<String> {
         vec!["/Applications/Claude.app".into()]
     }
@@ -308,6 +319,8 @@ impl Platform for Fake {
 /// Plays back decisions; records what the loop sent it.
 struct Script {
     decisions: Vec<Decision>,
+    /// What it says when it takes stock, working alone.
+    stock: Vec<(State, &'static str)>,
     seen: Arc<Mutex<Vec<String>>>,
 }
 
@@ -381,6 +394,33 @@ impl Provider for Script {
         self.seen.lock().unwrap().push("at_limit".into());
         Ok(self.decisions.remove(0))
     }
+    fn progress(&mut self, _: &str, before: Option<&str>, _: &Shot) -> Result<Progress> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("progress before={before:?}"));
+        let (state, summary) = self.stock.remove(0);
+        Ok(Progress {
+            state,
+            summary: summary.into(),
+            notes: format!("notes: {summary}"),
+            model_ms: 10.0,
+            usage: Usage {
+                input_tokens: 50,
+                output_tokens: 5,
+                cache_read_tokens: 0,
+            },
+            cost_usd: 0.0,
+            retries: 0,
+        })
+    }
+    fn start_over(&mut self, p: &Progress, steps: u32, stuck: bool, _: &Shot) -> Result<Decision> {
+        self.seen.lock().unwrap().push(format!(
+            "start over {} steps={steps} stuck={stuck}",
+            p.notes
+        ));
+        Ok(self.decisions.remove(0))
+    }
     fn data_location(&self) -> Notice {
         Notice::raw("nowhere")
     }
@@ -411,6 +451,7 @@ fn setup_with(
         takeover: TakeoverMode::Batch,
         allow_terminal: false,
         settle: Duration::ZERO,
+        ..ExecutorOptions::default()
     };
     let ex = Executor::new(platform, screen, opts, confirmer, stop.clone()).unwrap();
     (fake, ex, stop)
@@ -424,6 +465,7 @@ fn run(
     let seen = Arc::new(Mutex::new(Vec::new()));
     let p = Script {
         decisions,
+        stock: vec![],
         seen: seen.clone(),
     };
     let opts = RunOptions {
@@ -746,6 +788,7 @@ fn answering_in_the_host_gives_the_front_back_before_the_key() {
         takeover: TakeoverMode::Batch,
         allow_terminal: false,
         settle: Duration::ZERO,
+        ..ExecutorOptions::default()
     };
     let confirmer = Arc::new(AllowFromTheHost(fake.clone()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -1014,6 +1057,7 @@ fn limited(
     let seen = Arc::new(Mutex::new(Vec::new()));
     let p = Script {
         decisions,
+        stock: vec![],
         seen: seen.clone(),
     };
     let opts = RunOptions {
@@ -1081,6 +1125,185 @@ fn the_model_judges_first_and_asks_only_when_not_done() {
     assert!(asked[0].contains("Last step: the tail is missing"));
 }
 
+fn on_its_own(
+    decisions: Vec<Decision>,
+    stock: Vec<(State, &'static str)>,
+    answers: Vec<bool>,
+    max_time: Duration,
+) -> (mydive_core::RunResult, Vec<String>, Vec<String>) {
+    let confirmer = Arc::new(Answers(Mutex::new(answers), Mutex::new(vec![])));
+    let (_, mut ex, _) = setup_with(Fake::default(), ConfirmMode::None, confirmer.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let p = Script {
+        decisions,
+        stock,
+        seen: seen.clone(),
+    };
+    let opts = RunOptions {
+        max_steps: 3,
+        verify: 1,
+        alone: Some(Alone { max_time }),
+        ..RunOptions::default()
+    };
+    let (res, seen) = run_opts(p, &mut ex, opts, seen);
+    let asked = confirmer.1.lock().unwrap().clone();
+    (res, seen, asked)
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+#[test]
+fn alone_it_goes_on_from_its_notes_without_a_question() {
+    // 3 steps and a planned 4th that is dropped, twice; then done, and checked.
+    let mut d: Vec<Decision> = (0..8).map(|i| wait(&format!("step {i}"))).collect();
+    d.push(decide(vec![], true, "a cat"));
+    d.push(decide(vec![], true, "a cat, saved"));
+    let (res, seen, asked) = on_its_own(
+        d,
+        vec![
+            (State::Advancing, "the body is there"),
+            (State::Advancing, "the head too"),
+        ],
+        vec![],
+        HOUR,
+    );
+    assert_eq!(res.status, RunStatus::Done, "{}", res.message);
+    assert_eq!(res.message, "a cat, saved");
+    assert_eq!(res.extended, 2);
+    assert!(asked.is_empty());
+    assert!(seen[0].starts_with("start the task\n\nI am away"));
+    let stock: Vec<&String> = seen
+        .iter()
+        .filter(|s| s.contains("progress") || s.contains("over"))
+        .collect();
+    assert_eq!(
+        stock,
+        [
+            "progress before=None",
+            "start over notes: the body is there steps=3 stuck=false",
+            "progress before=Some(\"the body is there\")",
+            "start over notes: the head too steps=6 stuck=false",
+        ]
+    );
+    assert!(seen.contains(&"verify".to_string()));
+}
+
+#[test]
+fn alone_and_stuck_twice_it_waits_for_the_user() {
+    let (res, seen, asked) = on_its_own(
+        (0..8).map(|_| wait("")).collect(),
+        vec![(State::Stuck, "no tail"), (State::Stuck, "still no tail")],
+        vec![false],
+        HOUR,
+    );
+    // The first time it is told to try another way, the second the user is asked.
+    assert!(seen.iter().any(|s| s.ends_with("steps=3 stuck=true")));
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].contains("stuck") && asked[0].contains("still no tail"));
+    assert_eq!(res.status, RunStatus::MaxSteps);
+    assert_eq!(res.message, "still no tail");
+    assert_eq!(res.steps, 6);
+}
+
+#[test]
+fn alone_the_time_ends_with_a_question_and_a_yes_goes_on() {
+    // No time at all: it takes stock at once, then goes on for as long again and is asked again.
+    let (res, seen, asked) = on_its_own(
+        (0..4).map(|_| wait("")).collect(),
+        vec![(State::Advancing, "half"), (State::Advancing, "half")],
+        vec![true, false],
+        Duration::ZERO,
+    );
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].contains("the time you gave it") && asked[0].contains("half"));
+    assert!(seen.iter().any(|s| s.starts_with("start over")));
+    assert_eq!(res.status, RunStatus::MaxSteps);
+}
+
+#[test]
+fn alone_a_done_that_never_comes_ends_with_a_question() {
+    // It says done when it takes stock, over and over, and never ends the task.
+    let (res, _, asked) = on_its_own(
+        (0..12).map(|_| wait("")).collect(),
+        vec![(State::Done, "all there"), (State::Done, "all there")],
+        vec![false],
+        Duration::ZERO,
+    );
+    assert_eq!(asked.len(), 1);
+    assert_eq!(res.status, RunStatus::MaxSteps);
+}
+
+#[test]
+fn a_locked_screen_is_waited_for_and_what_was_planned_is_not_done() {
+    // Locked after the first key of a batch: the second would go into the password field.
+    let fake = Fake {
+        locked: Mutex::new(1),
+        locks_after: Some(1),
+        ..Fake::default()
+    };
+    *fake.front.lock().unwrap() = Some("/System/Applications/TextEdit.app".into());
+    let (fake, mut ex, _) = setup(fake, ConfirmMode::None, false);
+    let text = |s: &str| Action::Type { text: s.into() };
+    let (res, seen) = run(
+        vec![
+            decide(vec![text("one"), text("two")], false, ""),
+            decide(vec![], true, "ok"),
+        ],
+        &mut ex,
+        0,
+    );
+    assert_eq!(res.status, RunStatus::Done);
+    assert_eq!(count(&fake, "type one"), 1);
+    assert_eq!(count(&fake, "type two"), 0);
+    assert!(seen[1].contains("locked the screen"), "{}", seen[1]);
+}
+
+#[test]
+fn a_late_yes_holds_only_for_the_screen_it_was_asked_about() {
+    let quit = |changes_at| {
+        let fake = Fake {
+            changes_at,
+            ..Fake::default()
+        };
+        let (fake, mut ex, asked) = asking(fake, ConfirmMode::Risky, true);
+        ex.opts.late = Duration::ZERO;
+        let res = act(&mut ex, key_action("cmd+q")).unwrap();
+        let again = act(&mut ex, key_action("cmd+q")).unwrap();
+        let times = asked.what.lock().unwrap().len();
+        (res, again.ok, times, count(&fake, "key command+q"))
+    };
+    // Nothing changed: it is what the user was asked about.
+    let (res, _, _, _) = quit(None);
+    assert!(res.ok, "{}", res.text);
+    // The user used the computer before answering: not done, and asked again about what is there.
+    let (res, again, times, pressed) = quit(Some(2));
+    assert!(!res.ok && res.text.contains("no longer"), "{}", res.text);
+    assert!(again);
+    assert_eq!((times, pressed), (2, 1));
+}
+
+#[test]
+fn a_stopped_run_asks_nothing() {
+    let (fake, _, asked) = asking(Fake::default(), ConfirmMode::Risky, true);
+    let mut ex = executor_with(&fake, asked.clone(), Arc::new(AtomicBool::new(true)));
+    assert!(!ex.ask_user(&Notice::raw("go on?")));
+    assert!(asked.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_locked_screen_takes_no_keys_from_a_client_either() {
+    // Claude's calls go to the executor without the loop that waits for the unlock.
+    let fake = Fake {
+        locked: Mutex::new(1),
+        ..Fake::default()
+    };
+    let (fake, mut ex, _) = asking(fake, ConfirmMode::None, true);
+    let text = Action::Type { text: "one".into() };
+    let res = act(&mut ex, text).unwrap();
+    assert!(!res.ok && res.text.contains("locked"), "{}", res.text);
+    assert_eq!(count(&fake, "type one"), 0);
+}
+
 fn executor_with(
     fake: &Arc<Fake>,
     confirmer: Arc<dyn Confirmer>,
@@ -1093,6 +1316,7 @@ fn executor_with(
         takeover: TakeoverMode::Batch,
         allow_terminal: false,
         settle: Duration::ZERO,
+        ..ExecutorOptions::default()
     };
     Executor::new(platform, screen, opts, confirmer, stop).unwrap()
 }
@@ -1262,6 +1486,7 @@ fn guided(
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut p = Script {
         decisions,
+        stock: vec![],
         seen: seen.clone(),
     };
     let next = Arc::new(AtomicBool::new(false));
@@ -1468,6 +1693,7 @@ fn in_guide_mode_waiting_ends_when_the_user_does_nothing() {
     let (_, mut ex, _) = setup(Fake::default(), ConfirmMode::None, true);
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut p = Script {
+        stock: vec![],
         decisions: vec![decide(vec![click_at(10, 10)], false, "Clic")],
         seen,
     };
@@ -1519,6 +1745,7 @@ fn with_controls(fake: Fake, confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, E
         takeover: TakeoverMode::Batch,
         allow_terminal: false,
         settle: Duration::ZERO,
+        ..ExecutorOptions::default()
     };
     let ex = Executor::new(
         platform,

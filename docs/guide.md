@@ -75,7 +75,14 @@ show what it is doing.
 - **The step limit:** after the number of steps in **Step limit** (30 by default), myDive asks
   whether to go on for **More steps** (10 by default): **Continue** or **Stop here**. **At the step
   limit** chooses who decides: you, or first the model, which says whether the task is done, and
-  then you.
+  then you, or nobody (**Go on alone**, below).
+- **Long tasks, while you are away:** with **At the step limit** set to **Go on alone**, myDive
+  does not ask: at each limit it takes stock, writes itself notes and goes on, for up to the time
+  in **Alone for at most**. It stops and waits for you when that time is over, when it is stuck
+  twice in a row, or when an action needs your yes (quitting, deleting, sending, paying): the
+  question stays there until you are back. Leave the Mac unlocked and open: myDive keeps the
+  display on while it works, and if the screen locks it waits for you to unlock it. Anybody near
+  the Mac can use it meanwhile.
 
 Every run is kept in **History**, from the menu bar icon.
 

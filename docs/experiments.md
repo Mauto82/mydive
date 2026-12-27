@@ -2473,6 +2473,95 @@ run again.
 one, so the app cannot be used by hand. The last two steps, an installer and the voice, wait until
 somebody can. The automated tests stay.
 
+## 73. Working alone on long tasks (2026-12-27)
+
+**Question.** "Draw a cat in Blender" takes more steps than the limit, so the user cannot leave: at
+step 30 myDive asks, and nobody answers. Can it go on by itself, and stop by itself when it is not
+getting anywhere?
+
+**What was built.** At every step limit the model takes stock: done, advancing or stuck, one
+summary for the user and notes for itself. Then the conversation starts over from the task, the
+notes and the screen, so its size does not grow with the hours. It stops and waits for the user when
+the time they gave is over, when it is stuck twice in a row, and for the actions that always need a
+yes. Off by default.
+
+**Three long tasks**, written before the first run (`spike/tasks-long.toml`): eight web pages, two
+facts each, into a table; ten invoices to open and rename by what they say; a page that promises a
+number and never gives it. One run each, glm-5.4:cloud, two disposable VMs at the same time.
+
+| Task | Alone, stock every 15 steps | Fixed limit of 100 steps |
+|---|---|---|
+| Table from 8 pages | 8 of 8, 38 steps, 246 s | 8 of 8, 36 steps, 169 s |
+| 10 invoices | 10 of 10, 23 steps, 81 s | 10 of 10, 25 steps, 92 s |
+| The number that never comes | stopped by itself: 30 steps, 274 s | still pressing at step 51, 299 s |
+
+- **The facts crossed the restart.** At the first stock of the table three agencies had been read,
+  and the notes carried their six numbers; the row of each is right in the document.
+- **It knew it was stuck.** After about 50 presses it wrote "stuck", was told to try another way,
+  reloaded the page and waited longer, then wrote "stuck" again and stopped. It made no number up.
+- The fixed limit does the first two tasks as well. What it did not do is stop: past 100 presses it
+  still wrote "I go on pressing". That run ended on a lost connection, not on its own,
+  so how long it would have gone on is not known.
+- One run per cell, so the times say little: alone, the table took 86 actions against 62, and most
+  of the 77 s between them is actions, not the model. The model read fewer tokens alone, since the
+  conversation starts over: 193k against 292k for the table, 91k against 110k for the invoices.
+
+**The lost connection was the test's fault, and useful.** The two VMs reached the model through one
+proxy, and the first run to end took it away from the other. In the app the same thing is a Wi-Fi
+that drops for ten seconds in the second hour. A connection that fails after the model has answered
+once is now tried again for a minute; the first call still fails at once.
+
+**The app itself**, in a disposable VM with 5 steps per stretch and one minute alone:
+
+- Asked to quit Calculator with cmd+q, it asked and waited. The answer came after 105 s, when the
+  question used to end the task at 60 s. The screen was the same, so the yes was acted on at once.
+- The display was kept on while it worked and let go while it waited.
+- On the page that never gives its number the minute ended with a question that says where it got
+  to; Stop ended the run with the same words in the history.
+- With the screen locked, `mydive run` says it is waiting for the unlock and does nothing. What
+  happens after an unlock is only in the tests with a fake screen: a password is never typed.
+- The question said "key cmd+q" and not of which app, which means little hours later. It now says
+  so; that came after this run and is not in the pictures.
+
+**The cat in Blender.** Blender 5.3.0 in a disposable VM (it has Metal there: 51 fps solid, 39 in
+Material Preview), glm-5.4:cloud, 25 steps per stretch, 60 minutes alone. "Draw a cat" was never
+tried as such: every text gives the shapes and where to put them.
+
+| Take | Text | Result |
+|---|---|---|
+| 1 | shapes in words | one sphere; "stuck" at steps 25 and 50, stopped by itself after 362 s |
+| 2 | plus rules about Blender | body, head, one ear at the first stock; ended by us at step 26 |
+| 3 | short steps, every measure given | the whole cat, body still a cube, saved in the wrong folder by step 34; then lost in the outliner; ended by us at step 50 |
+| 4 | as 3, reordered | ended by us at step 11: the host had run out of memory |
+| 5 | same text as 4 | head left at Z 0, first ear begun at step 11; ended by us to fix what follows |
+| 6 | same text as 4, with the fix | the whole cat in 23 steps, 86 s from the first screen to the save dialog; saved as asked by step 29 |
+
+- **The defect.** A step runs at most 5 actions. The rest were dropped and nobody told the model,
+  which took them for done: in take 5 it wrote "a move along Z is in progress" about a head that was
+  still at Z 0. The next results now say how many actions were not run.
+- **How sure that is.** One take each. The log keeps the actions that ran, not the ones dropped, so
+  that the drops caused the failures is read from the model's words, not counted. The held-out suite
+  was not run again; the results text changes only after a reply of more than 5 actions.
+- **The file of take 6**, opened without the app: nine meshes, every place and size as asked.
+- **The colour never came.** The model spent steps 30 to 61 mostly clicking beside the New button,
+  said "stuck" at 50, tried another way and got through, said "stuck" again at 75 and asked after
+  about 6 minutes. We answered Continue once; it went on to about step 100 and was ended by us with one
+  eye black in its words only.
+- **It said orange and the cat was white**, in the notes and in the question to the user. Its stock is
+  what the model believes, not a check of the screen.
+
+**Seen, not fixed.** A minus typed as text does not reach Blender; pressed as a key it does. The keys of
+the numeric keypad have no names. Text typed right after Shift+A was sometimes lost.
+
+**Not measured:** a run of an hour or more, other models, a real Wi-Fi drop.
+
+**What a red team pass found** (read as code, fixed before the commit). A stop pressed while the
+model took stock was followed by a question that waited for ever. A yes given hours later could be
+spent on another message's Send: it now holds only if the screen is still the one the question was
+about. Saying done now and then stretched the time without end. Claude's calls did not look at the
+lock screen. Words on a page could close the quotes around the notes. A call from Claude waited for
+hours behind a question, then ran.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

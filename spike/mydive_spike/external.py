@@ -35,7 +35,8 @@ class ExternalResult:
 def label(args) -> str:
     fmt = getattr(args, "image_format", "png")
     pixels = ":no-controls" if getattr(args, "no_controls", False) else ""
-    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels
+    alone = ":alone" if getattr(args, "alone", None) else ""
+    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels + alone
 
 
 def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) -> ExternalResult:
@@ -47,6 +48,8 @@ def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) 
     cmd += ["--image-format", getattr(args, "image_format", "jpeg")]
     if getattr(args, "no_controls", False):
         cmd.append("--no-controls")
+    if getattr(args, "alone", None):
+        cmd += ["--alone", str(args.alone)]
     if args.ollama_host:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:

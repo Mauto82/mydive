@@ -26,8 +26,8 @@ tart run "$RUN" >/dev/null 2>&1 &
 for _ in $(seq 1 60); do tart exec "$RUN" true 2>/dev/null && break; sleep 3; done
 # The host side of the VM network (bridge with 192.168.64.1) exists only while a VM runs.
 # It can take a few seconds to get its address: retry until the VM reaches Ollama.
-# A proxy left running by another run holds the port: ours then exits at once, and the VM goes
-# through that one.
+# While another run's proxy holds the port the VM goes through that one, and ours takes over when
+# it ends (the end of one run once cut the other off, experiments section 73).
 REACHED=
 for _ in $(seq 1 15); do
   python3 -I scripts/vm_ollama_proxy.py 2>/dev/null & P=$!

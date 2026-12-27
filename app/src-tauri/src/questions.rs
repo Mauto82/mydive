@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Duration;
 
 use mydive_core::Notice;
@@ -13,6 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::AppState;
+use crate::system::KeepAwake;
 
 #[derive(Default)]
 pub struct Questions {
@@ -72,10 +73,11 @@ impl Questions {
         kind: &'static str,
         what: Notice,
         wait: Duration,
+        stopped: impl Fn() -> bool,
         bubble: impl Fn(Bubble),
     ) -> bool {
         let _turn = self.bubble.lock().unwrap_or_else(|p| p.into_inner());
-        self.ask_now(kind, what, wait, bubble)
+        self.ask_now(kind, what, wait, stopped, bubble)
     }
 
     /// A question only if no other is up: None when the bubble is busy.
@@ -85,7 +87,7 @@ impl Questions {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return None,
         };
-        Some(self.ask_now("question", what, wait, bubble))
+        Some(self.ask_now("question", what, wait, || false, bubble))
     }
 
     fn ask_now(
@@ -93,11 +95,17 @@ impl Questions {
         kind: &'static str,
         what: Notice,
         wait: Duration,
+        stopped: impl Fn() -> bool,
         bubble: impl Fn(Bubble),
     ) -> bool {
         let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id, tx);
+        // A stop just before this found no question to answer, and nobody would answer this one.
+        if stopped() {
+            self.waiting.lock().unwrap().remove(&id);
+            return false;
+        }
         // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
         self.up.store(true, Ordering::SeqCst);
         bubble(Bubble::Shows(ConfirmRequest { id, kind, what }));
@@ -109,17 +117,53 @@ impl Questions {
     }
 }
 
+/// A question of a run that works alone waits until the user is back.
+const UNTIL_BACK: Duration = Duration::from_secs(30 * 24 * 3600);
+
 /// Asks in the orb: the HUD widens to the left (`confirm-request`), waits for `confirm_response`
 /// and shrinks back (`confirm-done`). An action waits 60 s, then no; a pause (the user took the
-/// mouse) waits 10 minutes, since the user is busy elsewhere. The kill switch and the stop answer
-/// no.
+/// mouse) waits 10 minutes, since the user is busy elsewhere. When the run works alone every
+/// question waits for as long as it takes. The kill switch and the stop answer no.
 pub struct HudConfirmer {
     app: AppHandle,
+    /// The stop of the run that asks.
+    stop: Option<Arc<AtomicBool>>,
+    /// The run works alone.
+    alone: bool,
+    /// Held while it works, not while it waits for an answer.
+    awake: Mutex<Option<KeepAwake>>,
 }
 
 impl HudConfirmer {
     pub fn new(app: &AppHandle) -> Self {
-        Self { app: app.clone() }
+        Self {
+            app: app.clone(),
+            stop: None,
+            alone: false,
+            awake: Mutex::new(None),
+        }
+    }
+
+    /// For the app's own run. When it works `alone` the display stays on while it does.
+    pub fn for_run(app: &AppHandle, stop: Arc<AtomicBool>, alone: bool) -> Self {
+        let confirmer = Self {
+            stop: Some(stop),
+            alone,
+            ..Self::new(app)
+        };
+        confirmer.working(true);
+        confirmer
+    }
+
+    /// Whether the run is working, or waiting for the user: the display may sleep then, since
+    /// there is nothing to see.
+    pub fn working(&self, yes: bool) {
+        if self.alone {
+            let mut awake = self.awake.lock().unwrap();
+            if yes != awake.is_some() {
+                *awake = yes.then(KeepAwake::new).flatten();
+            }
+        }
     }
 
     fn bubble(&self, does: Bubble) {
@@ -131,7 +175,14 @@ impl HudConfirmer {
 
     fn request(&self, kind: &'static str, what: Notice, wait: Duration) -> bool {
         let state = self.app.state::<AppState>();
-        state.questions.ask(kind, what, wait, |b| self.bubble(b))
+        let wait = if self.alone { UNTIL_BACK } else { wait };
+        let stopped = || self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
+        self.working(false);
+        let yes = state
+            .questions
+            .ask(kind, what, wait, stopped, |b| self.bubble(b));
+        self.working(true);
+        yes
     }
 
     /// A question only if no other is up: None when the bubble is busy.
@@ -181,7 +232,7 @@ mod tests {
     ) -> (std::thread::JoinHandle<bool>, mpsc::Receiver<Bubble>) {
         let (tx, rx) = mpsc::channel();
         let (q, what) = (q.clone(), Notice::raw(what));
-        let ask = move || q.ask("action", what, wait, |b| tx.send(b).unwrap());
+        let ask = move || q.ask("action", what, wait, || false, |b| tx.send(b).unwrap());
         (std::thread::spawn(ask), rx)
     }
 
@@ -190,6 +241,23 @@ mod tests {
             Ok(Bubble::Shows(r)) => r,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_run_stopped_just_before_asks_nothing() {
+        let q = Questions::default();
+        let shown = AtomicBool::new(false);
+        let yes = q.ask(
+            "action",
+            Notice::raw("quit"),
+            LONG,
+            || true,
+            |_| {
+                shown.store(true, Ordering::SeqCst);
+            },
+        );
+        assert!(!yes && !shown.load(Ordering::SeqCst));
+        assert!(q.waiting.lock().unwrap().is_empty());
     }
 
     #[test]

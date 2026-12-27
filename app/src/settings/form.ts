@@ -38,6 +38,14 @@ function fillSettings(s: Settings) {
     else if (Array.isArray(v)) el.value = v.join(", ");
     else el.value = String(v);
   }
+  showLimitRows();
+}
+
+/** At the limit: how many more steps, or for how long alone. */
+function showLimitRows() {
+  const alone = field("at_limit").value === "alone";
+  $("alone-row").hidden = !alone;
+  $("more-row").hidden = alone;
 }
 
 function readSettings(): Settings {
@@ -60,6 +68,7 @@ function readSettings(): Settings {
   const more = Math.round(Number(str("more_steps")));
   s.more_steps = Number.isFinite(more) ? Math.max(0, Math.min(30, more)) : 10;
   s.at_limit = str("at_limit") as Settings["at_limit"];
+  s.alone_minutes = Number(str("alone_minutes")) || settings.alone_minutes;
   s.keep_run_logs = (field("keep_run_logs") as HTMLInputElement).checked;
   s.image_format = str("image_format") as Settings["image_format"];
   s.displays = str("displays") as Settings["displays"];
@@ -113,6 +122,7 @@ const isText = (el: EventTarget | null): el is HTMLInputElement =>
   el instanceof HTMLInputElement && el.id !== "api-key" && el.type !== "checkbox";
 settingsForm.addEventListener("change", (ev) => {
   if ((ev.target as HTMLElement).id === "api-key") return;
+  showLimitRows();
   save();
 });
 settingsForm.addEventListener("input", (ev) => {
