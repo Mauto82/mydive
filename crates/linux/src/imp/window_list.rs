@@ -206,6 +206,11 @@ fn is_shell(w: Window) -> bool {
     has_type(w, &["DESKTOP", "DOCK"])
 }
 
+/// The window of the desktop itself, with its icons.
+pub fn is_desktop(w: Window) -> bool {
+    has_type(w, &["DESKTOP"])
+}
+
 pub fn is_dialog(w: Window) -> bool {
     has_type(w, &["DIALOG"]) || x().is_ok_and(|x| !x.numbers(w, "WM_TRANSIENT_FOR").is_empty())
 }

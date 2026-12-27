@@ -98,6 +98,15 @@ fn target_here(mut t: UiTarget) -> UiTarget {
     t
 }
 
+/// alt+f2 opens the desktop's run dialog. That of GNOME and Cinnamon is no window: once it is open
+/// nothing says that the keys go there.
+fn no_run_dialog(keys: &[String]) -> Result<()> {
+    if keys.iter().any(|k| k == "option") && keys.iter().any(|k| k == "f2") {
+        bail!("Blocked: alt+f2 opens a dialog that runs commands. Use open_app to open an app");
+    }
+    Ok(())
+}
+
 impl Platform for LinuxPlatform {
     fn os(&self) -> &'static Os {
         &crate::LINUX
@@ -149,10 +158,12 @@ impl Platform for LinuxPlatform {
     }
 
     fn key_combo(&self, keys: &[String]) -> Result<()> {
+        no_run_dialog(keys)?;
         keyboard::combo(keys)
     }
 
     fn key_hold(&self, keys: &[String], secs: f64) -> Result<()> {
+        no_run_dialog(keys)?;
         keyboard::hold(keys, secs)
     }
 
@@ -178,8 +189,9 @@ impl Platform for LinuxPlatform {
 
     fn active_app(&self) -> Option<String> {
         let app = window_list::foreground().and_then(apps::identity)?;
-        // A terminal can be a part of another app: an editor's panel.
-        if elements::in_terminal() {
+        // A terminal can be a part of another app: an editor's panel. A window of the desktop's own
+        // panel that takes keys is its run dialog, or a launcher that runs commands too.
+        if processes::is_panel(&app) || elements::in_terminal() {
             return Some(format!("/{TERMINAL}"));
         }
         Some(app)
@@ -195,7 +207,11 @@ impl Platform for LinuxPlatform {
 
     fn app_at(&self, x: f64, y: f64) -> Option<String> {
         let (x, y) = there(x, y);
-        window_list::window_at(x, y).and_then(apps::identity)
+        let app = window_list::window_at(x, y).and_then(apps::identity)?;
+        if elements::terminal_at(x, y) {
+            return Some(format!("/{TERMINAL}"));
+        }
+        Some(app)
     }
 
     fn opens_at(&self, x: f64, y: f64) -> Option<String> {

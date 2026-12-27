@@ -140,6 +140,11 @@ pub fn identity(w: Window) -> Option<String> {
     if program == "zenity" && window_list::title(w) == QUESTION_TITLE {
         return Some(format!("/{MYDIVE}"));
     }
+    // The app running myDive goes by its program, which is among the hosts from the start: its
+    // window can open later, and be another program's by its file.
+    if pid.is_some_and(processes::is_own) {
+        return exe;
+    }
     // Before the files: a terminal can have one with any name.
     if runs_commands(&program) && !is_interpreter(&program) {
         return exe;

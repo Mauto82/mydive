@@ -97,8 +97,15 @@ fn items(r: &Reader, menu: &Node) -> Vec<Node> {
         return here;
     }
     let _ = r.call::<bool>(&menu.at, ACTION, "DoAction", &0i32);
-    settle();
-    entries(r, menu)
+    // Not found is not asked about: an item that comes late must not look like none.
+    for _ in 0..8 {
+        settle();
+        let here = entries(r, menu);
+        if !here.is_empty() {
+            return here;
+        }
+    }
+    Vec::new()
 }
 
 /// Closes the menus that were opened to read them.
@@ -178,9 +185,10 @@ pub fn choose(w: Window, path: &[String]) -> Result<String> {
         if is_deaf_in_dialogs(r, &node) && window_list::foreground() == Some(w) {
             let binding = r.call::<String>(&node.at, ACTION, "GetKeyBinding", &0i32);
             let keys = item.shortcut.map(|s| vec![s]);
-            if let Some(keys) = keys.or_else(|| way(&binding?)) {
-                return Ok(Way::Keys(title, keys));
-            }
+            let Some(keys) = keys.or_else(|| way(&binding?)) else {
+                bail!("{title} has no key of its own: click it in its menu instead");
+            };
+            return Ok(Way::Keys(title, keys));
         }
         // One that opens a dialog can answer late: no answer is not a no.
         match r.call::<bool>(&node.at, ACTION, "DoAction", &0i32) {

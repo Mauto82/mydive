@@ -3,4 +3,5 @@ purpose: "The menus of the bar at the top of a window, read and chosen by name"
 tensions:
   - "In GTK 3 an item is chosen with its shortcut, or with the letters that walk to it, not through the bus: File > Save As… chosen by its action left Mousepad deaf as long as the panel was open (controls.rs.ctx)"
   - "Closed menus can be read in most apps, but Thunar makes the items when the menu opens: an empty menu is opened to be read, and closed again"
+  - "An item without a key of its own is not chosen in GTK 3: the message says to click it"
   - "Chromium and GTK 4 have no bar: their menus are behind a button, which is a control like the others"

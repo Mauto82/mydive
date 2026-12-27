@@ -3,6 +3,7 @@ purpose: "LinuxPlatform: what the executor asks of the desktop, each answer from
 tensions:
   - "X11 only. On Wayland no program can see the whole screen or send keys to another one without the compositor's leave, given by hand each time: the point of the Linux build is a virtual machine we control, where the X11 session is a choice (docs/analisi-fattibilita.md)"
   - "An embedded terminal (an editor's panel, a file manager's plugin) is told by the role of the focused element, so active_app answers a terminal while the window is another app's. A canvas that draws a terminal by itself (Electron editors) has no such role and is not told"
+  - "alt+f2 is refused: the run dialog of GNOME and Cinnamon is part of the shell and no window, so nothing says that the keys go there. A window of a panel that takes keys counts as a terminal for the same reason"
   - "Input and pictures need no permission on X11: every program of the session has them. permissions() says whether the server has XTEST and gives a picture, missing() what else the desktop lacks"
   - "What needs a desktop is tested on one (tests/desktop.rs), ignored by default and only with MYDIVE_DESKTOP_TEST set: the container of spike/linux, never a computer in use"
 
@@ -23,6 +24,12 @@ conceptualTests:
         expect: "no such app"
       - action: "in the file manager click a script, press Return or ctrl+o with it selected, or type its path in the address bar"
         expect: "Blocked"
+      - action: "type the bare name of a launcher in the address bar and Return"
+        expect: "Blocked"
+      - action: "in a list view click a program without an ending, or an app's launcher shown by its name"
+        expect: "Blocked"
+      - action: "open the file manager while a .desktop file of the user's own has its window class"
+        expect: "it is still the file manager"
       - action: "click a file where the file manager shows icons without names on the bus"
         expect: "Blocked, and the result names the list view; there, a text file can be clicked"
   - name: "Buttons that delete or lose work"
@@ -31,6 +38,10 @@ conceptualTests:
         expect: "asked each time with the button's name; without a yes nothing is pressed"
       - action: "on a web page in Chromium and in Firefox: a Pay button by click and by number, Return in the field of a form whose button says Send"
         expect: "asked each time; a harmless button is pressed without asking"
+      - action: "with the focus on Pay: a text that has a space, shift+space; from the field above: a text with a tab and then a space"
+        expect: "asked, or stopped before the space"
+      - action: "press Continue, which the page turns into Place order, then press the same number again"
+        expect: "asked"
   - name: "A web form"
     steps:
       - action: "in Chromium and in Firefox fill a text field, a list, a radio button, a number, a checkbox and a text area by number, then press the button"

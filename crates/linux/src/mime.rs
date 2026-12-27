@@ -17,6 +17,40 @@ pub fn is_program(name: &str) -> bool {
         .is_some_and(|(_, ext)| PROGRAMS.contains(&ext.to_lowercase().as_str()))
 }
 
+/// The kinds those files are of, which a file manager tells by what is in them: a program without
+/// an ending too.
+pub const PROGRAM_KINDS: [&str; 18] = [
+    "application/x-desktop",
+    "application/x-executable",
+    "application/x-pie-executable",
+    "application/x-sharedlib",
+    "application/x-shellscript",
+    "application/x-csh",
+    "application/x-perl",
+    "application/x-ruby",
+    "application/x-awk",
+    "application/vnd.appimage",
+    "application/x-iso9660-appimage",
+    "application/x-java-archive",
+    "application/java-archive",
+    "application/x-ms-dos-executable",
+    "application/vnd.microsoft.portable-executable",
+    "text/x-python",
+    "text/x-python3",
+    "text/x-lua",
+];
+
+/// What a kind is called, in every language and in lowercase, from its file in shared-mime-info:
+/// `<comment xml:lang="it">Script shell</comment>`.
+pub fn called(xml: &str) -> Vec<String> {
+    let texts = xml.split("<comment").skip(1);
+    texts
+        .filter_map(|t| t.split_once('>')?.1.split_once("</comment>"))
+        .map(|(name, _)| name.trim().to_lowercase())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
 /// The kinds a name can be, the likeliest first, from shared-mime-info's `globs2`:
 /// "50:text/plain:*.txt". Only the names with a star in front, which are nearly all.
 pub fn kinds(globs: &str, name: &str) -> Vec<String> {
@@ -98,6 +132,13 @@ mod tests {
         assert_eq!(openers(&tables, "text/csv")[0], "calc.desktop");
         assert_eq!(openers(&tables, "text/x-log")[0], "mousepad.desktop");
         assert!(openers(&tables, "image/png").is_empty());
+    }
+
+    #[test]
+    fn a_kind_has_its_names() {
+        let xml = "<mime-type type=\"application/x-desktop\">\n  <comment>Desktop entry</comment>\n\
+            <comment xml:lang=\"it\">Voce desktop</comment>\n <glob pattern=\"*.desktop\"/>";
+        assert_eq!(called(xml), ["desktop entry", "voce desktop"]);
     }
 
     #[test]

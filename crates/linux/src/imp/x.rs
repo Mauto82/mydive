@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use anyhow::{Result, bail};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::xinput::ConnectionExt as _;
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
@@ -61,8 +62,15 @@ impl X {
     /// Xwayland shows a Wayland desktop's X11 windows only: a picture of its root is black, and
     /// its input reaches no other window.
     fn is_xwayland(&self) -> bool {
-        // The extension says so since 2022; before, only the names of the outputs did.
+        // The extension says so since 2023; before, the names of the outputs, or of its mouse and
+        // keyboard ("xwayland-pointer:13").
+        let devices = || {
+            let all = self.conn.xinput_list_input_devices().ok()?.reply().ok()?;
+            let own = |n: &x11rb::protocol::xproto::Str| n.name.starts_with(b"xwayland-");
+            Some(all.names.iter().any(own))
+        };
         self.has("XWAYLAND")
+            || devices().unwrap_or(false)
             || self
                 .conn
                 .randr_get_monitors(self.root, true)

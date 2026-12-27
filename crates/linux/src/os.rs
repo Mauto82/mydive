@@ -78,7 +78,7 @@ arrow or a click.",
 /// script hosts, and the launchers that take a command line. A deny list, so it cannot be
 /// complete: an app whose `.desktop` file has the category TerminalEmulator, or runs in a
 /// terminal, counts as one too ([`TERMINAL`]).
-pub const TERMINALS: [&str; 64] = [
+pub const TERMINALS: [&str; 65] = [
     TERMINAL,
     "x-terminal-emulator",
     "xterm",
@@ -126,6 +126,7 @@ pub const TERMINALS: [&str; 64] = [
     "gmrun",
     "xfce4-appfinder",
     "xfrun4",
+    "lxqt-runner",
     "krunner",
     "ulauncher",
     "albert",

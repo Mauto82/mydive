@@ -1,7 +1,9 @@
 //! The files a file manager shows, and the apps they open in.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use mydive_core::platform::bundle_name;
 
@@ -53,12 +55,58 @@ fn tables() -> Vec<String> {
         .collect()
 }
 
-/// The app a file with this name opens in, by the name the rules know it by; what can run is a
-/// terminal's. `None` when nothing says: an unknown kind, or a name without an ending, which can
-/// be a program as well.
-pub fn opener_of(name: &str) -> Option<String> {
-    if mime::is_program(name) {
+/// Whether a text is what the desktop calls a kind of program: "Executable", "Shell script",
+/// "Desktop entry", in any language.
+fn names_program(text: &str) -> bool {
+    static CALLED: OnceLock<HashSet<String>> = OnceLock::new();
+    let called = CALLED.get_or_init(|| {
+        let data = folders("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
+        let files = data.iter().flat_map(|d| {
+            let of_kind = |k: &&str| d.join(format!("mime/{k}.xml"));
+            mime::PROGRAM_KINDS.iter().map(of_kind)
+        });
+        files
+            .filter_map(|f| fs::read_to_string(f).ok())
+            .flat_map(|xml| mime::called(&xml))
+            .collect()
+    });
+    called.contains(&text.trim().to_lowercase())
+}
+
+/// The app a file opens in, by the name the rules know it by, from the texts of its line in a
+/// list, or from what a status bar says of it: its name, what kind it is. What can run is a
+/// terminal's. `None` when nothing says.
+pub fn opener_of_any(texts: &[String]) -> Option<String> {
+    if texts.iter().any(|t| names_program(t)) {
         return Some(format!("/{TERMINAL}"));
+    }
+    let texts = texts.iter().filter(|n| !n.trim().is_empty());
+    let mut openers: Vec<String> = texts.filter_map(|n| opener_of(n)).collect();
+    // One that runs commands counts whichever column says it.
+    let runs = |a: &String| a.ends_with(TERMINAL);
+    match openers.iter().position(runs) {
+        Some(i) => Some(openers.swap_remove(i)),
+        None => openers.into_iter().next(),
+    }
+}
+
+/// The app a file with this name opens in. `None` for an unknown kind, or a name without an
+/// ending, which can be a program as well.
+pub fn opener_of(name: &str) -> Option<String> {
+    let runs = || Some(format!("/{TERMINAL}"));
+    if mime::is_program(name) {
+        return runs();
+    }
+    // The user's own kinds, which the model can write: a .txt can be made a launcher there.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let own = folders("XDG_DATA_HOME", &format!("{home}/.local/share"));
+    let own_globs = own.first().map(|d| d.join("mime/globs2"));
+    let own_globs = own_globs.and_then(|f| fs::read_to_string(f).ok());
+    if own_globs.is_some_and(|g| {
+        let kinds = mime::kinds(&g, name);
+        kinds.iter().any(|k| mime::PROGRAM_KINDS.contains(&&**k))
+    }) {
+        return runs();
     }
     let globs = folders("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
         .iter()
@@ -67,14 +115,26 @@ pub fn opener_of(name: &str) -> Option<String> {
     let installed = apps::installed();
     let first = mime::kinds(&globs, name).into_iter().next()?;
     mime::openers(&tables, &first).into_iter().find_map(|file| {
-        let file = file.to_lowercase();
-        let own = |e: &&crate::desktop_entry::Entry| bundle_name(&e.path) == file;
-        installed.iter().find(own).map(|e| e.identity())
+        let named = |e: &&crate::desktop_entry::Entry| bundle_name(&e.path) == file.to_lowercase();
+        let known = installed.iter().find(named).map(|e| e.identity());
+        // One in the user's folder that is not among the apps was left out for what it starts.
+        let left_out = || {
+            own.iter()
+                .any(|d| d.join("applications").join(file).exists())
+        };
+        known.or_else(|| left_out().then(runs).flatten())
     })
 }
 
-/// The file a status bar names: "“run.sh”  |  10 bytes  |  Shell script".
-pub fn named_in(bar: &str) -> Option<String> {
+/// What a status bar says of the one file selected, its name first: "“run.sh”  |  10 bytes  |
+/// Shell script".
+pub fn told_by(bar: &str) -> Option<Vec<String>> {
+    let name = named_in(bar)?;
+    let more = bar.split('|').skip(1).map(|p| p.trim().to_string());
+    Some(std::iter::once(name).chain(more).collect())
+}
+
+fn named_in(bar: &str) -> Option<String> {
     let bar = bar.trim_start();
     let close = match bar.chars().next()? {
         '"' => '"',

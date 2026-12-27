@@ -37,14 +37,15 @@ pub fn way(binding: &str) -> Option<Vec<String>> {
     keys.filter(|k| k.len() > 1 && k[0].starts_with("option+"))
 }
 
-/// Whether this letter presses the control: alone, in its open menu, or with Alt.
+/// Whether this letter presses the control: alone, an item in its open menu, or with Alt, a button.
 pub fn has_letter(binding: &str, letter: &str, alt: bool) -> bool {
     let letter = letter.to_lowercase();
-    if !alt {
-        let own = binding.split(';').next().unwrap_or("").trim();
-        return own.to_lowercase() == letter;
+    let own = binding.split(';').next().unwrap_or("").trim();
+    // GTK 4 gives a button's letter without the Alt it takes.
+    if own.to_lowercase() == letter {
+        return true;
     }
-    binding
+    alt && binding
         .split([';', ':'])
         .filter_map(combo)
         .any(|c| c == format!("option+{letter}"))
@@ -67,7 +68,7 @@ mod tests {
         assert_eq!(way(";;F5"), None);
         assert_eq!(way("<Alt>d;;"), None);
         assert!(has_letter(save_as, "a", false) && !has_letter(save_as, "s", false));
-        assert!(has_letter("<Alt>d;;", "d", true) && !has_letter("d;;", "d", true));
-        assert!(has_letter("Alt+D", "d", true));
+        assert!(has_letter("<Alt>d;;", "d", true) && !has_letter("<Alt>d;;", "d", false));
+        assert!(has_letter("Alt+D", "d", true) && has_letter("D;;", "d", true));
     }
 }

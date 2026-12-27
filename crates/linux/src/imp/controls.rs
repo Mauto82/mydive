@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use mydive_core::action::Button;
 use mydive_core::platform::UiTarget;
 use mydive_core::region::Rect;
-use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, UiView};
+use mydive_core::ui::{Control, FIRST_ID, MAX_CONTROLS, UiView, risky_label};
 use x11rb::protocol::xproto::Window;
 use zbus::Variant;
 
@@ -378,12 +378,24 @@ pub fn target(id: u32) -> Option<UiTarget> {
         let chain = now.clone().map(|n| r.around(n, h.shift, 60));
         Some(UiTarget {
             app: h.app.clone(),
-            center: now.and_then(|n| n.center()),
+            center: now.as_ref().and_then(|n| n.center()),
             role: h.role.clone(),
-            label: h.label.clone(),
+            label: label_now(r, h, now.as_ref()),
             question: question(r, &chain.unwrap_or_default(), h.window, h.shift),
         })
     })?
+}
+
+/// What a button says now: a page can keep it and turn "Continue" into "Place order", and the
+/// question before it goes by the label.
+fn label_now(r: &Reader, h: &Held, now: Option<&Node>) -> String {
+    let words = now.filter(|n| n.role != role::COMBO_BOX && !is_row(n) && !is_field(n));
+    let label = words.map(|n| label_of(r, n)).unwrap_or_default();
+    if label.is_empty() {
+        h.label.clone()
+    } else {
+        label
+    }
 }
 
 fn on_control(
@@ -442,7 +454,13 @@ fn way_to_press(r: &Reader, at: &Ref) -> Option<i32> {
 
 /// An action whose app answers late is often one that opened a dialog: it was done.
 fn act_on(r: &Reader, at: &Ref) -> Option<bool> {
-    let way = way_to_press(r, at)?;
+    // Firefox can say for a moment that there are none, after a list closes above.
+    let way = (0..5).find_map(|i| {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        way_to_press(r, at)
+    })?;
     Some(r.call::<bool>(at, ACTION, "DoAction", &way).unwrap_or(true))
 }
 
@@ -482,7 +500,11 @@ fn click((px, py): (f64, f64)) -> Result<()> {
     let before = mouse::position()?;
     mouse::move_to(px, py)?;
     let clicked = mouse::click(Button::Left, 1, &[]);
-    mouse::move_to(before.0, before.1)?;
+    // Unless the user has moved it meanwhile: that is a stop, and must be seen.
+    let (x, y) = mouse::position()?;
+    if (x - px).abs() <= 1.0 && (y - py).abs() <= 1.0 {
+        mouse::move_to(before.0, before.1)?;
+    }
     clicked?;
     settle();
     Ok(())
@@ -490,11 +512,16 @@ fn click((px, py): (f64, f64)) -> Result<()> {
 
 /// Presses it by its action, or by a click where the action would leave the app deaf.
 fn act_or_click(r: &mut Reader, h: &Held, now: &Node) -> Option<bool> {
-    if menus::is_deaf_in_dialogs(r, now)
-        && let Some((px, py)) = now.center()
-        && is_at(r, h.window, &now.at, px, py)
-    {
-        return Some(click((px, py)).is_ok());
+    if menus::is_deaf_in_dialogs(r, now) {
+        if let Some((px, py)) = now.center()
+            && is_at(r, h.window, &now.at, px, py)
+        {
+            return Some(click((px, py)).is_ok());
+        }
+        // Covered, or scrolled out of view: its action could open a dialog nobody can read.
+        if now.role == role::BUTTON {
+            return None;
+        }
     }
     act_on(r, &now.at)
 }
@@ -502,6 +529,12 @@ fn act_or_click(r: &mut Reader, h: &Held, now: &Node) -> Option<bool> {
 pub fn press(id: u32) -> Result<String> {
     on_control(id, move |r, h, now| {
         let what = h.what(id);
+        let label = label_now(r, h, Some(now));
+        if label != h.label && risky_label(&label) {
+            bail!(
+                "{what} now says {label:?}: take a screenshot and use a number from the new list"
+            );
+        }
         // A row is selected, not opened: its own action would open the file.
         if is_row(now) || now.role == role::TAB {
             if select(r, now) {
@@ -537,7 +570,10 @@ pub fn press(id: u32) -> Result<String> {
                 })
             }
             Some(true) => Ok(format!("pressed {what}")),
-            _ => bail!("{what} cannot be pressed through accessibility: click it instead"),
+            _ => bail!(
+                "{what} cannot be pressed by number, or is covered or out of view: bring it into \
+                 view, take a screenshot and click it"
+            ),
         }
     })
 }
@@ -682,6 +718,33 @@ fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
     Set::Replace
 }
 
+/// The longest text typed for a value, in characters: about three seconds, in which a stop is not
+/// seen.
+const TYPED_MAX: usize = 400;
+
+/// Types into a window as long as it has the keys and the user leaves the mouse alone, as the
+/// executor does with a text of its own.
+fn type_into(w: Window, text: &str) -> Result<()> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() > TYPED_MAX {
+        bail!(
+            "this field takes keys only: click it and type a text of {} characters",
+            chars.len()
+        );
+    }
+    let at = mouse::position()?;
+    for (i, some) in chars.chunks(48).enumerate() {
+        if i > 0 && (window_list::foreground() != Some(w) || mouse::position()? != at) {
+            bail!(
+                "stopped after {} characters: another window has the keys, or the mouse moved",
+                i * 48
+            );
+        }
+        keyboard::type_text(&some.iter().collect::<String>())?;
+    }
+    Ok(())
+}
+
 pub fn set_value(id: u32, text: &str) -> Result<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let wanted = text.to_string();
@@ -699,13 +762,13 @@ pub fn set_value(id: u32, text: &str) -> Result<String> {
                 h.what(id)
             );
         }
-        let _ = tx.send(keys);
+        let _ = tx.send((keys, h.window, now.is(state::MULTI_LINE)));
         Ok(String::new())
     })?;
     // Some fields only believe the keyboard.
     match rx.try_recv() {
-        Ok(Set::Type(choice)) => {
-            keyboard::type_text(&choice)?;
+        Ok((Set::Type(choice), w, _)) => {
+            type_into(w, &choice)?;
             on_control(id, move |r, h, now| {
                 settle();
                 let what = h.what(id);
@@ -719,12 +782,25 @@ pub fn set_value(id: u32, text: &str) -> Result<String> {
                 Ok(format!("set {what} to {choice:?}"))
             })
         }
-        Ok(_) => {
+        Ok((_, w, lines)) => {
+            // A tab leaves the field, and Return sends the form of a field of one line.
+            if text.contains(|c: char| c.is_control() && !(lines && c == '\n')) {
+                bail!(
+                    "this field takes keys only: set it without tabs and line breaks, or click it \
+                     and type"
+                );
+            }
             keyboard::combo(&["ctrl".into(), "a".into()])?;
             if text.is_empty() {
                 keyboard::combo(&["delete".into()])?;
             }
-            keyboard::type_text(text)?;
+            for (i, line) in text.split('\n').enumerate() {
+                if i > 0 {
+                    // Return alone sends the message in many a chat.
+                    keyboard::combo(&["shift".into(), "enter".into()])?;
+                }
+                type_into(w, line)?;
+            }
             let wanted = text.to_string();
             on_control(id, move |r, h, now| {
                 settle();

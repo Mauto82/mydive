@@ -677,14 +677,22 @@ impl Reader {
         t
     }
 
-    /// The elements inside one that have all these states, asked to the app in one call. `None`
-    /// when its toolkit does not answer such questions (GTK 4, Qt).
-    pub fn with_states(&self, top: &Node, shift: Shift, states: &[u32]) -> Option<Vec<Node>> {
-        self.matching(top, shift, states, &[])
+    /// The elements inside one that have all these states and one of these roles, any when there are
+    /// none: in one question, or one after the other in what shows when the app's toolkit does not
+    /// answer such questions (GTK 4, Qt).
+    pub fn find(&self, top: &Node, shift: Shift, states: &[u32], roles: &[u32]) -> Vec<Node> {
+        if let Some(found) = self.matching(top, shift, states, roles) {
+            return found;
+        }
+        let limits = Limits::of(Duration::from_millis(700));
+        let t = self.tree(top, shift, &limits, |n| n.is(state::SHOWING));
+        let fits = |n: &Node| {
+            states.iter().all(|s| n.is(*s)) && (roles.is_empty() || roles.contains(&n.role))
+        };
+        t.nodes.into_iter().skip(1).filter(fits).collect()
     }
 
-    /// The same, with one of these roles; any when there are none.
-    pub fn matching(
+    fn matching(
         &self,
         top: &Node,
         shift: Shift,

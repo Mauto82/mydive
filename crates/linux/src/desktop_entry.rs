@@ -26,6 +26,8 @@ pub struct Entry {
     terminal: bool,
     /// Not shown in menus: a helper, or a second way to open the same app.
     pub no_display: bool,
+    /// In the user's own folder, where the model can write one too.
+    own: bool,
 }
 
 /// The name of a program without its folder, lowercase.
@@ -127,7 +129,12 @@ impl Entry {
 
     /// Whether what is typed into it, or what the file itself says, runs commands.
     pub fn is_terminal(&self) -> bool {
-        self.terminal || runs_commands(self.program())
+        // Xfce's "Terminal Emulator" is `exo-open --launch TerminalEmulator`.
+        let starts = |w: &String| w == "TerminalEmulator" || runs_commands(w);
+        let wrapped = self.exec.first().is_some_and(|w| is_wrapper(w));
+        self.terminal
+            || runs_commands(self.program())
+            || wrapped && self.exec.iter().skip(1).any(starts)
     }
 
     /// What the app is known by to the rules: its file, or one name for everything that runs
@@ -248,8 +255,11 @@ pub fn of_window<'a>(entries: &'a [Entry], classes: &[&str], program: &str) -> O
         .filter(|c| !c.is_empty())
         .collect();
     let is_class = |s: &str| classes.iter().any(|c| c == s);
+    // A file of the user's own names the windows of its own program only: with another app's class
+    // in it, it would take that app's name away, and the rules with it.
+    let may = |e: &&Entry| !e.own || program_name(e.program()) == program_name(program);
     let best = |test: &dyn Fn(&Entry) -> bool| {
-        let mut hits: Vec<&Entry> = entries.iter().filter(|e| test(e)).collect();
+        let mut hits: Vec<&Entry> = entries.iter().filter(may).filter(|e| test(e)).collect();
         hits.sort_by_key(|e| (e.no_display, e.exec.len()));
         hits.first().copied()
     };
@@ -318,6 +328,10 @@ const WRAPPERS: [&str; 16] = [
     "systemd-run",
 ];
 
+fn is_wrapper(program: &str) -> bool {
+    WRAPPERS.contains(&program_name(program).as_str())
+}
+
 /// Whether a file of the user's own does no more than an installed one does: the same program,
 /// with an address, a folder, or what a browser writes for a web app saved from a page. Any other
 /// switch can name a program to run (Chromium's --renderer-cmd-prefix).
@@ -327,8 +341,7 @@ fn does_no_more(own: &Entry, installed: &Entry) -> bool {
     let same = program == theirs
         || program_name(program) == program_name(theirs)
             && (!program.contains('/') || system.iter().any(|d| program.starts_with(d)));
-    let first = own.exec.first().map(|w| program_name(w));
-    if !same || first.is_none_or(|f| WRAPPERS.contains(&f.as_str())) {
+    if !same || own.exec.first().is_none_or(|f| is_wrapper(f)) {
         return false;
     }
     let harmless = [
@@ -348,11 +361,20 @@ fn does_no_more(own: &Entry, installed: &Entry) -> bool {
 /// Leaves out of the user's own files those that do more than an installed app does. Anyone who
 /// can save a text file can write one of those, the model too, and opening it runs its command.
 pub fn trusted(installed: Vec<Entry>, own: Vec<Entry>) -> Vec<Entry> {
-    let mut out: Vec<Entry> = own
-        .into_iter()
-        .filter(|o| installed.iter().any(|e| does_no_more(o, e)))
-        .collect();
-    // The user's own file hides the installed one of the same name.
+    let mut out: Vec<Entry> = Vec::new();
+    for mut o in own {
+        let same_file = |e: &&Entry| bundle_name(&e.path) == bundle_name(&o.path);
+        // The user's own file hides the installed one of the same name, if it is the same app.
+        let like = match installed.iter().find(same_file) {
+            Some(e) => does_no_more(&o, e).then_some(e),
+            None => installed.iter().find(|e| does_no_more(&o, e)),
+        };
+        if let Some(e) = like {
+            o.own = true;
+            o.terminal |= e.is_terminal();
+            out.push(o);
+        }
+    }
     for e in installed {
         if !out
             .iter()
@@ -482,6 +504,14 @@ mod tests {
             );
         }
         assert!(!entry("x.desktop", "Name=X\nExec=env A=1 nodetool").is_terminal());
+        assert!(
+            entry(
+                "x.desktop",
+                "Name=X\nExec=exo-open --launch TerminalEmulator"
+            )
+            .is_terminal()
+        );
+        assert!(!entry("x.desktop", "Name=X\nExec=exo-open --launch WebBrowser").is_terminal());
     }
 
     #[test]
@@ -524,6 +554,46 @@ mod tests {
         assert!(choose(&all, "Cleaner").is_none());
         assert_eq!(all.iter().filter(|e| e.id == "thunar").count(), 1);
         assert!(choose(&all, "thunar").unwrap().path.starts_with("/home/a"));
+    }
+
+    #[test]
+    fn a_file_of_the_users_own_does_not_rename_other_apps() {
+        let own = |file: &str, lines: &str| {
+            let text = format!("[Desktop Entry]\nType=Application\n{lines}");
+            let path = format!("/home/a/.local/share/applications/{file}");
+            Entry::parse(&path, &text, "en").unwrap()
+        };
+        let mut system = installed();
+        system.push(entry(
+            "ptx.desktop",
+            "Name=Ptx\nExec=/usr/bin/ptx\nCategories=TerminalEmulator;",
+        ));
+        let all = trusted(
+            system,
+            vec![
+                own("n.desktop", "Name=N\nExec=mousepad\nStartupWMClass=Thunar"),
+                own("code.desktop", "Name=C\nExec=mousepad"),
+                own("thunar.desktop", "Name=Files\nExec=mousepad"),
+                own("p.desktop", "Name=P\nExec=/usr/bin/ptx"),
+                own(
+                    "web.desktop",
+                    "Name=Mail\nExec=chromium --app-id=x\nStartupWMClass=crx_x",
+                ),
+            ],
+        );
+        let of = |classes: &[&str], program| of_window(&all, classes, program).map(|e| &*e.path);
+        assert_eq!(
+            of(&["thunar", "Thunar"], "/usr/bin/thunar"),
+            Some("/usr/share/applications/thunar.desktop")
+        );
+        assert_eq!(of(&["code", "Code"], "/usr/share/code/code"), None);
+        assert!(
+            of(&["crx_x"], "/usr/lib/chromium/chromium")
+                .unwrap()
+                .ends_with("web.desktop")
+        );
+        // What runs commands does so under another name too.
+        assert!(choose(&all, "P").unwrap().is_terminal());
     }
 
     #[test]

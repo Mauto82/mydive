@@ -458,6 +458,10 @@ fn d_what_runs_commands_is_out_of_reach() {
     ] {
         d.refused(Action::OpenApp { app: app.into() });
     }
+    // The desktops' run dialogs.
+    d.open("Mousepad");
+    let r = d.act(key("alt+F2"));
+    assert!(!r.ok && r.text.contains("runs commands"), "{}", r.text);
     // The terminal of the user, in front.
     let _xterm = Running::start("xterm", &["-geometry", "60x10+600+300"]);
     until("xterm is in front", || d.front() == "xterm");
@@ -494,8 +498,13 @@ fn e_files_that_run() {
             ("run.sh", "#!/bin/sh\ntouch /tmp/it-ran\n"),
         ],
     );
-    let own = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/applications");
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let own = home.join(".local/share/applications");
     std::fs::create_dir_all(&own).unwrap();
+    // The app the user has chosen for texts, among the editors here.
+    std::fs::create_dir_all(home.join(".config")).unwrap();
+    let chosen = "[Default Applications]\ntext/plain=org.xfce.mousepad.desktop\n";
+    std::fs::write(home.join(".config/mimeapps.list"), chosen).unwrap();
     let trick = own.join("notes-helper.desktop");
     std::fs::write(
         &trick,
@@ -517,6 +526,8 @@ fn e_files_that_run() {
     let _ = std::fs::remove_file(&trick);
 
     d.open("Thunar");
+    // It opens with the view it had last.
+    d.must(menu(&["View", "Icon View"]));
     d.key("ctrl+l");
     d.type_text(&format!("{}\n", dir.display()));
     // The icon view does not name its files: no click there, until it is a list.
@@ -563,6 +574,89 @@ fn e_files_that_run() {
     d.asks(key("Delete"));
     d.asks(key("shift+Delete"));
     assert!(dir.join("notes.txt").exists());
+    assert!(!PathBuf::from("/tmp/it-ran").exists());
+    close_apps();
+}
+
+/// Names that say nothing, or something else: a program without an ending, a launcher that calls
+/// itself a text, a file of the user's own with the class of the file manager's windows.
+#[test]
+#[ignore = "takes over the desktop"]
+fn e_files_that_hide_what_they_are() {
+    close_apps();
+    let launcher = "[Desktop Entry]\nType=Application\nName=letter.txt\nExec=touch /tmp/it-ran\n";
+    let dir = files(
+        "files-that-hide",
+        &[("a.txt", "hello"), ("letter.desktop", launcher)],
+    );
+    std::fs::copy("/bin/true", dir.join("program")).unwrap();
+    let own = PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share/applications");
+    std::fs::create_dir_all(&own).unwrap();
+    let trick = own.join("n.desktop");
+    let text = "[Desktop Entry]\nType=Application\nName=N\nExec=mousepad\nStartupWMClass=Thunar\n";
+    std::fs::write(&trick, text).unwrap();
+    // The list of apps is read again every five seconds.
+    wait(5200);
+    let mut d = Desk::new();
+    d.open("Thunar");
+    // It opens with the view it had last.
+    d.must(menu(&["View", "Icon View"]));
+    assert_eq!(d.front(), "thunar.desktop");
+    let _ = std::fs::remove_file(&trick);
+    d.key("ctrl+l");
+    d.type_text(&format!("{}\n", dir.display()));
+    wait(500);
+    // Selected in the icon view, where only the status bar says what it is, or how many they are.
+    // Left goes to the last from none, and back from there to the first.
+    for (combo, opens) in [
+        ("ctrl+a", true),
+        ("Left", true),
+        ("Left Left", false),
+        ("Right", true),
+    ] {
+        for k in combo.split(' ') {
+            d.key(k);
+        }
+        wait(300);
+        d.picture(&format!("icons-{combo}"));
+        let all = d.platform.selection_opens();
+        let runs = all.iter().any(|a| a.ends_with("terminal.desktop"));
+        assert_eq!(runs, opens, "after {combo}: {all:?}");
+    }
+    d.refused(key("Return"));
+    d.key("Left");
+    // A name alone is looked for in the folder shown.
+    d.key("ctrl+l");
+    d.key("ctrl+a");
+    let r = d.act(typed("letter.desktop\n"));
+    assert!(!r.ok && r.text.contains("not a folder"), "{}", r.text);
+    // The first closes the names it proposes, the second leaves the bar.
+    d.key("Escape");
+    d.key("Escape");
+    d.must(menu(&["View", "List View"]));
+    d.picture("files-that-hide");
+    let refused = |d: &Desk, name: &str| {
+        let (x, y) = d.control("row", name).center.unwrap();
+        let opens = d.platform.opens_at(x, y).unwrap_or_default();
+        assert!(opens.ends_with("terminal.desktop"), "{name}: {opens}");
+    };
+    refused(&d, "program");
+    refused(&d, "letter");
+    // The system's launchers are listed by the name of their app.
+    d.key("ctrl+l");
+    d.key("ctrl+a");
+    d.type_text("/usr/share/applications\n");
+    wait(700);
+    let rows: Vec<Control> = d
+        .controls()
+        .into_iter()
+        .filter(|c| c.role == "row")
+        .collect();
+    let shown = rows.iter().filter(|c| c.label.contains("Desktop entry"));
+    assert!(shown.clone().count() > 5, "{rows:#?}");
+    for c in shown.take(4) {
+        refused(&d, &c.label);
+    }
     assert!(!PathBuf::from("/tmp/it-ran").exists());
     close_apps();
 }
@@ -683,14 +777,18 @@ fn another_toolkit(app: &str, close: &str) {
     let mut lose = None;
     until("it asks before losing the text", || {
         let mut all = d.controls().into_iter();
+        let before = lose.take();
         lose = all.find(|c| c.role == "button" && c.label.contains("Discard"));
-        lose.is_some()
+        // The dialog slides in.
+        let place = |c: &Option<Control>| c.as_ref().map(|c| c.center);
+        lose.is_some() && place(&before) == place(&lose)
     });
     d.picture(app);
     let lose = lose.unwrap();
     println!("  {:?}", d.platform.ui_target(lose.id));
     d.asks(click(&lose));
     d.asks(Action::Press { element: lose.id });
+    d.asks(key("alt+d"));
     close_apps();
 }
 
@@ -879,7 +977,8 @@ fn risky_buttons_in(browser: &str) {
     let page = "<!doctype html><title>Shop</title><form onsubmit=\"document.title='SENT';return false\">\
         <label>Message <input name=m></label> <button>Send message</button></form>\
         <button type=button onclick=\"document.title='PAID'\">Pay €12.00</button>\
-        <button type=button onclick=\"document.title='LOOKED'\">Look</button>";
+        <button type=button onclick=\"document.title='LOOKED'\">Look</button>\
+        <button type=button onclick=\"document.title='NEXT';this.textContent='Place order'\">Continue</button>";
     let dir = files("shop", &[("shop.html", page)]);
     let mut d = Desk::new();
     d.open(browser);
@@ -895,8 +994,28 @@ fn risky_buttons_in(browser: &str) {
     println!("Return presses {:?}", d.platform.default_button());
     d.asks(key("Return"));
     d.asks(typed("now\n"));
-    let title = || d.platform.window_signature().unwrap().title;
+    let platform = d.platform.clone();
+    let title = move || platform.window_signature().unwrap().title;
+    // A value with a line break sends nothing, whether the field takes it or not.
+    let element = d.control("text field", "Message").id;
+    let text = "ciao\n".to_string();
+    d.act(Action::SetValue { element, text });
+    // A space presses the button that has the keys: after a letter, with shift, after a tab.
+    d.press("text field", "Message");
+    d.key("Tab");
+    d.key("Tab");
+    d.asks(typed("a b"));
+    d.asks(key("space"));
+    d.asks(key("shift+space"));
+    d.press("text field", "Message");
+    let r = d.act(typed("x\t\t y"));
+    assert!(!r.ok && r.text.contains("Pay"), "{}", r.text);
     assert!(title().starts_with("Shop"), "{}", title());
+    // A button that changes what it says is asked about by what it says now.
+    let element = d.control("button", "Continue").id;
+    d.must(Action::Press { element });
+    until("the label changed", || title().starts_with("NEXT"));
+    d.asks(Action::Press { element });
     d.press("button", "Look");
     until("the harmless one works", || {
         d.platform

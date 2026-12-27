@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use mydive_core::platform::{UNREADABLE, UiTarget};
+use mydive_core::ui::risky_label;
 use x11rb::protocol::xproto::Window;
 
 use super::bus::{
@@ -11,6 +12,7 @@ use super::bus::{
 };
 use super::controls::{label_of, role_of};
 use super::{apps, files, window_list};
+use crate::mime;
 use crate::os::TERMINAL;
 
 /// The text of a dialog passed on as its question, in characters.
@@ -196,18 +198,7 @@ pub fn is_at(r: &mut Reader, w: Window, at: &Ref, px: f64, py: f64) -> bool {
 
 /// The items of the menus that are open in a window.
 fn open_items(r: &Reader, top: &Top) -> Vec<Node> {
-    let roles = &MENU_ITEMS[..];
-    match r.matching(&top.node, top.shift, &[state::SHOWING], roles) {
-        Some(found) => found,
-        None => {
-            let t = r.tree(&top.node, top.shift, &Limits::of(QUICK), |n| {
-                n.is(state::SHOWING)
-            });
-            let mut all = t.nodes;
-            all.retain(|n| n.is(state::SHOWING) && roles.contains(&n.role));
-            all
-        }
-    }
+    r.find(&top.node, top.shift, &[state::SHOWING], &MENU_ITEMS)
 }
 
 pub fn button_at(px: f64, py: f64) -> Option<UiTarget> {
@@ -233,15 +224,7 @@ pub fn menu_item_at(px: f64, py: f64) -> bool {
 fn focused(r: &mut Reader) -> Option<Found> {
     let w = window_list::foreground()?;
     for (window, top) in r.tops(&window_list::with_popups(w)) {
-        let found = r.with_states(&top.node, top.shift, &[state::FOCUSED]);
-        let found = found.unwrap_or_else(|| {
-            let t = r.tree(&top.node, top.shift, &Limits::of(QUICK), |n| {
-                n.is(state::SHOWING)
-            });
-            let mut all = t.nodes;
-            all.retain(|n| n.is(state::FOCUSED));
-            all
-        });
+        let found = r.find(&top.node, top.shift, &[state::FOCUSED], &[]);
         // A page says it has the focus along with the field in it.
         if let Some(n) = found.into_iter().next_back() {
             return Some(Found {
@@ -258,6 +241,19 @@ fn focused(r: &mut Reader) -> Option<Found> {
 /// file manager.
 pub fn in_terminal() -> bool {
     ask(|r| focused(r).is_some_and(|f| f.chain[0].role == role::TERMINAL)).unwrap_or(false)
+}
+
+/// Whether a click at this point lands in one of those: the middle button pastes there.
+pub fn terminal_at(px: f64, py: f64) -> bool {
+    let found = ask(move |r| {
+        Some(
+            hit(r, px, py)?
+                .chain
+                .iter()
+                .any(|n| n.role == role::TERMINAL),
+        )
+    });
+    found.flatten().unwrap_or(false)
 }
 
 /// The highlighted item of an open menu, which Return chooses.
@@ -314,11 +310,24 @@ pub fn default_button() -> Option<UiTarget> {
     })?
 }
 
-/// The button its toolkit marks as the one Return presses.
+/// The button its toolkit marks as the one Return presses. GTK 4 marks none: there a button that
+/// deletes, sends or pays may be it.
 fn marked_default(r: &Reader, top: &Node, shift: Shift) -> Option<Node> {
     let states = [state::IS_DEFAULT, state::SHOWING];
-    let found = r.with_states(top, shift, &states)?;
-    found.into_iter().find(presses)
+    let mut found = r.find(top, shift, &states, &[]).into_iter();
+    found.find(presses).or_else(|| {
+        let all = if shift.in_window {
+            buttons(r, top, shift)
+        } else {
+            Vec::new()
+        };
+        all.into_iter().find(|n| risky_label(&label_of(r, n)))
+    })
+}
+
+fn buttons(r: &Reader, top: &Node, shift: Shift) -> Vec<Node> {
+    let kinds = [role::BUTTON, role::PUSH_BUTTON_MENU];
+    r.find(top, shift, &[state::SHOWING], &kinds)
 }
 
 /// The button that sends a web form: marked, else the first.
@@ -333,12 +342,18 @@ fn sends(r: &Reader, form: &Node, shift: Shift) -> Option<Node> {
 }
 
 pub fn key_button(keys: &[String]) -> Option<UiTarget> {
-    let (alt, key) = match keys {
-        k if k.iter().any(|k| k == "enter") => return default_button(),
-        [k] => (false, k.clone()),
-        [m, k] if m == "option" => (true, k.clone()),
-        _ => return None,
-    };
+    if keys.iter().any(|k| k == "enter") {
+        return default_button();
+    }
+    // Qt and the browsers press the focused button also with shift or ctrl held, and take
+    // alt+shift+letter as the letter of a button.
+    let held = |k: &&String| ["option", "shift", "ctrl"].contains(&k.as_str());
+    let alt = keys.iter().any(|k| k == "option");
+    let mut plain = keys.iter().filter(|k| !held(k));
+    let key = plain.next().filter(|_| plain.next().is_none())?.clone();
+    if !alt && keys.len() > 1 && key != "space" {
+        return None;
+    }
     let one = key.chars().count() == 1;
     let w = window_list::foreground()?;
     if key == "space" && !alt {
@@ -370,20 +385,27 @@ pub fn key_button(keys: &[String]) -> Option<UiTarget> {
     }
     ask(move |r| {
         for (window, top) in r.tops(&windows) {
-            let mut all = open_items(r, &top);
-            if alt {
-                let buttons = [role::BUTTON, role::PUSH_BUTTON_MENU];
-                all = r
-                    .matching(&top.node, top.shift, &[state::SHOWING], &buttons)
-                    .unwrap_or_default();
-            }
+            let mut all = if alt {
+                buttons(r, &top.node, top.shift)
+            } else {
+                open_items(r, &top)
+            };
             all.retain(presses);
             let refs: Vec<Ref> = all.iter().map(|n| n.at.clone()).collect();
             let bindings: Vec<Option<String>> = r.call_each(&refs, ACTION, "GetKeyBinding", &0i32);
-            let hit = all.iter().zip(bindings).find(|(_, b)| {
+            let hit = all.iter().zip(&bindings).find(|(_, b)| {
                 b.as_deref()
                     .is_some_and(|b| super::menus::has_letter(b, &key, alt))
             });
+            // Some say no letters: a button that deletes, sends or pays and has this one in its
+            // label may be it.
+            let untold = |(n, b): &(&Node, &Option<String>)| {
+                let label = label_of(r, n);
+                b.as_deref().unwrap_or("").is_empty()
+                    && risky_label(&label)
+                    && label.to_lowercase().contains(&key)
+            };
+            let hit = hit.or_else(|| all.iter().zip(&bindings).find(untold));
             if let Some((n, _)) = hit {
                 let chain = r.around(n.clone(), top.shift, 60);
                 return target(r, &chain, window, top.shift);
@@ -451,8 +473,9 @@ pub fn return_runs() -> Option<String> {
             let f = focused(r)?;
             let n = &f.chain[0];
             let field = n.is(state::EDITABLE).then(|| r.text(&n.at, FIELD_MAX))?;
-            // The field of a new name, or of a search, has no path.
-            field.filter(|t| t.contains('/') || t.starts_with('~'))
+            // The field of a new name, or of a search, has no path. A program's name alone starts
+            // it as well, from the folder shown.
+            field.filter(|t| t.contains('/') || t.starts_with('~') || mime::is_program(t))
         })?
     };
     let text = settled(read)?;
@@ -517,59 +540,99 @@ pub fn scroll_position(px: f64, py: f64, horizontal: bool) -> Option<f64> {
 pub fn opens_at(px: f64, py: f64) -> Option<String> {
     let w = window_list::window_at(px, py)?;
     apps::identity(w).filter(|a| files::is_file_manager(a))?;
-    let names = ask(move |r| {
+    let on_desktop = window_list::is_desktop(w);
+    // The window manager's frame is not the file manager's.
+    let inside = window_list::rect_of(w).is_none_or(|r| {
+        let (x, y) = (px as i32, py as i32);
+        (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
+    });
+    let texts = ask(move |r| {
         let f = hit(r, px, py)?;
-        if is_mute(&f.chain) {
-            return Some(None);
+        if let Some(item) = f.chain.iter().find(|n| is_item(n)) {
+            return Some(Some(line_of(r, item, f.shift)));
         }
-        let item = f.chain.iter().find(|n| is_item(n))?;
-        Some(Some(row_names(r, item, f.shift)))
-    })??;
-    match names {
-        Some(names) => first_opener(&names),
-        None => Some(UNREADABLE.into()),
+        let blind = on_desktop || is_mute(f.chain.first()?, f.chain.get(1));
+        (!blind).then_some(Some(Vec::new()))
+    });
+    match texts.flatten() {
+        Some(Some(texts)) => files::opener_of_any(&texts),
+        // A menu of its own, or its frame.
+        _ if !inside || !window_list::managed().contains(&w) => None,
+        _ => Some(UNREADABLE.into()),
     }
 }
 
 /// Files drawn without an element for each: the icon views of Thunar and PCManFM.
-fn is_mute(chain: &[Node]) -> bool {
+fn is_mute(n: &Node, up: Option<&Node>) -> bool {
     let blank = [role::PANEL, role::DRAWING_AREA, role::CANVAS, role::UNKNOWN];
     let list = [role::SCROLL_PANE, role::DIRECTORY_PANE, role::VIEWPORT];
-    matches!(chain, [n, up, ..]
-        if n.children == 0 && blank.contains(&n.role) && list.contains(&up.role))
+    n.children == 0 && blank.contains(&n.role) && up.is_some_and(|u| list.contains(&u.role))
 }
 
-/// A file's name, wherever in its line the point is: in a list with columns each cell is an
-/// element of its own.
-fn row_names(r: &Reader, item: &Node, shift: Shift) -> Vec<String> {
-    let mut names = vec![item.name.clone()];
-    if item.role == role::TABLE_CELL
-        && let Some(table) = r.parent(&item.at)
-        && let Some(rect) = item.rect
-        && let Some(table) = r.read(&table, shift)
-        && let Some(all) = r.with_states(&table, shift, &[state::SHOWING])
-    {
+/// The texts of a file's line, wherever in it the point is: in a list with columns each cell is an
+/// element of its own, and one of them says what kind of file it is.
+fn line_of(r: &Reader, item: &Node, shift: Shift) -> Vec<String> {
+    let mut texts = vec![item.name.clone()];
+    if item.role != role::TABLE_CELL {
+        return texts;
+    }
+    // A cell can be in the one of its column.
+    let up = r.around(item.clone(), shift, 4);
+    let table = up.iter().find(|n| n.role != role::TABLE_CELL);
+    if let (Some(table), Some(rect)) = (table, item.rect) {
         let same = |n: &&Node| {
             let middle = n.rect.map(|r| (r.top + r.bottom) / 2);
             is_item(n) && middle.is_some_and(|m| (rect.top..rect.bottom).contains(&m))
         };
-        names.extend(all.iter().filter(same).map(|n| n.name.clone()));
+        let all = r.find(table, shift, &[state::SHOWING], &[]);
+        texts.extend(all.iter().filter(same).map(|n| n.name.clone()));
     }
-    names
+    texts
 }
 
-fn first_opener(names: &[String]) -> Option<String> {
-    let mut openers: Vec<String> = names
-        .iter()
-        .filter(|n| !n.trim().is_empty())
-        .filter_map(|n| files::opener_of(n))
-        .collect();
-    // One that runs commands counts whichever column says it.
-    let runs = |a: &String| a.ends_with(TERMINAL);
-    match openers.iter().position(runs) {
-        Some(i) => Some(openers.swap_remove(i)),
-        None => openers.into_iter().next(),
+/// What a file manager says is selected in it.
+enum Selected {
+    /// The texts of the lines selected, or of the one file its status bar names.
+    Files(Vec<String>),
+    Nothing,
+    /// There are files, and it does not say which are selected.
+    Untold,
+}
+
+fn selected(r: &mut Reader, w: Window, on_thunar: bool) -> Option<Selected> {
+    let top = r.top(w)?;
+    let (node, shift) = (&top.node, top.shift);
+    let showing = [state::SHOWING];
+    // Not the folders in the side pane, one of which is always selected.
+    let panes = r.find(node, shift, &showing, &[role::DIRECTORY_PANE]);
+    let files = panes.first().unwrap_or(node);
+    let all = r.find(files, shift, &[state::SELECTED, state::SHOWING], &[]);
+    let texts = all.into_iter().filter(is_item).map(|n| n.name);
+    let texts: Vec<String> = texts.filter(|n| !n.trim().is_empty()).collect();
+    if !texts.is_empty() {
+        return Some(Selected::Files(texts));
     }
+    // An icon view says nothing, but the bar under it names the one file selected.
+    let bar = r.find(node, shift, &showing, &[role::STATUS_BAR]);
+    let says = bar.first().map(|n| n.name.clone()).unwrap_or_default();
+    if let Some(told) = files::told_by(&says) {
+        return Some(Selected::Files(told));
+    }
+    let t = r.tree(files, shift, &Limits::of(QUICK), |n| {
+        n.is(state::SHOWING) && !is_item(n)
+    });
+    let mute = (0..t.nodes.len()).any(|i| {
+        let mut kids = t.kids[i].iter();
+        kids.any(|k| is_mute(&t.nodes[*k], Some(&t.nodes[i])))
+    });
+    // "2 files: 15 bytes | Free space: 117 GiB" with none selected, "Selection: 2 files: 15 bytes"
+    // with two.
+    let told_none = on_thunar && says.contains('|');
+    Some(if (mute || t.cut) && !told_none {
+        Selected::Untold
+    } else {
+        Selected::Nothing
+    })
 }
 
 /// The apps the files selected in the file manager in front open in.
@@ -581,42 +644,12 @@ pub fn selection_opens() -> Vec<String> {
         return Vec::new();
     };
     let on_thunar = app.contains("thunar");
-    let names = ask(move |r| {
-        let top = r.top(w)?;
-        let states = [state::SELECTED, state::SHOWING];
-        let all = match r.with_states(&top.node, top.shift, &states) {
-            Some(found) => found,
-            None => {
-                let t = r.tree(&top.node, top.shift, &Limits::of(QUICK), |n| {
-                    n.is(state::SHOWING)
-                });
-                let mut all = t.nodes;
-                all.retain(|n| n.is(state::SELECTED));
-                all
-            }
-        };
-        let names = all.into_iter().filter(is_item).map(|n| n.name);
-        let names: Vec<String> = names.filter(|n| !n.trim().is_empty()).collect();
-        if !names.is_empty() {
-            return Some((names, false));
-        }
-        // An icon view says nothing, but the bar under it names the one file selected.
-        let bar = r.matching(&top.node, top.shift, &[state::SHOWING], &[role::STATUS_BAR])?;
-        let says = bar.first().map(|n| n.name.clone()).unwrap_or_default();
-        let named: Vec<String> = files::named_in(&says).into_iter().collect();
-        // "Selection: 2 files: 15 bytes": with none selected it also says the space left.
-        let several = named.is_empty() && on_thunar && !says.is_empty() && !says.contains('|');
-        Some((named, several))
-    });
-    let (names, several) = names.flatten().unwrap_or_default();
-    if several {
-        // Which ones cannot be told: one of them may run.
-        return vec![format!("/{TERMINAL}")];
+    match ask(move |r| selected(r, w, on_thunar)).flatten() {
+        Some(Selected::Files(texts)) => files::opener_of_any(&texts).into_iter().collect(),
+        Some(Selected::Nothing) => Vec::new(),
+        // One of them may run.
+        Some(Selected::Untold) | None => vec![format!("/{TERMINAL}")],
     }
-    let mut out: Vec<String> = names.iter().filter_map(|n| files::opener_of(n)).collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// Waits for what an action changed to be readable.

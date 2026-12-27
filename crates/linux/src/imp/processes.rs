@@ -1,6 +1,7 @@
 //! Processes, read from /proc: the program of one, and who runs myDive.
 
 use std::fs;
+use std::sync::OnceLock;
 
 use crate::desktop_entry::{is_interpreter, program_name};
 
@@ -54,6 +55,26 @@ const SYSTEM: [&str; 46] = [
     "nemo",
     "dolphin",
 ];
+
+/// The desktops' panels and shells, whose run dialogs are windows of theirs.
+const PANELS: [&str; 10] = [
+    "gnome-shell",
+    "gnome-panel",
+    "cinnamon",
+    "mate-panel",
+    "xfce4-panel",
+    "lxpanel",
+    "lxqt-panel",
+    "plasmashell",
+    "budgie-panel",
+    "tint2",
+];
+
+/// Whether an app, by the name it goes by, is one of those.
+pub fn is_panel(app: &str) -> bool {
+    let name = program_name(app);
+    PANELS.contains(&name.trim_end_matches(".desktop"))
+}
 
 pub fn exe_of(pid: u32) -> Option<String> {
     if let Ok(path) = fs::read_link(format!("/proc/{pid}/exe")) {
@@ -109,6 +130,13 @@ pub fn own_chain() -> Vec<(u32, String)> {
     let mut out = chain(std::process::id());
     out.retain(|(_, exe)| !SYSTEM.contains(&program_name(exe).as_str()));
     out
+}
+
+/// Whether a process is one of those, which do not change during a run.
+pub fn is_own(pid: u32) -> bool {
+    static OWN: OnceLock<Vec<u32>> = OnceLock::new();
+    let own = OWN.get_or_init(|| own_chain().into_iter().map(|(p, _)| p).collect());
+    own.contains(&pid)
 }
 
 /// The program a window goes by when no `.desktop` file is its own: for a script host, the script.
