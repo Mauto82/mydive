@@ -652,6 +652,8 @@ def main() -> None:
     e.add_argument("--agent-bin", help="run each task with this agent binary (the Rust `mydive`) instead "
                    "of the Python loop; same setup, checks and CSV")
     e.add_argument("--repeat", type=int, default=1)
+    e.add_argument("--alone", type=int, metavar="MINUTES",
+                   help="Rust agent only: at the step limit it takes stock and goes on, up to MINUTES per task")
     e.add_argument("--profile", help="a profile (path from spike/) for tasks that name none")
     e.add_argument("--no-profiles", action="store_true",
                    help="run tasks without their profile (the baseline for a profile suite)")

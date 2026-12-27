@@ -107,7 +107,7 @@ async fn serve_here() -> anyhow::Result<()> {
     let platform: Arc<dyn Platform> = Arc::new(Desktop::new().hiding(&settings.hidden_apps));
     let server = mydive_mcp::MydiveServer::new(
         platform,
-        Arc::new(system::DialogConfirmer),
+        Arc::new(system::DialogConfirmer::default()),
         socket::config(&settings),
     )?;
     server.serve_stdio().await

@@ -24,6 +24,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     max_steps: 30,
     more_steps: 10,
     at_limit: "user",
+    alone_minutes: 60,
     confirm: "risky",
     keep_run_logs: false,
     max_edge: 1280,

@@ -123,6 +123,29 @@ impl Decision {
     }
 }
 
+/// Where the work is, by the model's own account, when it works alone (RunOptions alone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Done,
+    Advancing,
+    Stuck,
+}
+
+/// The model taking stock.
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub state: State,
+    /// For the user: what is done and what is missing.
+    pub summary: String,
+    /// For the model itself, when the conversation starts over.
+    pub notes: String,
+    pub model_ms: f64,
+    pub usage: Usage,
+    pub cost_usd: f64,
+    pub retries: u32,
+}
+
 pub trait Provider: Send {
     /// e.g. `ollama:glm-5.4:cloud`; goes into logs and results.
     fn label(&self) -> String;
@@ -143,6 +166,18 @@ pub trait Provider: Send {
     /// The run reached its step limit: show the model the current screen and ask whether the
     /// task is done. Its last planned actions were not run.
     fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision>;
+    /// Working alone: ask where the work is, before the conversation gets too long. Its last
+    /// planned actions were not run. `before` is the summary of the last time.
+    fn progress(&mut self, task: &str, before: Option<&str>, shot: &Shot) -> Result<Progress>;
+    /// Start the conversation over: the rules, the task and the notes of the last
+    /// [`Provider::progress`], without the steps so far. `stuck`: the work was not advancing.
+    fn start_over(
+        &mut self,
+        progress: &Progress,
+        steps: u32,
+        stuck: bool,
+        shot: &Shot,
+    ) -> Result<Decision>;
     /// Where the screenshots are processed, shown to the user (data residency).
     fn data_location(&self) -> Notice;
 }

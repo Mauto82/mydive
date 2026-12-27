@@ -40,7 +40,7 @@ conceptualTests:
       - action: "the user presses Cmd+Shift+Escape (app) or Ctrl+C (CLI)"
         expect: "the run stops before the next action with status stopped"
       - action: "the model sends cmd+q with confirmation on risky combos"
-        expect: "a dialog asks; no answer in 60 s or Deny ends the run with status denied"
+        expect: "a dialog asks; no answer in 60 s or Deny ends the run with status denied; a run that works alone waits for the answer"
 
   - name: "Keys never land on disk"
     steps:

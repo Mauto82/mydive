@@ -120,6 +120,10 @@ struct RunArgs {
     verify: u32,
     #[arg(long, default_value_t = 30)]
     max_steps: u32,
+    /// Work on its own for up to this many minutes: at the step limit the model takes stock and
+    /// goes on from its notes, until it is done, stuck or out of time.
+    #[arg(long, value_name = "MINUTES", value_parser = clap::value_parser!(u64).range(1..=1440))]
+    alone: Option<u64>,
     #[arg(long, value_enum, default_value = "risky")]
     confirm: Confirm,
     #[arg(long, value_enum, default_value = "batch")]
@@ -316,7 +320,9 @@ fn run(a: RunArgs) -> Result<bool> {
     };
     let confirmer: Arc<dyn Confirmer> = match confirm {
         ConfirmMode::None => Arc::new(DenyAll),
-        _ => Arc::new(DialogConfirmer),
+        _ => Arc::new(DialogConfirmer {
+            until_back: a.alone.is_some(),
+        }),
     };
     let opts = ExecutorOptions {
         confirm,
@@ -333,8 +339,13 @@ fn run(a: RunArgs) -> Result<bool> {
         .context("cannot check for other myDive runs")?
         .context(mydive_core::notice::DESKTOP_BUSY.plain())?;
     let mut executor = Executor::new(platform, screen, opts, confirmer, stop)?;
+    #[cfg(target_os = "macos")]
+    let _awake = a.alone.and_then(|_| mydive_macos::KeepAwake::new());
     let run_opts = RunOptions {
         max_steps: a.max_steps,
+        alone: a.alone.map(|m| mydive_core::Alone {
+            max_time: std::time::Duration::from_secs(m * 60),
+        }),
         verify: a.verify,
         log_dir: a.log_dir.clone(),
         instructions: match &a.profile {
@@ -386,6 +397,8 @@ fn run(a: RunArgs) -> Result<bool> {
         Event::Acted { blocked: true, .. } => eprintln!("     blocked by a safety rule"),
         Event::Acted { .. } => {}
         Event::Note { text } => eprintln!("     {text}"),
+        Event::Stock { state, summary } => eprintln!("     stock: {state:?}: {summary}"),
+        Event::Waiting { why } => eprintln!("     {why}"),
         Event::Guide { text, .. } => eprintln!("     guide: {text}"),
     };
     let res = run_task(
@@ -514,7 +527,7 @@ fn mcp(a: McpArgs) -> Result<()> {
     };
     let confirmer: Arc<dyn Confirmer> = match confirm {
         ConfirmMode::None => Arc::new(DenyAll),
-        _ => Arc::new(DialogConfirmer),
+        _ => Arc::new(DialogConfirmer::default()),
     };
     let cfg = Config {
         max_edge: a.max_edge,

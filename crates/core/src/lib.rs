@@ -18,7 +18,9 @@ pub mod screen;
 pub mod ui;
 
 pub use action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
-pub use agent::{AtLimit, Event, Guide, Previous, RunOptions, RunResult, RunStatus, run_task};
+pub use agent::{
+    Alone, AtLimit, Event, Guide, Previous, RunOptions, RunResult, RunStatus, run_task,
+};
 pub use executor::{ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode};
 pub use notice::Notice;
 pub use os::Os;

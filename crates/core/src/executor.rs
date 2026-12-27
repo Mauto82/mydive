@@ -2,10 +2,11 @@
 //! no keystrokes into the app running myDive, no terminals, confirmation for risky combos, and
 //! a stop when the user takes the mouse.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -41,6 +42,12 @@ const REPEAT_SETTLE: Duration = Duration::from_millis(120);
 /// After a yes to a button that was gone by then (a menu closes when myDive's question takes the
 /// keys), the same button pressed again within this time is not asked about twice.
 const GRANT: Duration = Duration::from_secs(120);
+/// Keys would go into the password field. A run waits for the unlock before it gets here
+/// (wait_unlocked); Claude's calls are told.
+const LOCKED: &str = "The screen is locked: nothing was done. Ask the user to unlock it.";
+
+/// Between the looks at a locked screen.
+const LOCK_GAP: Duration = Duration::from_secs(1);
 /// Typing goes in pieces of at most this many characters, with every check repeated before each.
 const TYPE_CHUNK: usize = 48;
 
@@ -150,6 +157,9 @@ pub struct ExecutorOptions {
     pub allow_terminal: bool,
     /// Pause before a screenshot so animations finish.
     pub settle: Duration,
+    /// A yes that comes later than this holds only for the same screen: the user may have used the
+    /// computer before answering.
+    pub late: Duration,
 }
 
 impl Default for ExecutorOptions {
@@ -159,6 +169,7 @@ impl Default for ExecutorOptions {
             takeover: TakeoverMode::Batch,
             allow_terminal: false,
             settle: Duration::from_millis(400),
+            late: Duration::from_secs(90),
         }
     }
 }
@@ -188,6 +199,8 @@ pub struct Executor {
     grace_until: Option<Instant>,
     /// A button the user allowed that was gone after the answer: (app, label, when). See GRANT.
     granted: Option<(Option<String>, String, Instant)>,
+    /// How long the run waited for the user: questions, a locked screen.
+    waited: Duration,
     /// The last action was a click not made because its target had moved.
     held_back: bool,
     stop: Arc<AtomicBool>,
@@ -220,6 +233,7 @@ impl Executor {
             expected,
             grace_until: None,
             granted: None,
+            waited: Duration::ZERO,
             held_back: false,
             stop,
         })
@@ -227,6 +241,44 @@ impl Executor {
 
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// How long the run has waited for the user so far.
+    pub fn waited(&self) -> Duration {
+        self.waited
+    }
+
+    /// Asks through the confirmer, unless the run was stopped meanwhile, and keeps count of the
+    /// time it takes. The time returned goes on while the computer sleeps, which Instant does not.
+    fn asking(&mut self, ask: impl FnOnce(&dyn Confirmer) -> bool) -> (bool, Duration) {
+        if self.stopped() {
+            return (false, Duration::ZERO);
+        }
+        let (t0, asked) = (Instant::now(), SystemTime::now());
+        let yes = ask(&*self.confirmer);
+        let took = t0.elapsed();
+        self.waited += took;
+        (yes, asked.elapsed().unwrap_or_default().max(took))
+    }
+
+    /// While the screen is locked there is nothing to see, and a key would land in the password
+    /// field: waits until the user unlocks it. `true` when it was locked: the screen the model
+    /// planned on is gone.
+    pub fn wait_unlocked(&mut self, on_lock: &mut dyn FnMut()) -> Result<bool, Abort> {
+        if !self.platform.locked() {
+            return Ok(false);
+        }
+        on_lock();
+        let t0 = Instant::now();
+        while self.platform.locked() {
+            if self.stopped() {
+                return Err(Abort::Stopped);
+            }
+            sleep(LOCK_GAP);
+        }
+        self.waited += t0.elapsed();
+        self.after_answer(None);
+        Ok(true)
     }
 
     pub fn settle(&self) {
@@ -277,6 +329,9 @@ impl Executor {
         if self.stopped() {
             return Err(Abort::Stopped);
         }
+        if self.platform.locked() && !pa.action.is_passive() {
+            return Ok(ActionResult::error(&pa.id, LOCKED));
+        }
         self.check_takeover()?;
         if let Err(blocked) = self.guard_host(&pa.action) {
             return Ok(ActionResult::error(&pa.id, blocked));
@@ -297,7 +352,18 @@ impl Executor {
                 None => pa.action.describe(),
             };
             let before = self.keys_owner();
-            let allowed = self.confirmer.confirm(&what);
+            // The user may read it hours later: cmd+q alone does not say what would quit.
+            let to_app = matches!(
+                pa.action,
+                Action::Key { .. } | Action::HoldKey { .. } | Action::Menu { .. }
+            );
+            let app = before
+                .as_deref()
+                .filter(|_| to_app && button.is_none())
+                .and_then(|a| Path::new(a).file_stem()?.to_str());
+            let what = app.map_or(what.clone(), |app| format!("{what} in {app}"));
+            let picture = self.screen.picture();
+            let (allowed, took) = self.asking(|c| c.confirm(&what));
             // The kill switch while the question is up: the run stops, whatever the answer.
             if self.stopped() {
                 return Err(Abort::Stopped);
@@ -326,6 +392,20 @@ impl Executor {
                     self.granted = Some((b.app.clone(), b.label.clone(), Instant::now()));
                     return Ok(ActionResult::error(&pa.id, error));
                 }
+            }
+            // The user may have used the computer before answering: another message may be open, or
+            // another file selected, and the yes was not for that one.
+            let same = || Some(picture?.same(&self.screen.picture()?));
+            if took > self.opts.late && same() != Some(true) {
+                return Ok(ActionResult::error(
+                    &pa.id,
+                    format!(
+                        "Not done: the user allowed {what} after {} minutes, and the screen is no \
+                         longer the one they were asked about. Look at it and, if this is still \
+                         right, do it again: the user is asked about what is there now.",
+                        took.as_secs().div_ceil(60)
+                    ),
+                ));
             }
         }
         if !pa.action.is_passive() {
@@ -387,7 +467,7 @@ impl Executor {
     /// user left in front. The kill switch, or no answer, ends the run as before.
     pub fn resume_after_takeover(&mut self) -> bool {
         let before = self.keys_owner();
-        let yes = self.confirmer.resume();
+        let (yes, _) = self.asking(|c| c.resume());
         if !yes || self.stopped() {
             return false;
         }
@@ -399,7 +479,7 @@ impl Executor {
     /// answer, not a takeover, as after a pause.
     pub fn ask_user(&mut self, question: &Notice) -> bool {
         let before = self.keys_owner();
-        let yes = self.confirmer.ask(question);
+        let (yes, _) = self.asking(|c| c.ask(question));
         if !yes || self.stopped() {
             return false;
         }
@@ -446,6 +526,12 @@ impl Executor {
             if i > 0 {
                 if self.stopped() {
                     return Err(Abort::Stopped);
+                }
+                if self.platform.locked() {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!("{LOCKED} (stopped after {typed} of {total} characters)"),
+                    ));
                 }
                 self.check_takeover()?;
                 if let Err(blocked) = self.guard_host(&Action::Type {

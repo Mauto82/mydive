@@ -327,6 +327,15 @@ impl Screen {
         moved
     }
 
+    /// The screen as it is now, to tell later whether it is still the same.
+    pub fn picture(&self) -> Option<Picture> {
+        let frame = self.frame().ok()?;
+        Some(Picture(without_top_strips(
+            self.platform.os().top_strip,
+            frame,
+        )))
+    }
+
     /// The screen around a logical point, to tell whether a scroll there moved anything. `None`
     /// when the platform cannot capture an area.
     pub fn around(&self, x: f64, y: f64) -> Option<Patch> {
@@ -600,6 +609,19 @@ fn target(img: &RgbImage, p: Point) -> RgbImage {
     let right = (p.x + rx).clamp(0, img.width() as i32) as u32;
     let bottom = (p.y + ry).clamp(0, img.height() as i32) as u32;
     image::imageops::crop_imm(img, left, top, right - left, bottom - top).to_image()
+}
+
+/// The whole screen, for comparing it with itself after a while.
+pub struct Picture(RgbImage);
+
+/// A file selected instead of another in a small Finder window changes about 1%.
+const PICTURE_SHARE: f64 = 0.002;
+
+impl Picture {
+    pub fn same(&self, other: &Picture) -> bool {
+        self.0.dimensions() == other.0.dimensions()
+            && changed_share(&self.0, &other.0) < PICTURE_SHARE
+    }
 }
 
 pub struct Patch(RgbImage);

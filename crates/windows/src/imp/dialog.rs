@@ -15,7 +15,21 @@ use windows::core::{BOOL, HSTRING, w};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 
-pub struct DialogConfirmer;
+#[derive(Default)]
+pub struct DialogConfirmer {
+    /// Waits for an answer as long as it takes, for a run that works alone.
+    pub until_back: bool,
+}
+
+impl DialogConfirmer {
+    fn patience(&self) -> Duration {
+        if self.until_back {
+            Duration::from_secs(30 * 24 * 3600)
+        } else {
+            PATIENCE
+        }
+    }
+}
 
 unsafe extern "system" fn close(hwnd: HWND, _: LPARAM) -> BOOL {
     let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
@@ -53,12 +67,12 @@ impl Confirmer for DialogConfirmer {
     fn confirm(&self, what: &str) -> bool {
         dialog(
             &format!("myDive wants to run:\n\n{what}\n\nOK lets it."),
-            PATIENCE,
+            self.patience(),
         )
     }
 
     fn ask(&self, question: &Notice) -> bool {
-        dialog(&question.text, PATIENCE)
+        dialog(&question.text, self.patience())
     }
 }
 

@@ -12,8 +12,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use mydive_core::agent::STILL_MAX;
@@ -635,6 +635,24 @@ impl MydiveServer {
     }
 }
 
+/// How long a call waits while another client, or the app's own run, uses the desktop. A run that
+/// works alone may wait for the user for hours, and a key planned before that must not land after.
+const TURN_WAIT: Duration = Duration::from_secs(60);
+
+fn take_turn<'a>(turn: &'a Mutex<()>, ct: &CancellationToken) -> Option<MutexGuard<'a, ()>> {
+    let asked = Instant::now();
+    loop {
+        match turn.try_lock() {
+            Ok(t) => return Some(t),
+            Err(TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+            Err(TryLockError::WouldBlock) if ct.is_cancelled() || asked.elapsed() > TURN_WAIT => {
+                return None;
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 impl MydiveServer {
     /// Run `f` on a blocking thread with the desktop to itself. A cancelled request (the user
     /// pressed Esc in the client) stops the executor before its next action.
@@ -662,7 +680,9 @@ impl MydiveServer {
         });
         let keys = self.platform.os().words.stop_keys;
         let out = tokio::task::spawn_blocking(move || {
-            let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(_turn) = take_turn(&turn, &ct) else {
+                return error_result(DESKTOP_BUSY.plain().text);
+            };
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
             // owns before reading the token: a cancel that lands in between is seen by the
             // watcher or by this read.
@@ -1012,6 +1032,8 @@ fn describe(e: &Event) -> String {
         Event::Acted { step, .. } => format!("step {step}: an action failed"),
         Event::Note { text } => text.clone(),
         Event::Guide { text, .. } => format!("guide: {text}"),
+        Event::Stock { summary, .. } => format!("taking stock: {summary}"),
+        Event::Waiting { why } => why.text.clone(),
     }
 }
 

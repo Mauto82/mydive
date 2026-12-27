@@ -17,7 +17,13 @@ async def handle(cr, cw):
     await asyncio.gather(pipe(cr, sw), pipe(sr, cw), return_exceptions=True)
 
 async def main():
-    srv = await asyncio.start_server(handle, *LISTEN)
+    # Another run's proxy may hold the port: wait to take over, or that run's end cuts this one off.
+    while True:
+        try:
+            srv = await asyncio.start_server(handle, *LISTEN)
+            break
+        except OSError:
+            await asyncio.sleep(0.5)
     print("forwarding", LISTEN, "->", TARGET, flush=True)
     async with srv:
         await srv.serve_forever()

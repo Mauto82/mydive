@@ -23,7 +23,9 @@ export interface Settings {
   max_steps: number;
   /** At the step limit: more steps per yes (0 stops there), and who judges first. */
   more_steps: number;
-  at_limit: "user" | "model";
+  at_limit: "user" | "model" | "alone";
+  /** How long a task may go on alone. */
+  alone_minutes: number;
   confirm: "risky" | "all";
   keep_run_logs: boolean;
   max_edge: number;
@@ -95,6 +97,8 @@ export type AgentEvent =
   | { kind: "verify"; round: number; of: number }
   | { kind: "acted"; step: number; ok: boolean; blocked: boolean }
   | { kind: "note"; text: string }
+  | { kind: "stock"; state: "done" | "advancing" | "stuck"; summary: string }
+  | { kind: "waiting"; why: Notice }
   | { kind: "guide"; step: number; text: string; action: string; typed: string | null; at: [number, number] | null };
 
 export interface Finished {

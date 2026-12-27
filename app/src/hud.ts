@@ -473,6 +473,11 @@ onAgentEvent((e) => {
         return show("block", t("run.blocked"));
       }
       return e.ok ? think(t("run.changed"), intent) : think(t("run.failed"), t("run.retry"));
+    case "stock":
+      return think(e.summary, t(e.state === "stuck" ? "run.stuck" : "run.stock"));
+    case "waiting":
+      only(null);
+      return show("pause", said(e.why));
     case "guide": {
       guideStep = e.step;
       guide.classList.remove("moved");

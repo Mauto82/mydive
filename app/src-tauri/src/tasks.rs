@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use mydive_core::executor::{ConfirmMode, Executor, ExecutorOptions, TakeoverMode};
 use mydive_core::prompts::FOLLOWS_MAX;
@@ -188,9 +189,11 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
         takeover: TakeoverMode::Batch,
         ..ExecutorOptions::default()
     };
-    let confirmer = Arc::new(HudConfirmer::new(app));
+    // In guide mode the user does every step: there is nobody to go on without.
+    let alone = !job.guide && settings.at_limit == mydive_store::AtLimit::Alone;
     let stop = state.tasks.stop.clone();
-    let mut executor = Executor::new(platform, screen, opts, confirmer, stop)?;
+    let confirmer = Arc::new(HudConfirmer::for_run(app, stop.clone(), alone));
+    let mut executor = Executor::new(platform, screen, opts, confirmer.clone(), stop)?;
     let run_opts = RunOptions {
         max_steps: settings.max_steps,
         verify: settings.verify,
@@ -198,9 +201,12 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
         instructions: Profiles::app().and_then(|ps| ps.instructions(settings.profile.as_deref())),
         more_steps: settings.more_steps,
         at_limit: match settings.at_limit {
-            mydive_store::AtLimit::User => mydive_core::AtLimit::AskUser,
             mydive_store::AtLimit::Model => mydive_core::AtLimit::ModelJudges,
+            _ => mydive_core::AtLimit::AskUser,
         },
+        alone: alone.then(|| mydive_core::Alone {
+            max_time: Duration::from_secs(60 * u64::from(settings.alone_minutes.max(1))),
+        }),
         guide: job.guide.then(|| {
             let language = match ui_lang(settings.language) {
                 "it" => "Italian",
@@ -211,7 +217,10 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
         previous: std::mem::take(&mut job.previous),
     };
     let guide = job.guide;
-    let mut on_event = |e: Event| show(app, guide, e);
+    let mut on_event = |e: Event| {
+        confirmer.working(!matches!(e, Event::Waiting { .. }));
+        show(app, guide, e);
+    };
     Ok(run_task(
         &job.task,
         job.provider.as_mut(),

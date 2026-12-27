@@ -13,7 +13,7 @@ use crate::action::ActionResult;
 use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::provider::json_protocol::{JsonAgent, Msg, Reply, Role, Transport};
-use crate::provider::{Decision, Provider, Usage, send_retrying};
+use crate::provider::{Decision, Progress, Provider, Usage, send_retrying};
 use crate::screen::Shot;
 
 pub const OPENROUTER: &str = "https://openrouter.ai/api/v1";
@@ -202,6 +202,20 @@ impl Provider for OpenAiProvider {
 
     fn at_limit(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
         self.agent.at_limit(task, shot)
+    }
+
+    fn progress(&mut self, task: &str, before: Option<&str>, shot: &Shot) -> Result<Progress> {
+        self.agent.progress(task, before, shot)
+    }
+
+    fn start_over(
+        &mut self,
+        progress: &Progress,
+        steps: u32,
+        stuck: bool,
+        shot: &Shot,
+    ) -> Result<Decision> {
+        self.agent.start_over(progress, steps, stuck, shot)
     }
 
     fn data_location(&self) -> Notice {
