@@ -2523,7 +2523,37 @@ once is now tried again for a minute; the first call still fails at once.
 - The question said "key cmd+q" and not of which app, which means little hours later. It now says
   so; that came after this run and is not in the pictures.
 
-**Not measured:** Blender, a run of an hour or more, other models, a real Wi-Fi drop.
+**The cat in Blender.** Blender 5.3.0 in a disposable VM (it has Metal there: 51 fps solid, 39 in
+Material Preview), glm-5.4:cloud, 25 steps per stretch, 60 minutes alone. "Draw a cat" was never
+tried as such: every text gives the shapes and where to put them.
+
+| Take | Text | Result |
+|---|---|---|
+| 1 | shapes in words | one sphere; "stuck" at steps 25 and 50, stopped by itself after 362 s |
+| 2 | plus rules about Blender | body, head, one ear at the first stock; ended by us at step 26 |
+| 3 | short steps, every measure given | the whole cat, body still a cube, saved in the wrong folder by step 34; then lost in the outliner; ended by us at step 50 |
+| 4 | as 3, reordered | ended by us at step 11: the host had run out of memory |
+| 5 | same text as 4 | head left at Z 0, first ear begun at step 11; ended by us to fix what follows |
+| 6 | same text as 4, with the fix | the whole cat in 23 steps, 86 s from the first screen to the save dialog; saved as asked by step 29 |
+
+- **The defect.** A step runs at most 5 actions. The rest were dropped and nobody told the model,
+  which took them for done: in take 5 it wrote "a move along Z is in progress" about a head that was
+  still at Z 0. The next results now say how many actions were not run.
+- **How sure that is.** One take each. The log keeps the actions that ran, not the ones dropped, so
+  that the drops caused the failures is read from the model's words, not counted. The held-out suite
+  was not run again; the results text changes only after a reply of more than 5 actions.
+- **The file of take 6**, opened without the app: nine meshes, every place and size as asked.
+- **The colour never came.** The model spent steps 30 to 61 mostly clicking beside the New button,
+  said "stuck" at 50, tried another way and got through, said "stuck" again at 75 and asked after
+  about 6 minutes. We answered Continue once; it went on to about step 100 and was ended by us with one
+  eye black in its words only.
+- **It said orange and the cat was white**, in the notes and in the question to the user. Its stock is
+  what the model believes, not a check of the screen.
+
+**Seen, not fixed.** A minus typed as text does not reach Blender; pressed as a key it does. The keys of
+the numeric keypad have no names. Text typed right after Shift+A was sometimes lost.
+
+**Not measured:** a run of an hour or more, other models, a real Wi-Fi drop.
 
 **What a red team pass found** (read as code, fixed before the commit). A stop pressed while the
 model took stock was followed by a question that waited for ever. A yes given hours later could be

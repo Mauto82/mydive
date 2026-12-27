@@ -12,8 +12,13 @@ tensions:
   - "Action names match Claude's computer-use toolset, so a native computer-use provider maps onto the same Action type; open_app, open_settings, press, set_value and menu are myDive's own, and such a provider would need them as extra tools. They come first in the prompt, which tells the model to prefer them when a Controls list is there: they cannot miss. element is a string in the schema (e101), a number is accepted; a menu path may come as one string with > between titles"
   - "Without the controls list (Shot::by_name false, the CLI's --no-controls) press, set_value and menu are in neither the prompt nor the schema, and a reply that uses one anyway gets unknown action: it is the baseline the list is compared with. Hiding the list alone left menu on offer, and the runs of experiments section 53 called no list used it"
   - "open_settings lists its panes twice, as the schema enum and in the prompt line: a model that only reads the prompt still sees them (70 more tokens per step, experiments section 37)"
+  - "Actions over the limit of a step are left out, and the next results say how many: without it the model took them for done (in Blender a move stayed half made, experiments section 73)"
 
 conceptualTests:
+  - name: "Too many actions"
+    steps:
+      - action: "a reply with 7 actions, then one with 1"
+        expect: "5 run; the next results say the last 2 were NOT executed; the results after that do not"
   - name: "JSON retry"
     steps:
       - action: "the model answers '{bad', then '{bad again', then valid JSON"

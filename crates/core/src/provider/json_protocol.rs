@@ -233,6 +233,8 @@ pub struct JsonAgent<T: Transport> {
     /// Waits before asking again when the connection drops, once the model has answered.
     drops: &'static [Duration],
     answered: bool,
+    /// Actions of the last reply that were over the limit of a step: the next results say so.
+    cut: usize,
 }
 
 /// A minute in all: a Wi-Fi that comes back, a server that restarts. A run of an hour must not end
@@ -261,6 +263,7 @@ impl<T: Transport> JsonAgent<T> {
             next_id: 0,
             drops: DROPS,
             answered: false,
+            cut: 0,
         }
     }
 
@@ -382,7 +385,7 @@ impl<T: Transport> JsonAgent<T> {
     }
 
     pub fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
-        let (text, image) = results_text(results, shot);
+        let (text, image) = results_text(results, std::mem::take(&mut self.cut), shot);
         self.add_user(text, image);
         self.call(0)
     }
@@ -449,6 +452,7 @@ impl<T: Transport> JsonAgent<T> {
         }
         match parse_reply(&reply.content, &mut self.next_id) {
             Ok(mut parsed) => {
+                self.cut = parsed.cut;
                 if !self.by_name {
                     // Not every vendor holds the model to the schema.
                     parsed
@@ -511,9 +515,10 @@ impl<T: Transport> JsonAgent<T> {
 }
 
 /// What the last batch did, and the image to show: the fresh screen, or the last image a
-/// result carries when the batch ended with a screenshot or zoom.
+/// result carries when the batch ended with a screenshot or zoom. `cut` actions were over the limit.
 pub fn results_text<'a>(
     results: &'a [ActionResult],
+    cut: usize,
     shot: Option<&'a Shot>,
 ) -> (String, Option<&'a Shot>) {
     let mut image = shot;
@@ -537,6 +542,11 @@ pub fn results_text<'a>(
             lines.push(format!("- {}: {}", r.id, r.text));
         }
     }
+    if cut > 0 {
+        lines.push(format!(
+            "- NOT executed: the last {cut} of your actions. A step runs at most {MAX_ACTIONS}; send them again if they are still needed."
+        ));
+    }
     (
         format!("Results:\n{}\nCurrent screen:", lines.join("\n")),
         image,
@@ -546,6 +556,8 @@ pub fn results_text<'a>(
 #[derive(Debug)]
 pub struct Parsed {
     pub actions: Vec<PlannedAction>,
+    /// How many actions came after the most a step may run: they are left out.
+    pub cut: usize,
     pub done: bool,
     pub message: String,
 }
@@ -560,7 +572,9 @@ pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Pars
         None => return Err("empty reply".into()),
     };
     let mut actions = Vec::new();
+    let mut cut = 0;
     if let Some(list) = data.get("actions").and_then(Value::as_array) {
+        cut = list.len().saturating_sub(MAX_ACTIONS);
         for raw in list.iter().take(MAX_ACTIONS) {
             *next_id += 1;
             actions.push(PlannedAction {
@@ -583,6 +597,7 @@ pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Pars
     Ok(Parsed {
         done: said_done && actions.is_empty(),
         actions,
+        cut,
         message,
     })
 }
@@ -915,7 +930,27 @@ mod tests {
         let p = parse(&format!(
             r#"{{"observation":"","actions":[{many}],"done":false,"message":""}}"#
         ));
-        assert_eq!(p.actions.len(), MAX_ACTIONS);
+        assert_eq!((p.actions.len(), p.cut), (MAX_ACTIONS, 3));
+    }
+
+    #[test]
+    fn the_model_is_told_which_actions_were_left_out() {
+        let mut agent = JsonAgent::new(Scripted {
+            replies: vec![
+                r#"{"observation":"","actions":[{"name":"wait"},{"name":"wait"},{"name":"wait"},{"name":"wait"},{"name":"wait"},{"name":"key","text":"g"},{"name":"key","text":"z"}],"done":false,"message":""}"#,
+                r#"{"observation":"","actions":[{"name":"wait"}],"done":false,"message":""}"#,
+                GOOD,
+            ],
+            temps: vec![],
+        });
+        let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
+        assert_eq!(d.actions.len(), MAX_ACTIONS);
+        let last = |a: &JsonAgent<Scripted>| a.messages()[a.messages().len() - 2].text.clone();
+        agent.step(&[], Some(&shot())).unwrap();
+        assert!(last(&agent).contains("NOT executed: the last 2 of your actions"));
+        // Said once: the next batch was whole.
+        agent.step(&[], Some(&shot())).unwrap();
+        assert!(!last(&agent).contains("NOT executed"));
     }
 
     /// Replies from a script; records the temperature of each request.
@@ -1128,7 +1163,7 @@ mod tests {
             controls: None,
         };
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];
-        let (text, image) = results_text(&results, None);
+        let (text, image) = results_text(&results, 0, None);
         assert!(text.contains("a2: image attached"));
         assert_eq!(*image.unwrap().data, vec![9]);
     }
