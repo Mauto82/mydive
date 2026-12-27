@@ -3,6 +3,7 @@ purpose: "Key combos, held keys and typed text as synthetic events"
 tensions:
   - "Key combos set every modifier flag on every event; arrows also carry the fn and numeric-pad flags. Posting modifiers as separate events and letting the system merge them lost shift in shift+Down and typed cmd+v as v (spike)"
   - "Typing sends key events carrying the Unicode string, one character at a time: US key codes typed ' for - on an Italian layout, and paste-and-restore of the clipboard raced with the app reading it"
+  - "A typed minus is the keypad's minus key (78, the same on every layout) with the text -, and without the keypad flag: Blender takes digits from the text but the sign from the key code, so -0.3 came in as 0.3 (experiments section 74). Other characters keep code 0"
   - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"
 
 conceptualTests:
@@ -10,6 +11,10 @@ conceptualTests:
     steps:
       - action: "type 'a-b/c' with the Italian keyboard layout active"
         expect: "the document shows a-b/c"
+  - name: "A negative number in Blender"
+    steps:
+      - action: "in the 3D view press g, press y, type '-0.3', press Return"
+        expect: "the object's Y goes down by 0.3"
   - name: "Selection with shift+arrow"
     steps:
       - action: "key shift+Down twice in TextEdit"

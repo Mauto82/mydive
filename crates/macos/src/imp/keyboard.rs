@@ -20,6 +20,8 @@ fn modifier(name: &str) -> Option<(CGKeyCode, CGEventFlags)> {
     MODIFIERS.iter().find(|m| m.0 == name).map(|m| (m.1, m.2))
 }
 
+const KEYPAD_MINUS: CGKeyCode = 78;
+
 /// Virtual key codes (US positions, as the spike's pyautogui used).
 fn key_code(name: &str) -> Option<CGKeyCode> {
     Some(match name {
@@ -105,12 +107,27 @@ fn key_code(name: &str) -> Option<CGKeyCode> {
         "right" => 124,
         "down" => 125,
         "up" => 126,
+        "numpad0" => 82,
+        "numpad1" => 83,
+        "numpad2" => 84,
+        "numpad3" => 85,
+        "numpad4" => 86,
+        "numpad5" => 87,
+        "numpad6" => 88,
+        "numpad7" => 89,
+        "numpad8" => 91,
+        "numpad9" => 92,
+        "numpad_decimal" => 65,
+        "numpad_multiply" => 67,
+        "numpad_add" => 69,
+        "numpad_divide" => 75,
+        "numpad_subtract" => KEYPAD_MINUS,
         _ => return None,
     })
 }
 
-/// Navigation keys carry the fn flag, arrows also the numeric-pad flag, like a real keyboard:
-/// without them shift+Down did not select.
+/// Navigation keys carry the fn flag, arrows and the keypad the numeric-pad flag, like a real
+/// keyboard: without them shift+Down did not select.
 fn key_flags(name: &str) -> CGEventFlags {
     let mut f = CGEventFlags::CGEventFlagNull;
     if [
@@ -120,7 +137,7 @@ fn key_flags(name: &str) -> CGEventFlags {
     {
         f |= CGEventFlags::CGEventFlagSecondaryFn;
     }
-    if ["up", "down", "left", "right"].contains(&name) {
+    if ["up", "down", "left", "right"].contains(&name) || name.starts_with("numpad") {
         f |= CGEventFlags::CGEventFlagNumericPad;
     }
     f
@@ -218,7 +235,9 @@ pub fn hold(keys: &[String], secs: f64) -> Result<()> {
 
 /// Key events carrying the Unicode text: independent of the keyboard layout (US key codes
 /// typed "'" for "-" on an Italian layout) and without the clipboard (paste-and-restore raced
-/// with the app reading it).
+/// with the app reading it). The minus goes on the keypad's key, the one that is a minus on every
+/// layout: Blender reads the digits from the text but the sign from the key, and "-0.3" came in
+/// as 0.3.
 pub fn type_text(text: &str) -> Result<()> {
     for ch in text.chars() {
         let special = match ch {
@@ -226,8 +245,9 @@ pub fn type_text(text: &str) -> Result<()> {
             '\t' => Some(48),
             _ => None,
         };
+        let code = special.unwrap_or(if ch == '-' { KEYPAD_MINUS } else { 0 });
         for down in [true, false] {
-            let ev = CGEvent::new_keyboard_event(source()?, special.unwrap_or(0), down)
+            let ev = CGEvent::new_keyboard_event(source()?, code, down)
                 .map_err(|_| anyhow!("keyboard event"))?;
             ev.set_flags(CGEventFlags::CGEventFlagNull); // no stray modifiers
             if special.is_none() {
@@ -253,7 +273,7 @@ mod tests {
     #[test]
     fn every_key_a_model_can_name_has_a_code() {
         let special = "enter esc tab space backspace delete up down left right home end pageup \
-                       pagedown capslock cmd++ minus plus equal comma period slash";
+                       pagedown capslock numpad_enter cmd++ minus plus equal comma period slash";
         let function = (1..=20).map(|n| format!("f{n}"));
         let plain = "abcdefghijklmnopqrstuvwxyz0123456789=-[]';\\,/.`".chars();
         for combo in special
@@ -261,6 +281,7 @@ mod tests {
             .map(String::from)
             .chain(function)
             .chain(plain.map(String::from))
+            .chain(mydive_core::keys::KEYPAD.map(|k| k.0.to_string()))
         {
             for key in mydive_core::keys::parse_combo(&combo).unwrap() {
                 let code = modifier(&key).map(|m| m.0).or_else(|| key_code(&key));
@@ -280,7 +301,8 @@ mod tests {
         let keys = "a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 = - [ ] \
                     ' ; \\ , / . ` enter esc tab space backspace delete up down left right home end \
                     pageup pagedown capslock command shift option ctrl fn";
-        for k in keys.split_whitespace() {
+        let keypad = mydive_core::keys::KEYPAD.map(|k| k.0);
+        for k in keys.split_whitespace().chain(keypad) {
             let code = modifier(k).map(|m| m.0).or_else(|| key_code(k)).unwrap();
             assert_eq!(
                 seen.insert(code, k),
@@ -303,6 +325,7 @@ mod tests {
         );
         assert_eq!(key_flags("down"), f | n);
         assert_eq!(key_flags("pagedown"), f);
+        assert_eq!(key_flags("numpad1"), n);
         assert_eq!(key_flags("a"), CGEventFlags::CGEventFlagNull);
     }
 
