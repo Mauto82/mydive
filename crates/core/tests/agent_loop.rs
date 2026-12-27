@@ -2371,6 +2371,7 @@ fn a_yes_to_a_deleting_question_needs_a_yes_by_key_and_by_letter() {
         ("space", key_action("space")),
         ("y", key_action("y")),
         ("y", Action::Type { text: "yes".into() }),
+        ("space", Action::Type { text: "a b".into() }),
     ] {
         let fake = Fake {
             key_button: Some((key, yes.clone())),

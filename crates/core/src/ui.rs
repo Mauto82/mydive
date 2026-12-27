@@ -165,7 +165,7 @@ pub fn parse_id(s: &str) -> Option<u32> {
 /// How a button that deletes, sends or pays starts, in the two languages of myDive's interface.
 /// Whole words, compared after [`label_words`]. A list and not a model: it holds whoever drives
 /// the Mac, costs nothing, and only ever adds a question.
-const RISKY_LABELS: [&str; 47] = [
+const RISKY_LABELS: [&str; 62] = [
     // Deletes, or loses unsaved work.
     "delete",
     "erase",
@@ -184,6 +184,22 @@ const RISKY_LABELS: [&str; 47] = [
     "svuota",
     "sposta nel cestino",
     "non salvare",
+    "scarta",
+    "close without saving",
+    "quit without saving",
+    "chiudi senza salvare",
+    "esci senza salvare",
+    // Starts a program the system does not trust, as a Linux file manager asks.
+    "launch anyway",
+    "run anyway",
+    "run in terminal",
+    "execute in terminal",
+    "mark executable",
+    "mark as secure and launch",
+    "allow launching",
+    "avvia comunque",
+    "esegui comunque",
+    "esegui nel terminale",
     // Sends or makes public.
     "send",
     "submit",
