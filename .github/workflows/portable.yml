@@ -30,7 +30,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: Update Rust
         run: rustup update stable --no-self-update
-      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-windows -p mydive-mcp
+      - run: cargo test --locked --no-fail-fast -p mydive-core -p mydive-store -p mydive-macos -p mydive-windows -p mydive-linux -p mydive-mcp
 
   # The Windows adapter on real desktops: the runners' own, thrown away afterwards. The first is
   # Windows Server, the second Windows 11 (on Arm).
@@ -103,6 +103,35 @@ jobs:
         with:
           name: desktop-test-${{ matrix.os }}
           path: desktop-test
+          retention-days: 7
+
+  # The Linux adapter on a desktop in a container, the one of spike/linux.
+  linux-desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROFILE: dev
+    steps:
+      - uses: actions/checkout@v7
+      - name: Drive the desktop
+        run: spike/scripts/linux-desktop.sh test
+      - name: Check the machine
+        if: ${{ !cancelled() }}
+        run: |
+          spike/scripts/linux-desktop.sh start
+          spike/scripts/linux-desktop.sh exec mydive doctor | tee target/linux/doctor.txt
+          ! grep -E "MISSING|NOT granted" target/linux/doctor.txt
+      - name: Fill a form in each browser, through the MCP server
+        if: ${{ !cancelled() }}
+        run: |
+          spike/scripts/linux-desktop.sh mcp Chromium
+          spike/scripts/linux-desktop.sh mcp Firefox
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-test-linux
+          path: target/linux
           retention-days: 7
 
   # The app opens on the same desktops: its windows, and where they take clicks.
