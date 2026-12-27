@@ -12,7 +12,7 @@ use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::os::{Apps, Settings, Shortcuts};
-use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
+use mydive_core::platform::{Display, Platform, UNREADABLE, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Progress, Provider, State, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
@@ -232,8 +232,12 @@ impl Platform for Fake {
         Err(vec![])
     }
     fn opens_at(&self, x: f64, _: f64) -> Option<String> {
-        // A Finder row of a .command, at x 900.
-        (x == 900.0).then(|| "/System/Applications/Utilities/Terminal.app".into())
+        // A Finder row of a .command, at x 900; a file whose name is not told, at x 905.
+        match x {
+            900.0 => Some("/System/Applications/Utilities/Terminal.app".into()),
+            905.0 => Some(UNREADABLE.into()),
+            _ => None,
+        }
     }
     fn button_at(&self, _: f64, _: f64) -> Option<UiTarget> {
         self.button.lock().unwrap().map(textedit_button)
@@ -1818,6 +1822,18 @@ fn every_screenshot_lists_the_controls_and_the_model_acts_on_them_by_number() {
         calls.contains(&"menu Format > Font > Bold".to_string()),
         "{calls:?}"
     );
+}
+
+#[test]
+fn a_file_the_file_manager_does_not_name_is_not_clicked() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let clicked = ex.execute(&PlannedAction {
+        id: "a".into(),
+        action: click_at(724, 400),
+    });
+    let said = clicked.unwrap();
+    assert!(!said.ok && said.text.contains("list view"), "{}", said.text);
+    assert!(!fake.calls().iter().any(|c| c.starts_with("click")));
 }
 
 #[test]

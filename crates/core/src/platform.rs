@@ -18,6 +18,9 @@ pub struct WindowSig {
     pub sheets: u32,
 }
 
+/// What [`Platform::opens_at`] gives for a file shown without telling its name: it may be a program.
+pub const UNREADABLE: &str = "/unreadable";
+
 pub trait Platform: Send + Sync {
     /// The system's shortcuts, apps, settings panes and words.
     fn os(&self) -> &'static Os;

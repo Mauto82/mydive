@@ -14,7 +14,7 @@ use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, trun
 use crate::keys::{MODIFIERS, has, parse_combo};
 use crate::notice::{self, Notice};
 use crate::os::Os;
-use crate::platform::{Platform, UiTarget, WindowSig, bundle_name, without_extension};
+use crate::platform::{Platform, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension};
 use crate::screen::Screen;
 use crate::ui;
 
@@ -630,7 +630,16 @@ impl Executor {
         let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
         // An item that opens in a terminal (Terminal's Dock icon, a .command in Finder): a click
         // launches or selects it, and a file dropped on it opens there.
-        if let Some(app) = self.platform.opens_at(lx, ly).filter(|a| protected(a)) {
+        let opens = self.platform.opens_at(lx, ly);
+        if opens.as_deref() == Some(UNREADABLE) && !self.opts.allow_terminal {
+            return Err(
+                "Blocked: this file manager does not say which file is at that point, and it may \
+                 be a program. Switch it to its list view first (in its View menu), then take a \
+                 screenshot."
+                    .into(),
+            );
+        }
+        if let Some(app) = opens.filter(|a| protected(a)) {
             return Err(format!(
                 "Blocked: the item at that point opens in {}, the app running myDive or a terminal. \
                  Leave it alone and do the task with other apps.",
