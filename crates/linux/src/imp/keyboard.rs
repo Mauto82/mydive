@@ -76,8 +76,21 @@ fn named(key: &str) -> Option<u32> {
         "pageup" => 0xff55,
         "pagedown" => 0xff56,
         "capslock" => 0xffe5,
-        _ => return None,
+        "numpad_decimal" => 0xffae,
+        "numpad_add" => 0xffab,
+        "numpad_subtract" => 0xffad,
+        "numpad_multiply" => 0xffaa,
+        "numpad_divide" => 0xffaf,
+        _ => {
+            let digit: u32 = key.strip_prefix("numpad")?.parse().ok()?;
+            return (digit < 10).then_some(0xffb0 + digit);
+        }
     })
+}
+
+/// The numeric keypad's signs and digits.
+fn on_keypad(symbol: u32) -> bool {
+    (0xffaa..=0xffb9).contains(&symbol)
 }
 
 /// The number of a character: itself in Latin-1, else past a million.
@@ -274,14 +287,19 @@ fn keys_of(keys: &[String]) -> Result<Vec<u8>> {
         let Some(symbol) = named(key).or(one.map(keysym_of)) else {
             bail!("no such key on Linux: {key:?}");
         };
-        if let Some((code, shift)) = map.find(symbol) {
+        // The keypad's digits are digits only with Num Lock on, and Shift turns that around: a
+        // spare key has them always.
+        let found = map
+            .find(symbol)
+            .filter(|(_, shift)| !(*shift && on_keypad(symbol)));
+        if let Some((code, shift)) = found {
             if shift && let Some((s, _)) = map.find(SHIFT) {
                 add(s);
             }
             add(code);
             continue;
         }
-        // A Latin letter while another alphabet is in use, or a sign behind AltGr.
+        // Also a Latin letter while another alphabet is in use, or a sign behind AltGr.
         match give(&mut map, &[symbol])?.first() {
             Some((_, code)) => add(*code),
             None => bail!("the keyboard layout has no key for {key:?}"),
@@ -477,6 +495,17 @@ mod tests {
             it.assign(&[0x40, 0x5b]),
             [(0x40, 43, true), (0x5b, 44, true)]
         );
+    }
+
+    #[test]
+    fn the_keypad_has_its_keys() {
+        for (key, _) in mydive_core::keys::KEYPAD {
+            assert!(named(key).is_some_and(on_keypad), "{key}");
+        }
+        assert_eq!(named("numpad7"), Some(0xffb7));
+        for wrong in ["numpad", "numpad10", "numpad_"] {
+            assert_eq!(named(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

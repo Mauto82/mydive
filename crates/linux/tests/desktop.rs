@@ -17,6 +17,7 @@ use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction
 use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
 };
+use mydive_core::keys::KEYPAD;
 use mydive_core::platform::{Platform, bundle_name};
 use mydive_core::ui::{Control, Elsewhere};
 use mydive_core::{Screen, os::Os};
@@ -353,6 +354,28 @@ fn b_what_is_typed_arrives() {
 }
 
 /// Every character of a long text, several times: how fast is still safe.
+#[test]
+#[ignore = "takes over the desktop"]
+fn b_the_keypad_types_what_it_says() {
+    close_apps();
+    let mut d = Desk::new();
+    d.open("Mousepad");
+    let all: String = KEYPAD.iter().map(|(_, c)| *c).collect();
+    // Num Lock off, then on, or the other way round.
+    for _ in 0..2 {
+        for (name, _) in KEYPAD {
+            d.key(name);
+        }
+        assert_eq!(d.document(), all);
+        d.key("Delete");
+        let lock = Command::new("xdotool").args(["key", "Num_Lock"]).status();
+        assert!(lock.unwrap().success());
+    }
+    d.key("numpad_enter");
+    assert_eq!(d.document(), "\n");
+    close_apps();
+}
+
 #[test]
 #[ignore = "takes over the desktop"]
 fn b_a_long_text_loses_nothing() {
