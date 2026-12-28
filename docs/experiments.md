@@ -2550,8 +2550,8 @@ tried as such: every text gives the shapes and where to put them.
 - **It said orange and the cat was white**, in the notes and in the question to the user. Its stock is
   what the model believes, not a check of the screen.
 
-**Seen, not fixed.** A minus typed as text does not reach Blender; pressed as a key it does. The keys of
-the numeric keypad have no names. Text typed right after Shift+A was sometimes lost.
+**Also seen.** A minus typed as text did not reach Blender, and the keys of the numeric keypad had no
+names: both fixed in section 74. Text typed right after Shift+A was sometimes lost: not looked into.
 
 **Not measured:** a run of an hour or more, other models, a real Wi-Fi drop.
 
@@ -2561,6 +2561,31 @@ spent on another message's Send: it now holds only if the screen is still the on
 about. Saying done now and then stretched the time without end. Claude's calls did not look at the
 lock screen. Words on a page could close the quotes around the notes. A call from Claude waited for
 hours behind a question, then ran.
+
+## 74. The minus and the numeric keypad (2026-12-27)
+
+**Question.** In Blender "-0.3" typed as text moved an object by 0.3, and numpad_1 was an unknown key
+(section 73). Can both work without changing how text is typed elsewhere?
+
+**What was changed.** Typed characters travel as text on key code 0. Blender takes digits from the text
+but the sign from the key, so the minus now goes on the keypad's minus key, the same on every layout.
+The keypad's keys have names (numpad_1, numpad1, KP_1 and num1 are one key); its Enter is Return, so
+the guards that look out for Return see it. The prompts are unchanged.
+
+**Blender 5.3.0 in a disposable VM**, typed after g and y, the cube's place read from Blender itself:
+
+| Text | Before | Now |
+|---|---|---|
+| -0.3 | 0.3 | -0.3 |
+| 0.3 | 0.3 | 0.3 |
+| -1.25 | 1.25 | -1.25 |
+
+- numpad_1, 3 and 7 gave the front, right and top views, 5 switched the perspective, 0 the camera.
+- **Elsewhere**, with the US and the Italian layout: a line with minus, slash, accents and symbols came
+  out right in TextEdit (which made its first letter a capital) and in a Safari text field; a negative
+  number went into a Safari number field; Blender moved by -0.3 on both.
+- One try each. On Windows text is typed with the characters' own keys already, so only the names of
+  the keypad are new there; CI compiles them, nobody pressed them.
 
 ## 75. The command line on a Linux desktop, X11 (2026-12-28)
 
@@ -2582,6 +2607,7 @@ silicon Mac under OrbStack. No real screen, no graphics card, no desktop such as
 | Check | Result |
 |---|---|
 | Accents, €, ＠ # { }, Cyrillic, Japanese, an emoji, typed in an editor and copied back | identical with the us, it, us+it and de layouts, and with caps lock on |
+| The fifteen keys of the numeric keypad by name (section 74), and its Enter | each types its sign, with Num Lock on and off |
 | A long text (3,648 characters, 4 times 912) | no character wrong, 6.7 ms each; 8.3 to 9.1 ms with many signs |
 | Stop pressed after 1.0 s of a long text | stopped at 1.16 to 1.30 s |
 | App in front after `open_app` | Mousepad 0.9 to 1.0 s, Chromium 1.1 to 2.3 s, Firefox 1.5 to 3.1 s |
@@ -2644,7 +2670,7 @@ The held-out suite has not been run on Linux.
   seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
 - **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
 
-The last run: 22 of 22 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
+The last run: 23 of 23 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
 and the core's 115 other tests on Linux.
 
 **What a red team pass found** (an agent that read the code and tried it in the container; all fixed
