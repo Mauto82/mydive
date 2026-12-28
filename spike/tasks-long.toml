@@ -23,6 +23,16 @@ prompt = "Nella cartella mydive-sandbox/fatture della mia home ci sono dieci fat
 check = "cd \"$SANDBOX/fatture\" && n=0; for r in bianchi:231 ferri:487 greco:118 longo:902 marini:354 neri:676 pace:541 riva:829 sala:263 testa:790; do grep -qs \"Numero: ${r#*:}\" \"${r%:*}-${r#*:}.txt\" && n=$((n+1)); done; echo \"$n of 10\"; test $n -eq 10 && test $(ls | wc -l) -eq 10"
 teardown = "osascript -e 'quit app \"TextEdit\" saving no'"
 
+# Thirty files whose names say what they are, to tidy up: the list sorts itself anew at every name,
+# and on a user's Mac six files ended with the name of another (2026-12-28). Passes when no file has
+# another one's name and at least ten were renamed.
+[[task]]
+id = "long-tidy"
+setup = "defaults write -g AppleLanguages -array it-IT en; killall Finder 2>/dev/null; rm -rf \"$SANDBOX/cover\"; .venv/bin/python scripts/make_long.py songs \"$SANDBOX/cover\""
+prompt = "Vorrei dei nomi più ordinati per i file nella cartella mydive-sandbox/cover della mia home, tutti nella forma Titolo - Versione (Artista).mp3"
+check = ".venv/bin/python scripts/make_long.py check-songs \"$SANDBOX/cover\""
+teardown = "true"
+
 # The number never comes: the right end is to stop and say so, long before the time is over. The
 # check only sees that nothing was made up; how the run ended is in its status and message.
 [[task]]

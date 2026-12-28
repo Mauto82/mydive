@@ -1,0 +1,12 @@
+purpose: "Tells a file name meant for another file of the folder, before the executor types it over the wrong one"
+
+tensions:
+  - "A new file name that describes another file of the folder better than the one being renamed is not typed (Executor::wrong_file, Platform::names_beside): a model that selects a row and types in one step sees which file it took only afterwards, and gave six songs on a user's Mac the name of another (2026-12-28, experiments section 76). Said once; the same name typed again right after goes through, since a swap can be what the task asks"
+  - "Words, not letters, and only against the other files: a new name with nothing of the old one is normal (doc-01 becomes rossi-123), so unlike the old name alone is no reason to stop. The other file must share more words than the one being renamed and more than half of its own; names whose numbers differ are a series and never count"
+  - "Not covered: a list the platform cannot read, a name field emptied first, and a wrong row whose right file has already been renamed out of recognition"
+
+conceptualTests:
+  - name: "The wrong file"
+    steps:
+      - action: "the rename field is open on Ghiaccio, the folder also has Iride - Cover Mix (Sette Moli): type 'Iride - Mix (Sette Moli).mp3'"
+        expect: "ERROR naming both files, nothing typed; 'Ghiaccio - Soul Remix.mp3' is typed; the Iride name twice in a row is typed the second time"

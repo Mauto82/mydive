@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, truncate};
 use crate::keys::{MODIFIERS, has, parse_combo};
+use crate::names::meant_for;
 use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::platform::{Platform, UiTarget, WindowSig, bundle_name, without_extension};
@@ -203,6 +204,9 @@ pub struct Executor {
     waited: Duration,
     /// The last action was a click not made because its target had moved.
     held_back: bool,
+    /// A name not given because it fits another file better: (the file, the name). See
+    /// [`Executor::wrong_file`].
+    doubted: Option<(String, String)>,
     stop: Arc<AtomicBool>,
 }
 
@@ -235,8 +239,13 @@ impl Executor {
             granted: None,
             waited: Duration::ZERO,
             held_back: false,
+            doubted: None,
             stop,
         })
+    }
+
+    pub(crate) fn stop_flag(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
     }
 
     pub fn stopped(&self) -> bool {
@@ -414,6 +423,11 @@ impl Executor {
         if let Action::Type { text } = &pa.action {
             return self.type_checked(&pa.id, text, button);
         }
+        if let Action::SetValue { text, .. } = &pa.action
+            && let Some(why) = self.wrong_file(text)
+        {
+            return Ok(ActionResult::error(&pa.id, why));
+        }
         // Asked before the click: the menu is gone after it.
         let on_menu_item = match &pa.action {
             Action::Click { at: Some(p), .. } => {
@@ -506,6 +520,9 @@ impl Executor {
                 ),
             ));
         }
+        if let Some(why) = self.wrong_file(text) {
+            return Ok(ActionResult::error(id, why));
+        }
         // File Explorer adds the extension it hides: "new.txt" typed there becomes "new.txt.txt",
         // and nothing on the screen says so.
         let hidden = self.without_hidden_extension(text);
@@ -588,6 +605,32 @@ impl Executor {
             ));
         }
         Ok(ActionResult::ok(id))
+    }
+
+    /// Why this name is not typed: the file being renamed is not the one it describes. Said once;
+    /// the same name for the same file then goes through, since only the task can tell.
+    fn wrong_file(&mut self, text: &str) -> Option<String> {
+        let said = self.doubted.take();
+        let new = text.trim_end_matches('\n');
+        if new.is_empty() || new.contains('\n') {
+            return None;
+        }
+        let others = self.platform.names_beside();
+        if others.is_empty() {
+            return None;
+        }
+        let (old, _) = self.platform.focused_text()?;
+        let other = meant_for(&old, new, &others)?;
+        let doubt = Some((old.clone(), new.to_string()));
+        if said == doubt {
+            return None;
+        }
+        self.doubted = doubt;
+        Some(format!(
+            "Not typed: the file being renamed is {old:?}, and this name looks meant for \
+             {other:?}. Its name field is still open: type the right name for {old:?}, or press \
+             escape and select the other file. If this name is right for {old:?}, type it again."
+        ))
     }
 
     /// A file name to type where its extension is hidden and added again, without the extension.

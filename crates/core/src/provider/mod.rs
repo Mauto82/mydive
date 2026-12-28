@@ -10,7 +10,11 @@
 //! Both speak the protocol in [`json_protocol`]; a provider with a native computer-use tool
 //! (Claude) maps that tool's actions onto the same [`crate::Action`] type.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Serialize;
@@ -31,6 +35,77 @@ const TRANSIENT: [u16; 5] = [429, 500, 502, 503, 529];
 /// Waits before the 2nd, 3rd and 4th try; a Retry-After of up to a minute is followed instead.
 const RETRY_WAITS: [u64; 3] = [2, 6, 15];
 
+thread_local! {
+    /// The kill switch of the run on this thread: see [`stoppable`].
+    static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with every request made in it, on this thread, given up as soon as `stop` is set: a
+/// model once wrote for 150 seconds, and Stop waited for it (2026-12-28).
+pub(crate) fn stoppable<R>(stop: Arc<AtomicBool>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Arc<AtomicBool>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STOP.set(self.0.take());
+        }
+    }
+    let _restore = Restore(STOP.replace(Some(stop)));
+    f()
+}
+
+const STOP_EVERY: Duration = Duration::from_millis(100);
+
+fn check_stop() -> Result<()> {
+    let stopped = STOP.with_borrow(|s| s.as_ref().is_some_and(|s| s.load(Ordering::Relaxed)));
+    anyhow::ensure!(!stopped, "stopped while waiting for the model");
+    Ok(())
+}
+
+/// A wait that ends with an error when the run is stopped.
+pub(crate) fn pause(wait: Duration) -> Result<()> {
+    let end = Instant::now() + wait;
+    loop {
+        check_stop()?;
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(STOP_EVERY));
+    }
+}
+
+type Answer = (reqwest::StatusCode, Option<u64>, String);
+
+/// One request, on a thread of its own: a blocking read cannot be interrupted, so after a stop it
+/// is left to end by itself and its answer is dropped.
+fn send_once(req: reqwest::blocking::RequestBuilder, url: &str) -> Result<Answer> {
+    use anyhow::Context;
+    let (tx, rx) = mpsc::channel();
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let answer = || -> Result<Answer> {
+            let resp = req.send().with_context(|| format!("cannot reach {url}"))?;
+            let status = resp.status();
+            let after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|s| *s <= 60);
+            Ok((status, after, resp.text()?))
+        };
+        let _ = tx.send(answer());
+    });
+    loop {
+        check_stop()?;
+        match rx.recv_timeout(STOP_EVERY) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 /// Sends `req`, again after a pause when the vendor is busy, and returns the last status and body.
 pub(crate) fn send_retrying(
     req: reqwest::blocking::RequestBuilder,
@@ -40,20 +115,10 @@ pub(crate) fn send_retrying(
     let mut waits = RETRY_WAITS.iter();
     loop {
         let attempt = req.try_clone().context("request cannot be repeated")?;
-        let resp = attempt
-            .send()
-            .with_context(|| format!("cannot reach {url}"))?;
-        let status = resp.status();
-        let after = resp
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .filter(|s| *s <= 60);
-        let text = resp.text()?;
+        let (status, after, text) = send_once(attempt, url)?;
         match waits.next() {
             Some(wait) if TRANSIENT.contains(&status.as_u16()) => {
-                std::thread::sleep(std::time::Duration::from_secs(after.unwrap_or(*wait)));
+                pause(Duration::from_secs(after.unwrap_or(*wait)))?;
             }
             _ => return Ok((status, text)),
         }
@@ -219,5 +284,27 @@ mod tests {
         ]);
         let (status, _) = send_retrying(http.post(&url).body("{}"), &url).unwrap();
         assert_eq!(status.as_u16(), 401);
+    }
+
+    #[test]
+    fn a_stop_does_not_wait_for_the_answer() {
+        // Accepts and never answers, like a model that keeps writing.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", listener.local_addr().unwrap());
+        let stop = Arc::new(AtomicBool::new(false));
+        let pressed = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            pressed.store(true, Ordering::Relaxed);
+        });
+        let t0 = Instant::now();
+        let http = reqwest::blocking::Client::new();
+        let answer = stoppable(stop.clone(), || {
+            send_retrying(http.post(&url).body("{}"), &url)
+        });
+        assert!(answer.is_err() && t0.elapsed() < Duration::from_secs(3));
+        assert!(stoppable(stop, || pause(Duration::from_secs(60))).is_err());
+        // Only for that run: the next one on this thread is not stopped.
+        assert!(pause(Duration::ZERO).is_ok());
     }
 }

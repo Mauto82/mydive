@@ -225,6 +225,10 @@ impl Platform for MacPlatform {
         elements::focused_text()
     }
 
+    fn names_beside(&self) -> Vec<String> {
+        elements::names_beside().unwrap_or_default()
+    }
+
     fn clipboard_change_count(&self) -> Option<i64> {
         clipboard::change_count()
     }
