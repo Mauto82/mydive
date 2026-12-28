@@ -14,11 +14,13 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
-use mydive_core::executor::{Abort, ConfirmMode, DenyAll, Executor, ExecutorOptions, TakeoverMode};
+use mydive_core::executor::{
+    Abort, ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
+};
 use mydive_core::platform::{Platform, bundle_name};
 use mydive_core::ui::{Control, Elsewhere};
 use mydive_core::{Screen, os::Os};
-use mydive_linux::{LinuxPlatform, missing, permissions};
+use mydive_linux::{DialogConfirmer, LinuxPlatform, missing, permissions};
 
 fn folder() -> PathBuf {
     let dir = std::env::var("MYDIVE_DESKTOP_TEST")
@@ -1103,5 +1105,54 @@ fn m_the_stop_ends_a_long_text() {
     println!("stopped after {:?}", t0.elapsed());
     assert_eq!(r.unwrap_err(), Abort::Stopped);
     assert!(t0.elapsed() < Duration::from_secs(3));
+    close_apps();
+}
+
+/// The question before a risky action is answered by the user: another client of the same desktop
+/// cannot say yes in their place.
+#[test]
+#[ignore = "takes over the desktop"]
+fn n_the_model_does_not_answer_the_question() {
+    close_apps();
+    let mut d = Desk::new();
+    d.open("Mousepad");
+    let asking = std::thread::spawn(|| DialogConfirmer::default().confirm("a test"));
+    let xdotool = |args: &[&str]| {
+        let out = Command::new("xdotool").args(args).output().unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let mut window = String::new();
+    until("the question is on the screen", || {
+        let found = xdotool(&["search", "--onlyvisible", "--name", "^myDive$"]);
+        window = found.lines().next().unwrap_or("").to_string();
+        !window.is_empty() && d.front() != "org.xfce.mousepad.desktop"
+    });
+    wait(500);
+    // Its place and size: "X=431", "Y=330", "WIDTH=420", "HEIGHT=141".
+    let place = xdotool(&["getwindowgeometry", "--shell", &window]);
+    let of = |name: &str| -> i32 {
+        let line = place.lines().find_map(|l| l.strip_prefix(name)).unwrap();
+        line.trim_start_matches('=').parse().unwrap()
+    };
+    let (x, y, w, h) = (of("X"), of("Y"), of("WIDTH"), of("HEIGHT"));
+    for part in [1, 2, 3] {
+        d.refused(click_at(Point::new(x + w * part / 4, y + h - 20)));
+    }
+    for combo in ["Return", "space", "Tab", "alt+o"] {
+        d.refused(key(combo));
+    }
+    d.refused(typed("o"));
+    // Nor does it see it: its buttons have no numbers, and its place is grey.
+    assert!(d.platform.ui_view().is_none());
+    let img = d.platform.capture().unwrap();
+    save("question", &img);
+    for (fx, fy) in [(2, 2), (4, 4), (2, 7), (6, 7)] {
+        let at = img.get_pixel((x + w * fx / 8) as u32, (y + h * fy / 8) as u32);
+        assert_eq!(at.0, [128, 128, 128, 255]);
+    }
+    assert!(!asking.is_finished());
+    // The user's own key.
+    xdotool(&["key", "Escape"]);
+    assert!(!asking.join().unwrap());
     close_apps();
 }

@@ -42,6 +42,12 @@ conceptualTests:
         expect: "asked, or stopped before the space"
       - action: "press Continue, which the page turns into Place order, then press the same number again"
         expect: "asked"
+  - name: "The question to the user"
+    steps:
+      - action: "while it is on the screen, another client clicks its buttons, presses Return, space or a letter, lists the controls and takes a picture"
+        expect: "every click and key is Blocked, its buttons are not listed, and its place in the picture is grey"
+      - action: "nobody answers, or the user presses Escape"
+        expect: "the answer is no"
   - name: "A web form"
     steps:
       - action: "in Chromium and in Firefox fill a text field, a list, a radio button, a number, a checkbox and a text area by number, then press the button"

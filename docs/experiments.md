@@ -2644,7 +2644,7 @@ The held-out suite has not been run on Linux.
   seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
 - **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
 
-The last run: 21 of 21 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
+The last run: 22 of 22 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
 and the core's 115 other tests on Linux.
 
 **What a red team pass found** (an agent that read the code and tried it in the container; all fixed
@@ -2661,6 +2661,11 @@ list says its kind, now read); a value with a line break pressed Return; a tab a
 text pressed the button after the field, on every system; a page could turn Continue into Place order
 after the list was read; shift+space and alt+letter pressed buttons that space alone asked about; the
 desktops' run dialogs took commands.
+
+One more came from checking the rules of the Mac one by one: the question to the user could not be
+clicked or typed into, but a second client on the same desktop saw it in the picture and its OK in the
+list of controls. It is now kept out of both. The prompts and the reply schema of the Mac and of Windows
+are the same byte for byte as before this work (16,658 and 16,755 bytes).
 
 **What Linux cannot tell** (not refused, written in the README too): which app a panel's button starts;
 a terminal drawn by an app itself; the buttons of an app without accessibility or that has stopped

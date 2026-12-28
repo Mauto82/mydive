@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use mydive_core::platform::bundle_name;
 
 use super::apps;
+use crate::os::MYDIVE;
 
 #[derive(Default)]
 pub struct KeptOut {
@@ -43,7 +44,10 @@ impl KeptOut {
         self.hosts.get_or_init(apps::own_hosts)
     }
 
+    /// Also the question to the user, a window of zenity's: another client on the same desktop has
+    /// no business with it.
     pub fn covers(&self, app: &str) -> bool {
-        self.hidden.contains(&bundle_name(app)) || self.hosts().iter().any(|h| h == app)
+        let name = bundle_name(app);
+        name == MYDIVE || self.hidden.contains(&name) || self.hosts().iter().any(|h| h == app)
     }
 }
