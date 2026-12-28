@@ -33,11 +33,12 @@ fn key_event(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// The keys of the block between the letters and the numbers: without this mark the arrows are
-/// the number pad's, and shift+arrow types nothing or a digit.
+/// The keys of the block between the letters and the numbers, and the number pad's slash: without
+/// this mark the arrows are the number pad's, and shift+arrow types nothing or a digit.
 fn extended(vk: VIRTUAL_KEY) -> bool {
     [
         VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_DELETE, VK_LWIN,
+        VK_DIVIDE,
     ]
     .contains(&vk)
 }
@@ -78,6 +79,21 @@ fn named(key: &str) -> Option<VIRTUAL_KEY> {
         "pageup" => VK_PRIOR,
         "pagedown" => VK_NEXT,
         "capslock" => VK_CAPITAL,
+        "numpad0" => VK_NUMPAD0,
+        "numpad1" => VK_NUMPAD1,
+        "numpad2" => VK_NUMPAD2,
+        "numpad3" => VK_NUMPAD3,
+        "numpad4" => VK_NUMPAD4,
+        "numpad5" => VK_NUMPAD5,
+        "numpad6" => VK_NUMPAD6,
+        "numpad7" => VK_NUMPAD7,
+        "numpad8" => VK_NUMPAD8,
+        "numpad9" => VK_NUMPAD9,
+        "numpad_decimal" => VK_DECIMAL,
+        "numpad_multiply" => VK_MULTIPLY,
+        "numpad_add" => VK_ADD,
+        "numpad_divide" => VK_DIVIDE,
+        "numpad_subtract" => VK_SUBTRACT,
         _ => return None,
     })
 }
@@ -248,6 +264,13 @@ mod tests {
 
     use super::*;
     use crate::imp::{apps, clipboard, window_list};
+
+    #[test]
+    fn the_keypad_has_its_keys() {
+        for (key, _) in mydive_core::keys::KEYPAD {
+            assert!(named(key).is_some(), "{key}");
+        }
+    }
 
     fn keys(k: &[&str]) {
         let k: Vec<String> = k.iter().map(|s| s.to_string()).collect();

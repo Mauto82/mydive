@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, truncate};
-use crate::keys::{MODIFIERS, has, parse_combo};
+use crate::keys::{MODIFIERS, as_typed, has, parse_combo};
 use crate::names::meant_for;
 use crate::notice::{self, Notice};
 use crate::os::Os;
@@ -771,9 +771,9 @@ impl Executor {
                 };
                 self.platform.button_at(x, y)
             }
-            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
-                self.platform.key_button(&parse_combo(combo).ok()?)
-            }
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => self
+                .platform
+                .key_button(&as_typed(&parse_combo(combo).ok()?)),
             Action::Type { text } if text.contains('\n') => self.platform.default_button(),
             // The first character: what the others would meet is not there yet.
             Action::Type { text } => {
@@ -816,7 +816,7 @@ impl Executor {
             ConfirmMode::Risky => match a {
                 Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
                     parse_combo(combo)
-                        .map(|k| self.os().keys.is_risky(&k))
+                        .map(|k| self.os().keys.is_risky(&as_typed(&k)))
                         .unwrap_or(true)
                         || button.is_some()
                 }
