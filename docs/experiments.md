@@ -2295,7 +2295,7 @@ each system):
   | **Own keys, 15 ms, Shift held as long (now)** | 0 of 74 (2 of 24 while a terminal window was stealing the keys) | 0 |
 
   It costs 1.8 s for 107 characters instead of 0.6. One "@" was still lost in about 8,000
-  characters.
+  characters. A second loss, on the ARM runner: "a ote from the orb" (2026-12-29, the app's test).
 - An app opened with the Start menu open stayed behind it, on Windows Server too.
 - In the new Notepad the items of an open menu were not listed, and alt+n chose "Don't save"
   without a question. Both fixed: 7 ways of choosing it, 7 questions.
