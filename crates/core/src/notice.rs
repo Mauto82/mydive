@@ -138,6 +138,7 @@ notices! {
         "myDive paused because you moved the mouse.\n\nLet it continue using the mouse and keyboard?";
     /// The user said no to `what`, one action.
     DENIED = "denied", "the user did not allow: {what}";
+    DENIED_SCRIPTS = "denied_scripts", "the user did not allow scripts in {app}";
     /// Asked once per task, before the first code goes into an app that runs it.
     SCRIPTS = "scripts",
         "For this task myDive wants to write and run scripts in {app}.\n\nA script can do whatever you can on this computer: read and delete files, use the network. myDive does not check it.\n\nAllow scripts until this task ends?";

@@ -2503,6 +2503,17 @@ fn pressing(combo: &str) -> Action {
 }
 
 #[test]
+fn a_no_to_scripts_ends_the_run_in_words_the_app_translates() {
+    let (_, mut ex, _) = in_blender(ConfirmMode::Risky, false);
+    let (res, _) = run(vec![decide(vec![typing(SCRIPT)], false, "")], &mut ex, 0);
+    assert_eq!(res.status, RunStatus::Denied);
+    let notice = res.notice.unwrap();
+    assert_eq!(notice.code, Some("denied_scripts"));
+    assert_eq!(notice.args["app"], "Blender");
+    assert_eq!(res.message, "the user did not allow scripts in Blender");
+}
+
+#[test]
 fn scripts_are_asked_about_once_per_task() {
     let (f, mut ex, asked) = in_blender(ConfirmMode::Risky, true);
     // Work by hand asks nothing.
@@ -2549,11 +2560,7 @@ fn every_way_of_putting_code_in_asks_and_a_no_does_nothing() {
         let (f, mut ex, asked) = in_blender(ConfirmMode::Risky, false);
         *f.clipboard.lock().unwrap() = (Some("import os"), 7);
         let r = act(&mut ex, a.clone());
-        assert_eq!(
-            r.unwrap_err(),
-            Abort::Denied("scripts in Blender".into()),
-            "{a:?}"
-        );
+        assert_eq!(r.unwrap_err(), Abort::DeniedScripts("Blender"), "{a:?}");
         assert_eq!(asked.what.lock().unwrap().len(), 1, "{a:?}");
         let calls = f.calls.lock().unwrap().join("|");
         assert!(

@@ -8,4 +8,6 @@ mydive_core::notices! {
     /// The user said no to `what`, one action.
     RESUME_DENIED = "resume_denied",
         "myDive stopped because you said no to: {what}.\n\nLet it continue using the mouse and keyboard?";
+    RESUME_DENIED_SCRIPTS = "resume_denied_scripts",
+        "myDive stopped because you did not allow scripts in {app}.\n\nLet it continue using the mouse and keyboard?";
 }
