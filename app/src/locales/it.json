@@ -50,6 +50,7 @@
   "run.retry": "provo in un altro modo",
   "run.stock": "faccio il punto e vado avanti",
   "run.stuck": "sono bloccato: provo un'altra strada",
+  "run.waiting": "aspetto la risposta da {s} s",
   "run.stopping": "mi fermo dopo l'azione in corso",
   "confirm.text": "myDive vuole eseguire",
   "confirm.allow": "Consenti",

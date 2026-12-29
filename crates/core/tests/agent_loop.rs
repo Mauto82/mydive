@@ -63,6 +63,8 @@ struct Fake {
     runs: Option<&'static str>,
     /// The extension a rename field leaves out.
     hidden_extension: Option<&'static str>,
+    /// The file being renamed and the others in its folder.
+    renaming: Option<(&'static str, &'static [&'static str])>,
     /// Another system than macOS.
     os: Option<&'static Os>,
     /// How many more times the screen is found locked, from the first call that runs on.
@@ -139,6 +141,13 @@ impl Platform for Fake {
     fn drag(&self, from: (f64, f64), to: (f64, f64), _: &[String]) -> Result<()> {
         self.log(format!("drag {from:?} {to:?}"));
         Ok(())
+    }
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        self.renaming.map(|(name, _)| (name.into(), (0, 0)))
+    }
+    fn names_beside(&self) -> Vec<String> {
+        let others = self.renaming.map_or(&[][..], |(_, others)| others);
+        others.iter().map(|n| n.to_string()).collect()
     }
     fn hidden_extension(&self) -> Option<String> {
         self.hidden_extension.map(String::from)
@@ -2419,4 +2428,40 @@ fn a_hidden_extension_is_not_typed_twice() {
     ] {
         assert_eq!(typed(hidden, text).0, [format!("type {text}")]);
     }
+}
+
+#[test]
+fn a_name_meant_for_another_file_is_not_typed() {
+    let fake = || Fake {
+        renaming: Some((
+            "Ghiaccio - Lume (Soul Remix).mp3",
+            &["Iride - Cover Mix (Sette Moli).mp3", "Lume - Fiordo.mp3"],
+        )),
+        controls: vec![(101, TEXTEDIT, "Name", (300.0, 200.0))],
+        ..Fake::default()
+    };
+    let iride = "Iride - Mix (Sette Moli).mp3";
+    let (f, mut ex, _) = asking(fake(), ConfirmMode::None, true);
+    let mut typed = |text: &str| act(&mut ex, Action::Type { text: text.into() }).unwrap();
+    let r = typed(iride);
+    assert!(!r.ok && r.text.contains("Ghiaccio") && r.text.contains("Iride - Cover Mix"));
+    assert!(f.calls().is_empty());
+    assert!(typed("Ghiaccio - Soul Remix (Lume).mp3").ok);
+    // Another name came between, so it is doubted again; typed twice in a row, it is meant.
+    assert!(!typed(iride).ok);
+    assert!(typed(iride).ok);
+    assert_eq!(f.calls().len(), 2);
+
+    // Written into the field as a value, it is the same name.
+    let front = fake();
+    *front.front.lock().unwrap() = Some(TEXTEDIT.into());
+    let (f, mut ex) = with_controls(front, ConfirmMode::None, false);
+    ex.screen.capture().unwrap();
+    let set = Action::SetValue {
+        element: 101,
+        text: iride.into(),
+    };
+    let r = act(&mut ex, set).unwrap();
+    assert!(r.text.contains("Not typed"), "{}", r.text);
+    assert!(f.calls().iter().all(|c| !c.contains("Iride")));
 }

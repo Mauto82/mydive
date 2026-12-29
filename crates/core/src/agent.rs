@@ -16,7 +16,7 @@ use crate::action::{Action, ActionResult, PlannedAction, Point};
 use crate::executor::{Abort, Executor};
 use crate::notice::{self, Notice};
 use crate::prompts::{alone_task, follow_up_task, guide_task};
-use crate::provider::{Decision, Progress, Provider, State, Stop, Usage};
+use crate::provider::{Decision, Progress, Provider, State, Stop, Usage, stoppable};
 use crate::screen::{Shot, Waited};
 
 /// The longest wait for the screen to stop moving before the model looks at it (after the
@@ -256,8 +256,13 @@ pub fn run_task(
         data_location: provider.data_location().text,
     });
     let t0 = Instant::now();
-    if let Err(end) = run_loop(task, provider, executor, opts, on_event, &mut res, &mut log) {
+    let ended = stoppable(executor.stop_flag(), || {
+        run_loop(task, provider, executor, opts, on_event, &mut res, &mut log)
+    });
+    if let Err(end) = ended {
         let (status, why) = match end {
+            // A stop gives up the request under way, which comes back as an error.
+            End::Error(_) if executor.stopped() => (RunStatus::Stopped, notice::STOPPED.plain()),
             End::Abort(Abort::Takeover(m)) => (RunStatus::Takeover, Notice::raw(m)),
             End::Abort(Abort::Denied(what)) => {
                 (RunStatus::Denied, notice::DENIED.with(&[("what", &what)]))

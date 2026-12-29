@@ -136,6 +136,11 @@ pub trait Platform: Send + Sync {
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         None
     }
+    /// The other files in the same list, when the focused field is a file's name being changed
+    /// (Finder, File Explorer); empty anywhere else.
+    fn names_beside(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The extension left out of the file name in the focused field: what is typed there gets it
     /// added (File Explorer, when it hides the extensions).
     fn hidden_extension(&self) -> Option<String> {

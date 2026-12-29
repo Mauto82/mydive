@@ -211,6 +211,10 @@ impl Platform for WindowsPlatform {
         elements::focused_text()
     }
 
+    fn names_beside(&self) -> Vec<String> {
+        shell_items::names_beside().unwrap_or_default()
+    }
+
     fn hidden_extension(&self) -> Option<String> {
         shell_items::hidden_extension()
     }

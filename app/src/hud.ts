@@ -186,6 +186,23 @@ function think(text: string, sub = "") {
   $("cloud-sub").textContent = sub;
   only(cloud);
   show("think", sub ? `${text} (${sub})` : text);
+  window.clearInterval(waiting);
+  if (running) countWait();
+}
+
+/** The model is answering: past a few seconds the cloud counts them, so a slow answer does not look
+ * like a hang. */
+const WAIT_SHOWN_S = 5;
+let waiting: number | undefined;
+function countWait() {
+  const start = Date.now();
+  waiting = window.setInterval(() => {
+    if (cloud.hidden || !running) return window.clearInterval(waiting);
+    const s = Math.floor((Date.now() - start) / 1000);
+    if (s < WAIT_SHOWN_S) return;
+    // Alone: the line has no room for both.
+    $("cloud-sub").textContent = t("run.waiting", { s });
+  }, 1000);
 }
 
 /** The final word, or an error; it stays until clicked. `sub` says more, in small type. */
