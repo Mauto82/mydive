@@ -1,6 +1,7 @@
 //! Windows as the core sees it ([`Os`]): data only, so it builds on every system.
 
 use mydive_core::os::{Apps, Os, Settings, Shortcuts, Words};
+use mydive_core::scripts::ScriptApp;
 
 use crate::panes;
 
@@ -99,6 +100,14 @@ a click. Typing a whole date into one part does not work.",
         ],
         mydive: "mydive-app.exe",
         calculator: "calculatorapp.exe",
+        // No note: a script typed key by key gets Blender's own indents on top, and there is no
+        // way to paste here yet.
+        scripts: &[ScriptApp {
+            name: "Blender",
+            starts: "blender",
+            runs: &[&["option", "p"], &["f3"]],
+            note: None,
+        }],
     },
     settings: Settings {
         app: "Settings",

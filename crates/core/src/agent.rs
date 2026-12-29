@@ -664,6 +664,7 @@ impl OnItsOwn {
             shot = look(ex, res, on_event)?;
         }
         self.said_done = p.state == State::Done;
+        ex.forgotten();
         let stuck = p.state == State::Stuck;
         let decision = provider.start_over(&p, step - 1, stuck, &shot)?;
         self.before = Some(p.summary);

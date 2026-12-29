@@ -47,6 +47,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 
 - **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
 - **Confirmation for risky actions.** It asks before quit, force quit or move to Trash, and before a button that deletes, sends or pays (by its name, in English and Italian).
+- **Scripts only with your yes.** In Blender myDive draws by writing and running Python scripts. A script can do whatever you can on the Mac, and myDive does not check what it does, so it asks first, once per task. It recognises code before it goes into Blender, but it cannot tell when a script that was already in the file you opened is run.
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.
 - **Screen text is data.** Text it reads on screen is never treated as instructions.
 
@@ -216,7 +217,7 @@ xfconf-query -c thunar -p /default-view -n -t string -s ThunarDetailsView
 The same safety rules apply:
 
 - **Guards:** no clicks or keystrokes into the client app, a terminal or a script runner. A Dock icon or a file counts as the app it opens, so no click on Terminal's icon, no file dropped on it, and no double click on a `.command` in Finder.
-- **Risky shortcuts and buttons:** a dialog on that machine asks before them.
+- **Risky shortcuts and buttons, scripts in Blender:** a dialog on that machine asks before them. A yes for scripts lasts until 10 minutes pass without an action.
 - **Mouse takeover:** moving the mouse between two actions stops the agent, and the server stays paused until you allow it to go on. A no to that question, or to a risky action, is final until you restart the server.
 
 Known limits:

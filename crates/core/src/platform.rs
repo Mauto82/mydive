@@ -44,6 +44,12 @@ pub trait Platform: Send + Sync {
     fn key_hold(&self, keys: &[String], secs: f64) -> Result<()>;
     /// Type text independently of the keyboard layout and without using the clipboard.
     fn type_text(&self, text: &str) -> Result<()>;
+    /// Puts a script in at one go through the clipboard, which then gets back what it held; false
+    /// where there is no way to. Code editors indent each new line themselves, so a script typed
+    /// key by key comes out with twice the spaces and does not run.
+    fn paste_script(&self, _text: &str) -> Result<bool> {
+        Ok(false)
+    }
 
     /// The displays, in global logical points (origin at the main display's top-left corner, y
     /// down). The default is the main display alone.

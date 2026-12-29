@@ -116,7 +116,7 @@ export interface ConfirmRequest {
   id: number;
   /** "action": allow or deny `what`; "resume": go on after the user took the mouse;
    *  "go_on": `what` asks whether to go on (the step limit, a pause in a Claude run);
-   *  "question": `what` is the whole question (a program asking to use the Mac). */
+   *  "question": `what` is the whole question (a program asking to use the Mac, scripts in Blender). */
   kind: "action" | "resume" | "go_on" | "question";
   what: Notice;
 }

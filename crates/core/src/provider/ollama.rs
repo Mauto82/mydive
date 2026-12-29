@@ -21,6 +21,8 @@ pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
 /// The longest answer. Of 11,265 answers the longest had 2,743 tokens; without a limit one went on
 /// for 150 seconds and more than 20,000 (2026-12-28, experiments section 76).
 const MAX_TOKENS: u32 = 4096;
+/// Where a script can be written: with one an answer took up to 7,400 tokens (section 77).
+const SCRIPT_TOKENS: u32 = 8192;
 /// The last time a cut off answer is asked again.
 const LONG_TOKENS: u32 = 16384;
 
@@ -58,7 +60,8 @@ impl OllamaConfig {
 pub struct OllamaTransport {
     cfg: OllamaConfig,
     http: reqwest::blocking::Client,
-    max_tokens: u32,
+    long: bool,
+    script: bool,
 }
 
 impl OllamaTransport {
@@ -69,14 +72,29 @@ impl OllamaTransport {
         Ok(Self {
             cfg,
             http,
-            max_tokens: MAX_TOKENS,
+            long: false,
+            script: false,
         })
+    }
+}
+
+impl OllamaTransport {
+    fn max_tokens(&self) -> u32 {
+        match (self.long, self.script) {
+            (true, _) => LONG_TOKENS,
+            (_, true) => SCRIPT_TOKENS,
+            _ => MAX_TOKENS,
+        }
     }
 }
 
 impl Transport for OllamaTransport {
     fn allow_long(&mut self, long: bool) {
-        self.max_tokens = if long { LONG_TOKENS } else { MAX_TOKENS };
+        self.long = long;
+    }
+
+    fn expect_script(&mut self, yes: bool) {
+        self.script = yes;
     }
 
     fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply> {
@@ -105,7 +123,7 @@ impl Transport for OllamaTransport {
             "options": {
                 "temperature": temperature,
                 "num_ctx": self.cfg.num_ctx,
-                "num_predict": self.max_tokens,
+                "num_predict": self.max_tokens(),
             },
         });
         let url = format!("{}/api/chat", self.cfg.host.trim_end_matches('/'));
@@ -231,5 +249,18 @@ mod tests {
         ] {
             assert!(!at(host).at_ollama_com(), "{host}");
         }
+    }
+
+    #[test]
+    fn an_answer_has_more_room_only_where_a_script_can_be_written() {
+        let mut t = OllamaTransport::new(OllamaConfig::new("glm-5.4")).unwrap();
+        assert_eq!(t.max_tokens(), 4096);
+        t.expect_script(true);
+        assert_eq!(t.max_tokens(), 8192);
+        t.allow_long(true);
+        assert_eq!(t.max_tokens(), 16384);
+        t.allow_long(false);
+        t.expect_script(false);
+        assert_eq!(t.max_tokens(), 4096);
     }
 }

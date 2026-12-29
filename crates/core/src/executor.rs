@@ -17,6 +17,9 @@ use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::platform::{Platform, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension};
 use crate::screen::Screen;
+use crate::scripts::{
+    MAX_SCRIPT_CHARS, ScriptApp, is_code, pastes, script_app, typed_by, types_code,
+};
 use crate::ui;
 
 pub const MAX_WAIT_S: f64 = 10.0;
@@ -207,6 +210,18 @@ pub struct Executor {
     /// A name not given because it fits another file better: (the file, the name). See
     /// [`Executor::wrong_file`].
     doubted: Option<(String, String)>,
+    /// The app this task may run scripts in, once the user said yes.
+    scripts_allowed: Option<&'static str>,
+    /// A client drives the desktop itself: its yes for scripts ends after a pause (new_task).
+    client: bool,
+    /// Code was typed during this task, wherever: saved to a file it can be opened in Blender.
+    code_written: bool,
+    /// What was typed in an app that runs scripts, since code can come in bits.
+    typed_there: String,
+    /// The model read how to work with scripts in this app (ScriptApp::note).
+    scripts_told: bool,
+    /// The clipboard's count when the task began: a later one was copied during it.
+    clipboard_at_start: Option<i64>,
     stop: Arc<AtomicBool>,
 }
 
@@ -228,6 +243,7 @@ impl Executor {
             hosts.push(mydive.into());
         }
         let expected = platform.mouse_position()?;
+        let clipboard_at_start = platform.clipboard_change_count();
         Ok(Self {
             platform,
             screen,
@@ -240,12 +256,43 @@ impl Executor {
             waited: Duration::ZERO,
             held_back: false,
             doubted: None,
+            scripts_allowed: None,
+            client: false,
+            code_written: false,
+            typed_there: String::new(),
+            scripts_told: false,
+            clipboard_at_start,
             stop,
         })
     }
 
     pub(crate) fn stop_flag(&self) -> Arc<AtomicBool> {
         self.stop.clone()
+    }
+
+    /// For a client that drives the desktop itself, over many tasks.
+    pub fn for_client(mut self) -> Self {
+        self.client = true;
+        self
+    }
+
+    /// Another task begins with the same executor: the yes for scripts was for the last one. The
+    /// code written or copied meanwhile is still around.
+    pub fn new_task(&mut self) {
+        self.scripts_allowed = None;
+        self.scripts_told = false;
+    }
+
+    /// This one works for a client that `other` works for too: code it left behind counts here.
+    pub fn after(mut self, other: &Self) -> Self {
+        self.clipboard_at_start = other.clipboard_at_start;
+        self.code_written = other.code_written;
+        self
+    }
+
+    /// The model starts over from its notes and no longer has what it was told.
+    pub fn forgotten(&mut self) {
+        self.scripts_told = false;
     }
 
     pub fn stopped(&self) -> bool {
@@ -335,6 +382,16 @@ impl Executor {
     /// Run one action. A failed action comes back as an `ActionResult` the model can read;
     /// `Err` ends the run.
     pub fn execute(&mut self, pa: &PlannedAction) -> Result<ActionResult, Abort> {
+        // It presses Return as well, and every check below looks for a newline.
+        if let Action::Type { text } = &pa.action
+            && text.contains('\r')
+        {
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            return self.execute(&PlannedAction {
+                id: pa.id.clone(),
+                action: Action::Type { text },
+            });
+        }
         if self.stopped() {
             return Err(Abort::Stopped);
         }
@@ -354,6 +411,180 @@ impl Executor {
             self.held_back = true;
             return Ok(ActionResult::error(&pa.id, MOVED));
         }
+        if let Some(app) = self.unasked_code(&pa.action)
+            && let Some(not_done) = self.ask_for_scripts(pa, app)?
+        {
+            return Ok(not_done);
+        }
+        self.keep_track_of_code(&pa.action);
+        let mut res = self.execute_allowed(pa)?;
+        if res.ok
+            && !self.scripts_told
+            && let Some(note) = self.script_app_in_front().and_then(|a| a.note)
+        {
+            res.text.push_str(note);
+            self.scripts_told = true;
+        }
+        Ok(res)
+    }
+
+    /// The app the user must allow scripts in before this action, if there is one.
+    fn unasked_code(&self, a: &Action) -> Option<&'static ScriptApp> {
+        if self.opts.confirm != ConfirmMode::Risky {
+            return None;
+        }
+        self.puts_code_in(a)
+            .filter(|app| self.scripts_allowed != Some(app.name))
+    }
+
+    /// The app that would run the code this action puts in or runs, if it does either. Its
+    /// controls cannot be read, so once there is code around (written or copied during the task)
+    /// any click or Return there may paste it, open it or run it.
+    fn puts_code_in(&self, a: &Action) -> Option<&'static ScriptApp> {
+        let around = || self.code_written || self.copied_code();
+        match a {
+            Action::Type { text } => {
+                let app = self.script_app_in_front()?;
+                let all = || is_code(&format!("{}{text}", self.typed_there));
+                (is_code(text) || all() || text.contains('\n') && around()).then_some(app)
+            }
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                let app = self.script_app_in_front()?;
+                let keys = as_typed(&parse_combo(combo).ok()?);
+                let runs = app.runs.iter().any(|r| r.iter().all(|k| has(&keys, k)));
+                let typed =
+                    typed_by(&keys).is_some_and(|k| is_code(&format!("{}{k}", self.typed_there)));
+                let code = runs
+                    || typed
+                    || types_code(&keys)
+                    || pastes(&keys) && self.code_on_clipboard()
+                    || has(&keys, "enter") && around();
+                code.then_some(app)
+            }
+            Action::Click { at, .. } => self.script_app_at(*at).filter(|_| around()),
+            Action::Drag { from, to } => self
+                .script_app_at(Some(*from))
+                .or_else(|| self.script_app_at(Some(*to)))
+                .filter(|_| around()),
+            Action::Press { element } | Action::SetValue { element, .. } => {
+                let app = self.platform.ui_target(*element)?.app?;
+                let code = matches!(a, Action::SetValue { text, .. } if is_code(text));
+                script_app(self.os().apps.scripts, &app).filter(|_| code || around())
+            }
+            Action::Menu { .. } => self.script_app_in_front().filter(|_| around()),
+            _ => None,
+        }
+    }
+
+    fn script_app_at(&self, at: Option<crate::Point>) -> Option<&'static ScriptApp> {
+        let (x, y) = match at {
+            Some(p) => self.screen.to_logical(p),
+            None => self.platform.mouse_position().ok()?,
+        };
+        match self.platform.app_at(x, y) {
+            Some(path) => script_app(self.os().apps.scripts, &path),
+            None => self.script_app_in_front(),
+        }
+    }
+
+    /// Copied since the run began: the user's own clipboard says nothing about what a click does.
+    fn copied_code(&self) -> bool {
+        self.platform.clipboard_change_count() != self.clipboard_at_start
+            && self.code_on_clipboard()
+    }
+
+    fn keep_track_of_code(&mut self, a: &Action) {
+        if self.os().apps.scripts.is_empty() {
+            return;
+        }
+        let there = self.script_app_in_front().is_some();
+        match a {
+            Action::Type { text } | Action::SetValue { text, .. } => {
+                self.code_written |= is_code(text);
+                if there {
+                    self.typed_there.push_str(&text.replace('\n', " "));
+                }
+            }
+            Action::Key { combo, .. } if there => {
+                if let Ok(keys) = parse_combo(combo)
+                    && let Some(k) = typed_by(&keys).or(has(&keys, "enter").then_some(" "))
+                {
+                    self.typed_there.push_str(k);
+                }
+            }
+            _ => {}
+        }
+        // The start of a word is enough to find it whole with what comes next.
+        let extra = self.typed_there.chars().count().saturating_sub(200);
+        self.typed_there = self.typed_there.chars().skip(extra).collect();
+    }
+
+    fn script_app_in_front(&self) -> Option<&'static ScriptApp> {
+        let scripts = self.os().apps.scripts;
+        if scripts.is_empty() {
+            return None;
+        }
+        [self.platform.active_app(), self.platform.front_app()]
+            .into_iter()
+            .flatten()
+            .find_map(|path| script_app(scripts, &path))
+    }
+
+    fn code_on_clipboard(&self) -> bool {
+        self.platform.clipboard_text().is_ok_and(|t| is_code(&t))
+    }
+
+    /// Asks once per task. Some: the action is not done, and why.
+    fn ask_for_scripts(
+        &mut self,
+        pa: &PlannedAction,
+        app: &'static ScriptApp,
+    ) -> Result<Option<ActionResult>, Abort> {
+        let before = self.keys_owner();
+        let mouse = self.expected;
+        let picture = self.screen.picture();
+        let kind = match self.client {
+            true => notice::SCRIPTS_CLIENT,
+            false => notice::SCRIPTS,
+        };
+        let question = kind.with(&[("app", &app.name)]);
+        let (allowed, took) = self.asking(|c| c.ask(&question));
+        if self.stopped() {
+            return Err(Abort::Stopped);
+        }
+        if !allowed {
+            return Err(Abort::Denied(format!("scripts in {}", app.name)));
+        }
+        self.scripts_allowed = Some(app.name);
+        self.after_answer(before);
+        if self.stopped() {
+            return Err(Abort::Stopped);
+        }
+        // Blender gives the keys to the area under the pointer, which went to the answer.
+        if self.platform.mouse_move(mouse.0, mouse.1).is_ok() {
+            self.expected = mouse;
+        }
+        if let Err(blocked) = self.guard_host(&pa.action) {
+            return Ok(Some(ActionResult::error(&pa.id, blocked)));
+        }
+        let same = || Some(picture?.same(&self.screen.picture()?));
+        // A click goes to a place, and the answer may have changed what is there.
+        let must_be_same = took > self.opts.late || matches!(pa.action, Action::Click { .. });
+        Ok((must_be_same && same() != Some(true)).then(|| {
+            ActionResult::error(
+                &pa.id,
+                format!(
+                    "Not done: the user allowed scripts in {}, but the screen is no longer the \
+                     one they were asked about. Look at it and go on from there: they are not \
+                     asked again.",
+                    app.name
+                ),
+            )
+        }))
+    }
+
+    /// The rest of [`Executor::execute`], once scripts are settled.
+    fn execute_allowed(&mut self, pa: &PlannedAction) -> Result<ActionResult, Abort> {
         let button = self.risky_button(&pa.action);
         if self.needs_confirmation(&pa.action, button.as_ref()) {
             let what = match &button {
@@ -512,6 +743,19 @@ impl Executor {
         mut allowed: Option<UiTarget>,
     ) -> Result<ActionResult, Abort> {
         let total = text.chars().count();
+        // An app that runs code can come to the front once the text has begun (cmd+tab just before).
+        let code = is_code(text);
+        // Several lines there are a script.
+        if total <= MAX_SCRIPT_CHARS
+            && text.trim_end_matches('\n').contains('\n')
+            && self.script_app_in_front().is_some()
+        {
+            match self.platform.paste_script(text) {
+                Ok(true) => return Ok(ActionResult::ok(id)),
+                Ok(false) => {}
+                Err(e) => return Ok(ActionResult::error(id, format!("{e:#}"))),
+            }
+        }
         if total > MAX_TYPE_CHARS {
             return Ok(ActionResult::error(
                 id,
@@ -557,6 +801,20 @@ impl Executor {
                     return Ok(ActionResult::error(
                         id,
                         format!("{blocked} (stopped after {typed} of {total} characters)"),
+                    ));
+                }
+                if code
+                    && let Some(app) = self.unasked_code(&Action::Type {
+                        text: text.to_string(),
+                    })
+                {
+                    return Ok(ActionResult::error(
+                        id,
+                        format!(
+                            "Stopped after {typed} of {total} characters: {} came to the front. \
+                             Take a screenshot before typing there.",
+                            app.name
+                        ),
                     ));
                 }
                 // A dialog the Return before opened: nobody was asked about its button.
@@ -1275,7 +1533,8 @@ impl Executor {
                 self.await_window(base, Duration::from_secs(2)),
             ));
         }
-        if (shortcuts.switches_desktop)(&keys) {
+        // Until then the app in front is still the one left behind.
+        if (shortcuts.switches_desktop)(&keys) || shortcuts.switches_app(&keys) {
             sleep(DESKTOP_SETTLE);
         }
         Ok(ActionResult::ok(id))

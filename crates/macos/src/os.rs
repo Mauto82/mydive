@@ -2,6 +2,7 @@
 //! run on it everywhere.
 
 use mydive_core::os::{Apps, Os, Settings, Shortcuts, Words};
+use mydive_core::scripts::ScriptApp;
 
 pub static MACOS: Os = Os {
     name: "macOS",
@@ -76,6 +77,13 @@ a click. Typing a whole date into one part does not work.",
         ],
         mydive: "mydive.app",
         calculator: "calculator.app",
+        scripts: &[ScriptApp {
+            name: "Blender",
+            starts: "blender",
+            // F3 finds any command by name, Run Script and Paste too.
+            runs: &[&["option", "p"], &["f3"]],
+            note: Some(BLENDER),
+        }],
     },
     settings: Settings {
         app: "System Settings",
@@ -130,6 +138,36 @@ a click. Typing a whole date into one part does not work.",
     // starts, and the clock turns over.
     top_strip: 30.0,
 };
+
+/// Built by hand with the mouse, "a nice orange cat" was still a cube after 30 steps; with one
+/// script it came out 4 times of 4 (2026-12-29, experiments section 77).
+const BLENDER: &str = "\
+\nNote: Blender runs Python scripts. To make or draw something in it, design it yourself and make it \
+with one script instead of building it by hand with the mouse; for a small change to what is there, \
+use Blender as usual.\n\
+Make it good, not minimal: before writing, think of what makes the subject recognisable (its \
+silhouette, its typical parts and markings, small details) and put all of that in the script, 150 to \
+250 lines, with helper functions. Rounded, smooth shapes that touch each other where the subject is \
+soft; tapered curves for thin parts; rich, saturated colours. A cube made with size=1 takes its full \
+dimensions as scale, not half of them.\n\
+Open the Scripting workspace (the last tab at the top). Then, all in one answer: click in the text \
+editor (the empty area in the middle), press option+n for a new text, type the complete script in one \
+type action, run it with option+p and wait 3 seconds. A new text is empty and looks as if nothing had \
+happened: do not stop to check it. If the scene is \
+Blender's start-up one (a cube, a light, a camera) the script starts by removing every object; if it \
+holds the user's own work, leave that as it is and remove only what your earlier version made. It ends \
+with a floor, lights, a camera with the default lens aimed at the middle of the subject's bounding box \
+(floor left out, after view_layer.update()) with to_track_quat('-Z', 'Y') from a distance of 5 times \
+half the box's diagonal, the scene's view transform set to Standard, every 3D view of every workspace \
+set to look through the camera with material colours, and bpy.context.window.workspace set to the \
+Layout workspace, so that the result is on screen. The script only builds the scene: it does not touch \
+files, the network or other programs unless the task asks for it.\n\
+Then look at the result closely (zoom): parts that float, do not touch what they belong to, or are the \
+wrong size are mistakes to correct. If something is wrong or could clearly be better, go back to \
+the Scripting workspace, click in the script, select all, type an improved complete script in its \
+place and run it again: at least one improved version, three at most. Judge the picture only: what the \
+script set (camera, view transform, materials) is set, and needs no checking in Blender's panels. Stop \
+at the Layout workspace with the finished work on screen.";
 
 /// The shortcuts for desktops and Mission Control: ctrl+arrow, ctrl+1…9.
 fn switches_desktop(keys: &[String]) -> bool {

@@ -25,6 +25,7 @@ use image::{DynamicImage, ImageEncoder, RgbImage};
 use crate::action::Point;
 use crate::os::Os;
 use crate::platform::{Display, Platform};
+use crate::scripts::script_app;
 
 /// Which displays the model sees: all of them as arranged, or only the main one (the one with
 /// the menu bar, the only one before). The same with a single display.
@@ -106,6 +107,8 @@ pub struct Shot {
     /// The front app's controls as the model reads them ([`crate::ui::render`]), read right after
     /// the image so their numbers and positions match it. Only the latest one is worth sending.
     pub controls: Option<String>,
+    /// An app that runs scripts is in front: the next answer may carry one.
+    pub scripts: bool,
 }
 
 impl std::fmt::Debug for Shot {
@@ -304,7 +307,14 @@ impl Screen {
             note,
             by_name: self.controls,
             controls,
+            scripts: self.scripts_in_front(),
         })
+    }
+
+    fn scripts_in_front(&self) -> bool {
+        let apps = self.platform.os().apps.scripts;
+        let front = || self.platform.front_app();
+        !apps.is_empty() && front().is_some_and(|a| script_app(apps, &a).is_some())
     }
 
     /// An action ran: the last screenshot no longer says what the screen should look like.
@@ -418,6 +428,7 @@ impl Screen {
             note: None,
             by_name: self.controls,
             controls: None,
+            scripts: self.scripts_in_front(),
         })
     }
 }

@@ -1,6 +1,7 @@
 //! Linux as the core sees it ([`Os`]): data only, so it builds on every system.
 
 use mydive_core::os::{Apps, Os, Settings, Shortcuts, Words};
+use mydive_core::scripts::ScriptApp;
 
 /// The name given to a program that runs what is typed into it and is in no list here: its
 /// `.desktop` file says it is a terminal, or that it runs in one.
@@ -60,6 +61,8 @@ arrow or a click.",
         terminals: &TERMINALS,
         mydive: MYDIVE,
         calculator: "org.gnome.calculator.desktop",
+        // From a distribution, a snap or its own site; from Flathub.
+        scripts: &[blender("blender"), blender("org.blender.")],
     },
     settings: Settings {
         // As many as there are desktops, none of them everywhere.
@@ -73,6 +76,17 @@ arrow or a click.",
     // A panel with a clock can be on any side.
     top_strip: 0.0,
 };
+
+/// No note, as on Windows: a script typed key by key gets Blender's own indents on top, and there is
+/// no way to paste one here yet.
+const fn blender(starts: &'static str) -> ScriptApp {
+    ScriptApp {
+        name: "Blender",
+        starts,
+        runs: &[&["option", "p"], &["f3"]],
+        note: None,
+    }
+}
 
 /// Programs that run what is typed into them or what is opened with them: terminals, shells,
 /// script hosts, and the launchers that take a command line. A deny list, so it cannot be
@@ -160,6 +174,7 @@ mod tests {
     use super::*;
     use mydive_core::keys::parse_combo;
     use mydive_core::provider::json_protocol::system_prompt;
+    use mydive_core::scripts::script_app;
 
     fn p(s: &str) -> Vec<String> {
         parse_combo(s).unwrap()
@@ -202,6 +217,23 @@ mod tests {
             assert!(!prompt.contains(word), "{word}");
         }
         assert!(prompt.contains("the user's real Linux desktop"));
+    }
+
+    #[test]
+    fn blender_is_known_wherever_it_comes_from() {
+        let known = |app: &str| script_app(LINUX.apps.scripts, app).map(|a| a.name);
+        for app in [
+            "/usr/share/applications/blender.desktop",
+            "/var/lib/snapd/desktop/applications/blender_blender.desktop",
+            "/var/lib/flatpak/exports/share/applications/org.blender.Blender.desktop",
+            "/opt/blender-5.3.0-linux-x64/blender",
+        ] {
+            assert_eq!(known(app), Some("Blender"), "{app}");
+        }
+        assert_eq!(
+            known("/usr/share/applications/org.xfce.mousepad.desktop"),
+            None
+        );
     }
 
     #[test]

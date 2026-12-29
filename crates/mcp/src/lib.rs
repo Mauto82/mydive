@@ -88,6 +88,10 @@ struct Desktop {
     last_action: Option<Instant>,
 }
 
+/// A client does not say where a task ends: after this long without an action the next one counts
+/// as another task, and a yes for scripts given in the last one is over.
+const NEXT_TASK: Duration = Duration::from_secs(10 * 60);
+
 #[derive(Clone)]
 pub struct MydiveServer {
     platform: Arc<dyn Platform>,
@@ -316,7 +320,8 @@ impl MydiveServer {
             cfg.executor.clone(),
             confirmer.clone(),
             stop.clone(),
-        )?;
+        )?
+        .for_client();
         let mut tool_router = Self::tool_router();
         if cfg.delegate.is_none() {
             tool_router.remove_route("do_task");
@@ -761,8 +766,15 @@ impl MydiveServer {
         if d.last_action.is_none() || self.cfg.executor.takeover == TakeoverMode::Off {
             d.executor.start_batch();
         }
+        if d.last_action.is_some_and(|t| t.elapsed() > NEXT_TASK) {
+            d.executor.new_task();
+        }
+        // Waiting is not working: it would keep a yes for scripts for ever.
+        let waits = matches!(action, Action::Wait { .. });
         let outcome = d.executor.execute(&self.planned(action));
-        d.last_action = Some(Instant::now());
+        if !waits || d.last_action.is_none() {
+            d.last_action = Some(Instant::now());
+        }
         let res = match outcome {
             Err(abort) => return self.aborted(d, abort),
             Ok(res) => res,
@@ -829,6 +841,8 @@ impl MydiveServer {
     }
 
     fn aborted(&self, d: &mut Desktop, abort: Abort) -> CallToolResult {
+        // Whatever the user allowed, they have stopped it since.
+        d.executor.new_task();
         match abort {
             Abort::Takeover(why) => {
                 // With confirmations off (a disposable VM) nobody could answer the resume dialog:
@@ -935,7 +949,7 @@ impl MydiveServer {
                 )
             });
         let mut executor = match executor {
-            Ok(e) => e,
+            Ok(e) => e.after(&d.executor),
             Err(e) => return error_result(format!("{e:#}")),
         };
         let opts = RunOptions {
@@ -963,6 +977,8 @@ impl MydiveServer {
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
             d.refused = true;
         }
+        // Another task ran in between.
+        d.executor.new_task();
         // The eyes-and-hands executor must not count the agent's own moves as the user's.
         d.executor.start_batch();
         d.last_action = Some(Instant::now());

@@ -99,7 +99,7 @@
   "set.languageAuto": "Like the Mac",
   "set.running": "While a task runs",
   "set.askBefore": "Ask before",
-  "set.askBeforeWhy": "risky: quitting an app, deleting, sending, paying",
+  "set.askBeforeWhy": "risky: quitting an app, deleting, sending, paying, running scripts",
   "set.risky": "Risky actions only",
   "set.all": "Every action",
   "set.verify": "Check the result before finishing",

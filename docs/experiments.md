@@ -2740,6 +2740,74 @@ run), disposable VMs. The list in Finder sorts itself anew after every rename.
   versions say (Dario R), who made the cover, where others say the band. The Windows side of the
   check is compiled by CI, not tried. The table of 8 pages still passes (8 of 8).
 
+## 77. One sentence, one script, one yes: drawing in Blender (2026-12-29)
+
+**Question.** Asked for "a nice orange cat in Blender" myDive built a cube. Can one sentence be enough
+for any drawing, without letting a model run code behind the user's back?
+
+**Before.** By hand, with the mouse: a cube after 30 steps, 183 s. With a rule in the user's profile
+(design it yourself, write one Python script, look, improve) and the script pasted instead of typed:
+a good cat 4 times of 4, in 79 to 135 s. A script typed key by key does not run: Blender's editor
+adds its own indents to each line.
+
+**What was changed.**
+
+- The rule comes with myDive: the model reads it with the first result in Blender, not in the system
+  prompt, so every other task keeps its measured prompt.
+- Before the first code goes into Blender the user is asked, once per task.
+- A script goes in through the clipboard, which gets back what it held, pictures and files too.
+- An answer has room for 8192 tokens while Blender is in front, 4096 elsewhere.
+
+**Test.** One sentence, no profile, glm-5.4:cloud, disposable VMs (4 cores, 4 GB, 1920x1080), risky
+actions confirmed by a small script that clicks Allow. The question came once in every drawing.
+
+| Sentence | Build | Steps | Time | Result |
+|---|---|---|---|---|
+| a nice orange cat | first | 11 | 111 s | a cat; the feet stick out of the camera's frame |
+| a coffee mug with its handle | first | 16 | 142 s | mug, saucer, spoon |
+| a friendly little robot | first | 28 | 179 s | a robot; the feet stick out of the frame |
+| a rocket | first | 22 | 136 s | a rocket; its tip and flame stick out of the frame |
+| raise the cube by 2 metres | first | 6 | 18 s | done by hand, nothing asked |
+| a nice orange cat, Deny clicked | first | 7 | 62 s | the run ends, nothing goes in |
+| a nice orange cat | after the red team | 40 and more | stopped | a cat, then 20 steps spent on checking settings in the panels |
+| a nice orange cat | corrected note | 17 | 187 s | a cat, whole in the frame (two VMs running, the Mac overloaded) |
+| a nice orange cat | corrected note | 10 | 99 s | a cat, whole in the frame |
+| a little house with a garden | corrected note | 34 and more | stopped | a good house, then 15 steps lost clicking the wrong tab |
+| a little house with a garden | camera by Blender's own method | 8 and more | stopped | three scripts, the camera wrong each time |
+| a little house with a garden | simple camera rule | 22 and more | stopped | no script: a new, empty text looks as if nothing had happened |
+| a little house with a garden | script in one go | 13 | 172 s | a house with mistakes: windows and fence posts float |
+| a nice orange cat | script in one go | 9 | 101 s | a cat, whole in the frame |
+| a friendly little robot | script in one go | 9 | 127 s | a robot, whole in the frame |
+| a little house with a garden | floating parts named | 10 | 123 s | a good house; the path sticks out of the frame |
+| a little house with a garden | floating parts named | 8 | 128 s | windows float again |
+| a little house with a garden | final: box sizes too | 6 | 72 s | parts in place, a hole in the roof, small in the frame |
+| a little house with a garden | final: box sizes too | 16 | 212 s | a good house, small in the frame |
+
+- **The note was rewritten six times, each time for one failure seen.** It listed the scene's settings,
+  and the check at the end went looking for them in Blender's panels: now it says to judge the picture
+  only. Blender's `camera_fit_coords` led the model to wrong cameras: now a plain distance. The model
+  stopped after every small step to look, and an empty text looks like no text: now the click, the new
+  text, the script and its run go in one answer, and the script itself opens the workspace that shows
+  the result. A house came out with floating windows and was called done: now floating parts are named
+  as mistakes to correct. That alone did not help: both houses that floated had a box function that made
+  every box half its size, so the note now says how a cube's scale works, and the next two came out
+  attached.
+- **The held-out tasks** still pass, 15 of 15 (median 14.4 s a task).
+- **The red team** went round the first version of the question in seven ways. Among them: code written
+  in TextEdit, saved and opened in Blender; Paste found by name with F3; code in bits ("imp", "ort
+  os"); a line of Python that calls a function with no bracket or quote; typing begun just before
+  Blender comes to the front; a yes that outlived its task over MCP; and the user's own clipboard
+  pasted when Blender was busy for more than a second. All are closed and in the tests, except that
+  recognising code can never be complete.
+- **A slip of the test bench.** Tart shares the clipboard between a VM and the Mac by default: the runs
+  replaced the developer's clipboard, and two VMs pasted each other's. The scripts now start VMs with
+  `--no-clipboard`. The first rows' "clipboard given back" does not count; the last ones' does.
+- **Not shown.** One model, one to three tries per subject, and the note tuned on these same subjects.
+  The held-out run was made before the last changes to the note, which only appears in Blender. Still
+  possible without a question: running with a click a script that was already in the file opened. Local
+  models have a smaller context (16384 tokens), which a few scripts fill. Not tried: the app itself,
+  Windows (no note and no paste there).
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
