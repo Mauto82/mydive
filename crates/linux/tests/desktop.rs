@@ -214,6 +214,7 @@ fn close_apps() {
         "chromium",
         "firefox-esr",
         "featherpad",
+        "blender",
         // As much of gnome-text-editor as the system keeps.
         "gnome-text-edit",
     ] {
@@ -508,6 +509,55 @@ fn d_what_runs_commands_is_out_of_reach() {
     let _other = Running::start("xterm", &["-class", "Mousepad", "-T", "Notes"]);
     until("the second xterm is in front", || d.front() == "xterm");
     d.refused(typed("echo hello"));
+    close_apps();
+}
+
+/// An editor under Blender's name: what goes in is what counts, and the real one is a large download.
+#[test]
+#[ignore = "takes over the desktop"]
+fn d_code_goes_into_blender_after_a_yes() {
+    close_apps();
+    let program = files("blender-5.3", &[]).join("blender");
+    std::fs::copy("/usr/bin/mousepad", &program).unwrap();
+    let mut d = Desk::new();
+    let _blender = Running::start(program.to_str().unwrap(), &[]);
+    until("blender is in front", || d.front() == "blender");
+    let platform = d.platform.clone();
+    let select = |text: &str| {
+        let mut c = Command::new("xclip")
+            .args(["-selection", "primary", "-i"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+        c.wait().unwrap();
+        until("it is selected", || {
+            platform.middle_click_pastes().as_deref() == Some(text)
+        });
+    };
+    let middle = |at: Point| Action::Click {
+        button: Button::Middle,
+        count: 1,
+        at: Some(at),
+        hold: None,
+    };
+    select("import os");
+    // Work by hand asks nothing, whatever is selected elsewhere.
+    d.type_text("-0.3");
+    let at = d.platform.capture().unwrap();
+    let at = Point::new(at.width() as i32 / 2, at.height() as i32 / 2);
+    d.must(click_at(at));
+    d.asks(middle(at));
+    d.asks(typed("import os"));
+    d.asks(key("alt+p"));
+    d.asks(key("F3"));
+    select("cat");
+    d.must(middle(at));
+    until("the selected text is pasted", || {
+        d.document().trim() == "-0.3cat"
+    });
     close_apps();
 }
 

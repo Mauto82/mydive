@@ -61,10 +61,12 @@ pub fn change_count() -> Option<i64> {
 struct Asking {
     x: X,
     window: Window,
+    /// "CLIPBOARD", or "PRIMARY".
+    selection: &'static str,
 }
 
 impl Asking {
-    fn new() -> Result<Self> {
+    fn new(selection: &'static str) -> Result<Self> {
         let x = connect()?;
         let window = x.conn.generate_id()?;
         let events = CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE);
@@ -83,7 +85,11 @@ impl Asking {
                 &events,
             )?
             .check()?;
-        Ok(Self { x, window })
+        Ok(Self {
+            x,
+            window,
+            selection,
+        })
     }
 
     /// The next event of this kind, or an error when the app does not answer.
@@ -102,13 +108,13 @@ impl Asking {
         bail!("the app that copied does not answer")
     }
 
-    /// The clipboard as this kind of data; `None` when it has no such kind, or is empty.
+    /// The selection as this kind of data; `None` when it has no such kind, or is empty.
     fn get(&self, kind: &str) -> Result<Option<Vec<u8>>> {
         let (x, w) = (&self.x, self.window);
         let place = x.atom("MYDIVE_CLIPBOARD");
         x.conn.delete_property(w, place)?;
         x.conn
-            .convert_selection(w, x.atom("CLIPBOARD"), x.atom(kind), place, 0u32)?;
+            .convert_selection(w, x.atom(self.selection), x.atom(kind), place, 0u32)?;
         x.conn.flush()?;
         let answer = self.wait(|e| match e {
             Event::SelectionNotify(n) if n.requestor == w => Some(n.property),
@@ -148,11 +154,20 @@ impl Asking {
 }
 
 pub fn text() -> std::result::Result<String, Vec<String>> {
+    read("CLIPBOARD")
+}
+
+/// The text selected last, in any window: a click with the middle button pastes it.
+pub fn selected() -> Option<String> {
+    read("PRIMARY").ok()
+}
+
+fn read(selection: &'static str) -> std::result::Result<String, Vec<String>> {
     // One question at a time.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let silent = |_| vec!["something its app does not hand over".to_string()];
-    let asking = Asking::new().map_err(silent)?;
+    let asking = Asking::new(selection).map_err(silent)?;
     let kinds = asking.get("TARGETS").map_err(silent)?.unwrap_or_default();
     let names: Vec<String> = kinds
         .as_chunks::<4>()

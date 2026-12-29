@@ -185,6 +185,9 @@ questions, `zenity`.
   something else starts it, put the switch in its settings (`/etc/chromium.d/` on Debian). Without it the
   page can be read only as a picture.
 
+**Blender.** myDive asks before code goes in, as on the Mac, but cannot draw with scripts there yet: it
+types them line by line, and Blender's editor breaks the indents.
+
 **What the rules cannot tell on Linux.** The guards are the same ones, but some things there say less
 than on a Mac. None of this is refused:
 

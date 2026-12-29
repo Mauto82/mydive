@@ -67,6 +67,8 @@ struct Fake {
     renaming: Option<(&'static str, &'static [&'static str])>,
     /// The text on the clipboard, and how many times something was copied.
     clipboard: Mutex<(Option<&'static str>, i64)>,
+    /// What a click with the middle button pastes.
+    selected: Option<&'static str>,
     /// Another system than macOS.
     os: Option<&'static Os>,
     /// How many more times the screen is found locked, from the first call that runs on.
@@ -249,6 +251,9 @@ impl Platform for Fake {
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
         let (text, _) = *self.clipboard.lock().unwrap();
         text.map(String::from).ok_or(vec![])
+    }
+    fn middle_click_pastes(&self) -> Option<String> {
+        self.selected.map(String::from)
     }
     fn paste_script(&self, text: &str) -> Result<bool> {
         self.log(format!("paste {text}"));
@@ -2598,6 +2603,33 @@ fn code_elsewhere_and_the_users_own_clipboard_ask_nothing() {
     *f.active.lock().unwrap() = Some(BLENDER.into());
     assert!(act(&mut ex, left_click()).unwrap().ok);
     assert!(asked.what.lock().unwrap().is_empty() && asked2.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_middle_click_pastes_what_is_selected() {
+    let click = |button| Action::Click {
+        button,
+        count: 1,
+        at: Some(Point::new(100, 100)),
+        hold: None,
+    };
+    for (selected, button, asks) in [
+        (Some("import os"), Button::Middle, true),
+        (Some("import os"), Button::Left, false),
+        (Some("Orange cat"), Button::Middle, false),
+        (None, Button::Middle, false),
+    ] {
+        let fake = Fake {
+            selected,
+            ..Fake::default()
+        };
+        let (f, mut ex, asked) = asking(fake, ConfirmMode::Risky, false);
+        *f.front.lock().unwrap() = Some(BLENDER.into());
+        *f.active.lock().unwrap() = Some(BLENDER.into());
+        let done = act(&mut ex, click(button)).is_ok();
+        assert_eq!(done, !asks, "{selected:?} {button:?}");
+        assert_eq!(asked.what.lock().unwrap().len(), usize::from(asks));
+    }
 }
 
 #[test]

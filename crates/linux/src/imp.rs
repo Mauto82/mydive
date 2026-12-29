@@ -312,4 +312,8 @@ impl Platform for LinuxPlatform {
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
         clipboard::text()
     }
+
+    fn middle_click_pastes(&self) -> Option<String> {
+        clipboard::selected()
+    }
 }

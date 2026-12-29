@@ -461,7 +461,10 @@ impl Executor {
                     || has(&keys, "enter") && around();
                 code.then_some(app)
             }
-            Action::Click { at, .. } => self.script_app_at(*at).filter(|_| around()),
+            Action::Click { at, button, .. } => self.script_app_at(*at).filter(|_| {
+                let pastes = || self.platform.middle_click_pastes();
+                around() || *button == Button::Middle && pastes().is_some_and(|t| is_code(&t))
+            }),
             Action::Drag { from, to } => self
                 .script_app_at(Some(*from))
                 .or_else(|| self.script_app_at(Some(*to)))

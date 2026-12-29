@@ -2670,8 +2670,8 @@ The held-out suite has not been run on Linux.
   seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
 - **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
 
-The last run: 23 of 23 desktop tests, in the container on the Mac and on GitHub's x86 machine, and the
-core's 115 other tests on Linux.
+The last run: 24 of 24 desktop tests in the container on the Mac; GitHub's x86 machine passed the 23
+before the one on Blender.
 
 **What a red team pass found** (an agent that read the code and tried it in the container; all fixed
 and tested unless it says otherwise). Three were critical, all ways to start a program:
@@ -2692,6 +2692,11 @@ One more came from checking the rules of the Mac one by one: the question to the
 clicked or typed into, but a second client on the same desktop saw it in the picture and its OK in the
 list of controls. It is now kept out of both. The prompts and the reply schema of the Mac and of Windows
 are the same byte for byte as before this work (16,658 and 16,755 bytes).
+
+**Scripts in Blender** (section 77) ask on Linux as well, tried with an editor under Blender's name, not
+with Blender. One way in exists only on X11: a click with the middle button pastes the text selected
+last, in any window, without a copy. With code selected that click asks too. There is no paste in one go
+yet, so a script of several lines would not run.
 
 **What Linux cannot tell** (not refused, written in the README too): which app a panel's button starts;
 a terminal drawn by an app itself; the buttons of an app without accessibility or that has stopped
