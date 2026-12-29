@@ -25,7 +25,8 @@ if ! tart list | awk '{print $2}' | grep -qx "$VM"; then
   [ -z "${MCP_DISPLAY:-}" ] || tart set "$VM" --display "$MCP_DISPLAY" --no-display-refit
 fi
 if ! tart exec "$VM" true 2>/dev/null; then
-  (tart run "$VM" >/dev/null 2>&1 &)
+  # Without --no-clipboard the VM and this Mac share one clipboard.
+  (tart run "$VM" --no-clipboard >/dev/null 2>&1 &)
   for _ in $(seq 1 60); do tart exec "$VM" true 2>/dev/null && break; sleep 3; done
 fi
 tart exec "$VM" sh -c 'mkdir -p ~/bin'

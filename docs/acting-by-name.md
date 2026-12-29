@@ -97,5 +97,6 @@ it stays on by default. The step difference is a direction (p = 0.05 over all ta
 - **Saying what changed.** After `press` the model gets a new screenshot and a whole new list. A short
   "these controls changed" would let it notice a press that did nothing (section 52, axline).
 - **Other ways in, for apps with little to read.** AppleScript where an app has a dictionary, and
-  files or launch arguments (Blender runs Python scripts). Both run code, which the executor refuses
-  today, so each needs a design of its own for what is allowed and what asks first.
+  files or launch arguments. Both run code, so each needs a design of its own for what is allowed and
+  what asks first. Scripts in Blender's own editor have one since section 77: the user's yes, once per
+  task.

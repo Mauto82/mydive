@@ -138,6 +138,12 @@ notices! {
         "myDive paused because you moved the mouse.\n\nLet it continue using the mouse and keyboard?";
     /// The user said no to `what`, one action.
     DENIED = "denied", "the user did not allow: {what}";
+    /// Asked once per task, before the first code goes into an app that runs it.
+    SCRIPTS = "scripts",
+        "For this task myDive wants to write and run scripts in {app}.\n\nA script can do whatever you can on this computer: read and delete files, use the network. myDive does not check it.\n\nAllow scripts until this task ends?";
+    /// The same for a client that drives the desktop itself and does not say where a task ends.
+    SCRIPTS_CLIENT = "scripts_client",
+        "The app that controls this computer through myDive wants to write and run scripts in {app}.\n\nA script can do whatever you can on this computer: read and delete files, use the network. myDive does not check it.\n\nAllow scripts until it does nothing for 10 minutes?";
     STOPPED = "stopped", "stopped by the user";
     DESKTOP_BUSY = "desktop_busy",
         "another myDive run is using the desktop (the app, the CLI or the MCP server)";

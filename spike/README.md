@@ -101,7 +101,7 @@ extra in the VM once, start the VM, then register the server:
 
 ```bash
 tart exec mydive-dev sh -c 'cd ~/mydive-spike && /opt/homebrew/bin/uv pip install --python .venv/bin/python "mcp>=2.3"'
-tart run mydive-dev &
+tart run mydive-dev --no-clipboard &
 claude mcp add mydive -- tart exec -i mydive-dev sh -c 'cd ~/mydive-spike && exec .venv/bin/mydive-spike mcp --perception hybrid 2>/tmp/mcp.err'
 ```
 

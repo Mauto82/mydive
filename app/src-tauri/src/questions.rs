@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use mydive_core::Notice;
 use mydive_core::executor::Confirmer;
+use mydive_core::notice::{SCRIPTS, SCRIPTS_CLIENT};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -201,8 +202,13 @@ impl Confirmer for HudConfirmer {
     }
 
     fn ask(&self, question: &Notice) -> bool {
-        // Every ask in a run is whether to go on: Continue and Stop, not Allow and Deny.
-        self.request("go_on", question.clone(), Duration::from_secs(120))
+        // Scripts are allowed or not; every other ask is whether to go on: Continue and Stop.
+        let kind = if question.is(&SCRIPTS) || question.is(&SCRIPTS_CLIENT) {
+            "question"
+        } else {
+            "go_on"
+        };
+        self.request(kind, question.clone(), Duration::from_secs(120))
     }
 
     fn resume(&self) -> bool {

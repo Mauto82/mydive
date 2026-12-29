@@ -225,6 +225,8 @@ pub trait Transport: Send {
     fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply>;
     /// Lets the next answers be longer than usual, where the vendor's limit is ours to set.
     fn allow_long(&mut self, _long: bool) {}
+    /// An app that runs scripts is in front, or no longer: an answer there may carry a script.
+    fn expect_script(&mut self, _yes: bool) {}
 }
 
 pub struct JsonAgent<T: Transport> {
@@ -417,6 +419,9 @@ impl<T: Transport> JsonAgent<T> {
     /// A screenshot's note (the displays, where the mouse is) goes with it.
     /// So is the front app's controls list, until the next screenshot.
     fn add_user(&mut self, text: String, shot: Option<&Shot>) {
+        if let Some(shot) = shot {
+            self.transport.expect_script(shot.scripts);
+        }
         let mut text = match shot.and_then(|s| s.note.as_deref()) {
             Some(note) => format!("{text}\n{note}"),
             None => text,
@@ -1031,6 +1036,7 @@ mod tests {
             note: None,
             by_name: true,
             controls: None,
+            scripts: false,
         }
     }
 
@@ -1244,6 +1250,7 @@ mod tests {
             capture_ms: 0.0,
             note: None,
             by_name: true,
+            scripts: false,
             controls: None,
         };
         let results = [ActionResult::ok("a1"), ActionResult::image("a2", zoomed)];

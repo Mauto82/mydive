@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use image::RgbaImage;
 use mydive_core::Os;
 use mydive_core::action::Button;
@@ -104,6 +104,9 @@ impl MacPlatform {
     }
 }
 
+/// How long a script may keep Blender busy before pasting the next one gives up.
+const BUSY_S: f32 = 30.0;
+
 impl Platform for MacPlatform {
     fn os(&self) -> &'static Os {
         &crate::MACOS
@@ -155,6 +158,17 @@ impl Platform for MacPlatform {
 
     fn type_text(&self, text: &str) -> Result<()> {
         keyboard::type_text(text)
+    }
+
+    fn paste_script(&self, text: &str) -> Result<bool> {
+        // A script still running keeps Blender from taking the keys: it would read the clipboard
+        // once it holds the user's own content again.
+        let app = apps::frontmost_application().map(|a| a.processIdentifier());
+        let ready = || app.is_some_and(|pid| elements::answers(pid, BUSY_S));
+        ensure!(ready(), "the app is busy: wait, then type the script again");
+        let paste = || keyboard::combo(&["command".to_string(), "v".to_string()]);
+        clipboard::paste(text, paste, ready)?;
+        Ok(true)
     }
 
     fn open_app(&self, name: &str) -> Result<()> {

@@ -1,0 +1,33 @@
+purpose: "Apps that run code from inside (Blender), what counts as code there, and the user's yes for it, once per task"
+
+tensions:
+  - "Terminals are refused, Blender asks: with one script a nice orange cat came out 4 times of 4, with the mouse it was a cube after 30 steps (experiments section 77). A script runs with the user's rights, so in risky mode the user says yes first: once per task, their choice of 2026-12-29, because a drawing takes up to six scripts and they want to walk away"
+  - "It asks before code it recognises; it does not prove that a text is harmless (is_code). Python can call a function with no bracket, quote or equals sign (for x.a in exec, then a plus), so words count too, and what is typed in Blender is read together with what was typed there before (typed_there): code can come in bits. Keys go by US positions, so on another layout a digit may type a bracket"
+  - "Asked before the code goes in, not only before it runs: Blender draws its own controls, accessibility sees none, so a click on Run Script looks like any click. Once code was typed anywhere (code_written) or copied during the task, any click, drag, Return or menu in Blender asks: a script typed in TextEdit, saved and opened there needs nothing else, nor does Blender's own Paste. F3 finds Run Script and Paste by name (red team, 2026-12-29)"
+  - "Still open: running with a click a script that was in Blender already, or in a file from elsewhere opened there. Nothing tells that click from others"
+  - "The yes lives in the Executor, one per task in the app, the CLI and do_task. A client that drives the desktop itself does not say where a task ends: 10 minutes without an action count as its end (mcp NEXT_TASK; waiting is no action), and so do a pause and a do_task. What was written or copied still counts after it (new_task, after)"
+  - "How to work in Blender is a note told with the first result there (ScriptApp::note), not a line of the system prompt: every other task keeps the prompt it was measured with, to the byte"
+  - "A script goes in with Platform::paste_script: Blender's editor indents each new line itself, so typed key by key it comes out as a staircase and does not run. Only in these apps and only for several lines; other text is typed as before, at most 5000 characters"
+  - "An answer has room for 8192 tokens while such an app is in front (Transport::expect_script), 4096 elsewhere: scripts took 2,100 to 7,400 tokens there, and raising the limit everywhere brings back the silent waits of section 76"
+
+conceptualTests:
+  - name: "Once per task"
+    steps:
+      - action: "in Blender press g, type -0.3, then type a script, option+p, another script, option+p"
+        expect: "one question, before the first script goes in; none for the move"
+      - action: "the same, and the user says no"
+        expect: "nothing is pasted or pressed; the run ends as denied"
+      - action: "a second task types a script"
+        expect: "asked again"
+  - name: "Other ways in"
+    steps:
+      - action: "code copied from a page during the task, then cmd+v, or Blender's own Paste with the mouse"
+        expect: "asked first"
+      - action: "a script typed in TextEdit during the task, then a click, a drag or Return in Blender"
+        expect: "asked first"
+      - action: "imp, then ort os; f3"
+        expect: "asked first"
+      - action: "code is being typed in TextEdit and Blender comes to the front"
+        expect: "the rest is not typed"
+      - action: "the user had code on the clipboard before the task; a click in Blender"
+        expect: "nothing is asked"

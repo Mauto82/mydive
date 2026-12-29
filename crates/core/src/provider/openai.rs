@@ -25,6 +25,9 @@ pub const GEMINI: &str = "https://generativelanguage.googleapis.com/v1beta/opena
 /// The model in Google's OpenAI-compatibility examples (December 2026).
 pub const GEMINI_DEFAULT_MODEL: &str = "gemini-helium";
 
+/// Where a script can be written, as for Ollama: 2048 tokens are half of one.
+const SCRIPT_TOKENS: u32 = 8192;
+
 #[derive(Clone)]
 pub struct OpenAiConfig {
     pub base_url: String,
@@ -75,6 +78,7 @@ impl OpenAiConfig {
 pub struct OpenAiTransport {
     cfg: OpenAiConfig,
     http: reqwest::blocking::Client,
+    script: bool,
 }
 
 impl OpenAiTransport {
@@ -82,11 +86,28 @@ impl OpenAiTransport {
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()?;
-        Ok(Self { cfg, http })
+        Ok(Self {
+            cfg,
+            http,
+            script: false,
+        })
+    }
+}
+
+impl OpenAiTransport {
+    fn max_tokens(&self) -> u32 {
+        match self.script {
+            true => self.cfg.max_tokens.max(SCRIPT_TOKENS),
+            false => self.cfg.max_tokens,
+        }
     }
 }
 
 impl Transport for OpenAiTransport {
+    fn expect_script(&mut self, yes: bool) {
+        self.script = yes;
+    }
+
     fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply> {
         let messages: Vec<Value> = messages
             .iter()
@@ -104,7 +125,7 @@ impl Transport for OpenAiTransport {
             "model": self.cfg.model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": self.cfg.max_tokens,
+            "max_tokens": self.max_tokens(),
             "response_format": {"type": "json_schema", "json_schema": {"name": "mydive_step", "schema": schema}},
         });
         if self.cfg.is_openrouter() {
