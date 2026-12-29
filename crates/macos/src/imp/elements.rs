@@ -3,6 +3,8 @@
 //! The app's controls as the model sees them are in ax.rs, built on these.
 
 use std::ffi::c_void;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -209,42 +211,54 @@ pub fn selection_opens() -> Vec<String> {
     let mut holders: Vec<CFType> = attr(app.as_CFTypeRef(), "AXFocusedUIElement")
         .into_iter()
         .collect();
-    if let Some(win) = attr(app.as_CFTypeRef(), "AXFocusedWindow")
-        .or_else(|| attr(app.as_CFTypeRef(), "AXMainWindow"))
-    {
-        let mut queue = vec![win];
-        let mut seen = 0;
-        while let Some(el) = queue.pop() {
-            seen += 1;
-            if seen > 80 {
-                break;
-            }
-            match role(el.as_CFTypeRef()).as_deref() {
-                // Their children are the items, not more lists.
-                Some("AXList" | "AXOutline" | "AXTable") => {
-                    holders.push(el);
-                    continue;
-                }
-                // Column view: each column is a list of its own.
-                Some("AXBrowser") => holders.push(el.clone()),
-                Some("AXWindow" | "AXSplitGroup" | "AXScrollArea" | "AXGroup" | "AXSheet") => {}
-                _ => continue,
-            }
-            queue.extend(children(el.as_CFTypeRef()));
-        }
-    }
+    holders.extend(item_lists(&app));
     let mut apps = Vec::new();
     for holder in holders {
-        let selected = ["AXSelectedChildren", "AXSelectedRows"]
-            .iter()
-            .find_map(|a| attr(holder.as_CFTypeRef(), a));
-        for e in list(selected).iter().take(64) {
+        for e in selected_items(&holder).iter().take(64) {
             if let Some(app) = item_path(e).and_then(|p| opener_of(&p)) {
                 apps.push(app);
             }
         }
     }
     apps
+}
+
+/// The lists of the app's window in use: Finder's files, in any view, and its sidebar.
+fn item_lists(app: &CFType) -> Vec<CFType> {
+    let mut lists = Vec::new();
+    let Some(win) = attr(app.as_CFTypeRef(), "AXFocusedWindow")
+        .or_else(|| attr(app.as_CFTypeRef(), "AXMainWindow"))
+    else {
+        return lists;
+    };
+    let mut queue = vec![win];
+    let mut seen = 0;
+    while let Some(el) = queue.pop() {
+        seen += 1;
+        if seen > 80 {
+            break;
+        }
+        match role(el.as_CFTypeRef()).as_deref() {
+            // Their children are the items, not more lists.
+            Some("AXList" | "AXOutline" | "AXTable") => {
+                lists.push(el);
+                continue;
+            }
+            // Column view: each column is a list of its own.
+            Some("AXBrowser") => lists.push(el.clone()),
+            Some("AXWindow" | "AXSplitGroup" | "AXScrollArea" | "AXGroup" | "AXSheet") => {}
+            _ => continue,
+        }
+        queue.extend(children(el.as_CFTypeRef()));
+    }
+    lists
+}
+
+fn selected_items(holder: &CFType) -> Vec<CFType> {
+    let selected = ["AXSelectedChildren", "AXSelectedRows"]
+        .iter()
+        .find_map(|a| attr(holder.as_CFTypeRef(), a));
+    list(selected)
 }
 
 pub fn window_signature() -> Option<WindowSig> {
@@ -284,6 +298,57 @@ pub fn focused_text() -> Option<(String, (usize, usize))> {
     const K_AX_VALUE_CFRANGE_TYPE: u32 = 4;
     let r: CFRange = struct_value(&range, K_AX_VALUE_CFRANGE_TYPE)?;
     (r.location >= 0 && r.length >= 0).then_some((value, (r.location as usize, r.length as usize)))
+}
+
+/// Files read to compare a new name with, and for how long: a folder can hold thousands.
+const BESIDE_MAX: usize = 1000;
+const BESIDE_TIME: Duration = Duration::from_millis(700);
+
+/// The names of the other files in the list where one is being renamed. Finder's name field is not
+/// inside its item: it hangs from the app itself, over the list, and in list and column view the
+/// item under it has no name and no file meanwhile. So the item is the one selected, when it has
+/// lost its file or its file has the name in the field; with the keys in the search field the
+/// selected item still has its own.
+pub fn names_beside() -> Option<Vec<String>> {
+    let (value, _) = focused_text()?;
+    let (pid, _) = front_window_owner()?;
+    let app = of_app(pid, 0.3)?;
+    let start = Instant::now();
+    item_lists(&app).iter().find_map(|holder| {
+        let [own] = &selected_items(holder)[..] else {
+            return None;
+        };
+        // Finder can hide the extension.
+        let named = |p: &String| {
+            let p = Path::new(p);
+            [p.file_name(), p.file_stem()].contains(&Some(value.as_ref()))
+        };
+        if !item_path(own).as_ref().is_none_or(named) {
+            return None;
+        }
+        let rows = list(attr(holder.as_CFTypeRef(), "AXRows"));
+        let items = if rows.is_empty() {
+            children(holder.as_CFTypeRef())
+        } else {
+            rows
+        };
+        // Icon view: the list holds one list per section.
+        let items = items.into_iter().flat_map(|i| {
+            if role(i.as_CFTypeRef()).as_deref() == Some("AXList") {
+                children(i.as_CFTypeRef())
+            } else {
+                vec![i]
+            }
+        });
+        let others: Vec<String> = items
+            .take(BESIDE_MAX)
+            .take_while(|_| start.elapsed() < BESIDE_TIME)
+            .filter_map(|i| item_path(&i))
+            .filter(|p| !named(p))
+            .filter_map(|p| Some(Path::new(&p).file_name()?.to_str()?.to_string()))
+            .collect();
+        (!others.is_empty()).then_some(others)
+    })
 }
 
 /// The path of an element's AXURL when it is a file. Finder hands out file reference URLs

@@ -18,6 +18,12 @@ use crate::screen::Shot;
 
 pub const DEFAULT_HOST: &str = "http://127.0.0.1:11434";
 
+/// The longest answer. Of 11,265 answers the longest had 2,743 tokens; without a limit one went on
+/// for 150 seconds and more than 20,000 (2026-12-28, experiments section 76).
+const MAX_TOKENS: u32 = 4096;
+/// The last time a cut off answer is asked again.
+const LONG_TOKENS: u32 = 16384;
+
 #[derive(Debug, Clone)]
 pub struct OllamaConfig {
     pub host: String,
@@ -52,6 +58,7 @@ impl OllamaConfig {
 pub struct OllamaTransport {
     cfg: OllamaConfig,
     http: reqwest::blocking::Client,
+    max_tokens: u32,
 }
 
 impl OllamaTransport {
@@ -59,11 +66,19 @@ impl OllamaTransport {
         let http = reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(300))
             .build()?;
-        Ok(Self { cfg, http })
+        Ok(Self {
+            cfg,
+            http,
+            max_tokens: MAX_TOKENS,
+        })
     }
 }
 
 impl Transport for OllamaTransport {
+    fn allow_long(&mut self, long: bool) {
+        self.max_tokens = if long { LONG_TOKENS } else { MAX_TOKENS };
+    }
+
     fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply> {
         let messages: Vec<Value> = messages
             .iter()
@@ -87,7 +102,11 @@ impl Transport for OllamaTransport {
             "format": schema,
             "stream": false,
             "think": self.cfg.think,
-            "options": {"temperature": temperature, "num_ctx": self.cfg.num_ctx},
+            "options": {
+                "temperature": temperature,
+                "num_ctx": self.cfg.num_ctx,
+                "num_predict": self.max_tokens,
+            },
         });
         let url = format!("{}/api/chat", self.cfg.host.trim_end_matches('/'));
         let mut req = self.http.post(&url).json(&body);

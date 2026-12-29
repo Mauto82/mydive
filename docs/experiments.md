@@ -2670,8 +2670,8 @@ The held-out suite has not been run on Linux.
   seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
 - **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
 
-The last run: 23 of 23 desktop tests (they are what CI will run, on an x86 machine, once this is pushed),
-and the core's 115 other tests on Linux.
+The last run: 23 of 23 desktop tests, in the container on the Mac and on GitHub's x86 machine, and the
+core's 115 other tests on Linux.
 
 **What a red team pass found** (an agent that read the code and tried it in the container; all fixed
 and tested unless it says otherwise). Three were critical, all ways to start a program:
@@ -2699,8 +2699,46 @@ answering; files that something else runs later (autostart, the shell's profile,
 actions); the terminal's window when myDive starts inside tmux or from a service; lock screens with
 names we do not know.
 
-**Not measured:** a full desktop (GNOME, KDE, Xfce), a real virtual machine, an x86 processor, other file
+**Not measured:** a full desktop (GNOME, KDE, Xfce), a real virtual machine, other file
 managers, pages made mostly of a canvas, real company portals, hours of work.
+
+## 76. Thirty files to rename: the wrong name, the long wait, the late Stop (2026-12-28)
+
+**Question.** On the user's Mac myDive was asked to tidy up the names of 85 songs. Six ended with
+the title of another song, one answer took 150 seconds with nothing on screen, and Stop waited for
+it. What went wrong, and does it stop happening?
+
+**Test.** `long-tidy` in `spike/tasks-long.toml`: thirty made-up songs under untidy names. Each file
+holds its own title, so a name given to the wrong one shows. glm-5.4:cloud, 50 steps (60 in the last
+run), disposable VMs. The list in Finder sorts itself anew after every rename.
+
+| Version | Runs that passed | Files with a wrong title at the end | Steps |
+|---|---|---|---|
+| before | 0 of 2, both out of steps | 1 (Ombrello became Nocchiola) and 1 (Falena lost its title for the artist) | 50, 50 |
+| with the check, first limit on answers | 0 of 2, ended by the limit | none was renamed | 16, 17 |
+| with the check, final limit | 3 of 3, all 30 renamed | 0 | 36, 45, 47 |
+
+- **The wrong name comes from the wrong row.** The model selects a row by its number and types the
+  name in the same step, so it sees which file it took only afterwards: it meant Iride, took
+  Ghiaccio, and wrote Iride's name on it. It often noticed and repaired it, which costs steps, and
+  sometimes did not.
+- **The check.** While a file's name is being changed, the new name is compared with the other files
+  of the folder. When it describes one of them better than the file being renamed it is not typed,
+  and the model is told which file it has. Typed again, it goes through. It fired 3 times in the 3
+  runs, each time on a real mistake, and never on the ten invoices, whose new names have nothing of
+  the old ones (10 of 10).
+- **The long wait is a thought.** glm-5.4 thinks even with thinking off, and with all the files in
+  sight it plans every name before the first action. Ollama had no limit on an answer.
+- **The first limit made it worse.** 4096 tokens and one more try the same way ended both runs with
+  an empty reply. Now the model is told to decide only the next few actions, and the last try has
+  room for 16384 tokens. In the 3 runs one answer was cut: 31 s in all with the second try, and the
+  run went on. The last try was never needed, so it is only in the unit tests.
+- **Stop**, with a server that answers after 25 s: 19.5 s before, 0.2 s now. The request is left to
+  end by itself.
+- The thought cloud counts the seconds of waiting from the fifth.
+- **Not shown.** Three runs with one model. The names are as good as the model's reading: some
+  versions say (Dario R), who made the cover, where others say the band. The Windows side of the
+  check is compiled by CI, not tried. The table of 8 pages still passes (8 of 8).
 
 ## Open questions
 

@@ -78,23 +78,45 @@ fn files_in_front() -> Option<HWND> {
     })
 }
 
-/// The extension of the file being renamed, when the name in the field leaves it out: Explorer
-/// adds it to whatever is typed.
-pub fn hidden_extension() -> Option<String> {
-    let window = files_in_front()?;
+/// The one file selected in the folder in front, when the focused field holds its name: it is
+/// being renamed. The search field can have the focus with a file selected.
+fn being_renamed(view: &IFolderView2) -> Option<IShellItem> {
     let (value, _) = elements::focused_text()?;
-    let _com = Com::start();
-    let items = unsafe { view_of(window)?.GetSelection(false) }.ok()?;
+    let items = unsafe { view.GetSelection(false) }.ok()?;
     if unsafe { items.GetCount() }.ok()? != 1 {
         return None;
     }
     let item = unsafe { items.GetItemAt(0) }.ok()?;
+    (value == name(&item, SIGDN_NORMALDISPLAY)?).then_some(item)
+}
+
+/// The extension of the file being renamed, when the name in the field leaves it out: Explorer
+/// adds it to whatever is typed.
+pub fn hidden_extension() -> Option<String> {
+    let window = files_in_front()?;
+    let _com = Com::start();
+    let item = being_renamed(&view_of(window)?)?;
     let path = name(&item, SIGDN_FILESYSPATH)?;
     let path = Path::new(&path);
     let ext = path.extension()?.to_str()?;
-    let hidden = value == name(&item, SIGDN_NORMALDISPLAY)?
-        && path.file_name()?.to_str()? == format!("{value}.{ext}");
-    hidden.then(|| ext.to_string())
+    let shown = name(&item, SIGDN_NORMALDISPLAY)?;
+    (path.file_name()?.to_str()? == format!("{shown}.{ext}")).then(|| ext.to_string())
+}
+
+/// The names of the other files of the folder, while one is being renamed.
+pub fn names_beside() -> Option<Vec<String>> {
+    let window = files_in_front()?;
+    let _com = Com::start();
+    let view = view_of(window)?;
+    let own = name(&being_renamed(&view)?, SIGDN_NORMALDISPLAY)?;
+    let count = unsafe { view.ItemCount(SVGIO_ALLVIEW) }
+        .ok()?
+        .min(ITEMS_MAX);
+    let names = (0..count).filter_map(|i| {
+        let item: IShellItem = unsafe { view.GetItem(i) }.ok()?;
+        name(&item, SIGDN_NORMALDISPLAY)
+    });
+    Some(names.filter(|n| *n != own).collect())
 }
 
 /// The programs the selected files open in, in the window in front.

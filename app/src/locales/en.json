@@ -50,6 +50,7 @@
   "run.retry": "trying another way",
   "run.stock": "taking stock, then on",
   "run.stuck": "stuck: trying another way",
+  "run.waiting": "waiting for the answer: {s} s",
   "run.stopping": "stopping after the current action",
   "confirm.text": "myDive wants to run",
   "confirm.allow": "Allow",

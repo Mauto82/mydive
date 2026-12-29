@@ -19,11 +19,16 @@ use crate::os::Os;
 use crate::prompts::{
     common_rules, limit_text, opening, progress_text, resume_text, today, verify_text,
 };
-use crate::provider::{Decision, Progress, State, Stop, Usage};
+use crate::provider::{Decision, Progress, State, Stop, Usage, pause};
 use crate::screen::Shot;
 
 pub const MAX_ACTIONS: usize = 5;
 pub const JSON_RETRIES: u32 = 2;
+/// Asked after an answer that ran into the limit: with many files to rename a model plans them all
+/// before its first action, even with its thinking off.
+const TOO_LONG: &str = "Your answer was cut off before it was complete: it was too long. Do not plan \
+    the whole task now. Decide only the next few actions and reply at once with the JSON object.";
+
 const JSON_FIX: &str = "Your last reply was not valid JSON ({error}). Reply again with exactly one \
 JSON object that matches the schema. Inside strings, escape double quotes as \\\" or use single quotes.";
 
@@ -230,6 +235,8 @@ pub struct Reply {
 
 pub trait Transport: Send {
     fn send(&mut self, messages: &[Msg], schema: &Value, temperature: f32) -> Result<Reply>;
+    /// Lets the next answers be longer than usual, where the vendor's limit is ours to set.
+    fn allow_long(&mut self, _long: bool) {}
 }
 
 pub struct JsonAgent<T: Transport> {
@@ -247,6 +254,8 @@ pub struct JsonAgent<T: Transport> {
     answered: bool,
     /// Actions of the last reply that were over the limit of a step: the next results say so.
     cut: usize,
+    /// How many messages the question under way ends at: what follows are its refused replies.
+    asked: usize,
 }
 
 /// A minute in all: a Wi-Fi that comes back, a server that restarts. A run of an hour must not end
@@ -276,6 +285,7 @@ impl<T: Transport> JsonAgent<T> {
             drops: DROPS,
             answered: false,
             cut: 0,
+            asked: 0,
         }
     }
 
@@ -290,7 +300,7 @@ impl<T: Transport> JsonAgent<T> {
                 Err(e) => e,
             };
             match waits.next() {
-                Some(wait) if self.answered && dropped(&e) => std::thread::sleep(*wait),
+                Some(wait) if self.answered && dropped(&e) => pause(*wait)?,
                 _ => return Err(e),
             }
         }
@@ -443,7 +453,20 @@ impl<T: Transport> JsonAgent<T> {
         });
     }
 
+    /// Asks once more, and counts what the refused reply cost.
+    fn again(&mut self, attempt: u32, model_ms: f64, refused: &Reply) -> Result<Decision> {
+        let mut again = self.call(attempt)?;
+        again.model_ms += model_ms;
+        again.usage.add(&refused.usage);
+        again.cost_usd += refused.cost_usd;
+        again.retries += 1;
+        Ok(again)
+    }
+
     fn call(&mut self, attempt: u32) -> Result<Decision> {
+        if attempt == 0 {
+            self.asked = self.messages.len();
+        }
         let t0 = Instant::now();
         let temperature = if attempt >= 2 { 0.3 } else { 0.0 };
         let schema = self.schema.clone();
@@ -485,6 +508,21 @@ impl<T: Transport> JsonAgent<T> {
                     cost_usd: reply.cost_usd,
                 })
             }
+            // Cut off at the limit, mostly in a thought that never reached the reply. Asked for the
+            // next actions only; the last time with room to spare, as a run must not end for this.
+            Err(_) if reply.truncated && attempt < JSON_RETRIES => {
+                self.messages.truncate(self.asked);
+                self.messages.push(Msg {
+                    role: Role::User,
+                    text: TOO_LONG.into(),
+                    image: None,
+                    controls_at: None,
+                });
+                self.transport.allow_long(attempt + 1 == JSON_RETRIES);
+                let again = self.again(attempt + 1, model_ms, &reply);
+                self.transport.allow_long(false);
+                again
+            }
             Err(error) if attempt < JSON_RETRIES => {
                 if attempt == 0 {
                     // First retry: show the model its mistake (the bad reply stays in the history).
@@ -496,14 +534,9 @@ impl<T: Transport> JsonAgent<T> {
                     });
                 } else {
                     // Second retry: drop both bad replies and the correction, sample again.
-                    self.messages.truncate(self.messages.len() - 3);
+                    self.messages.truncate(self.asked);
                 }
-                let mut again = self.call(attempt + 1)?;
-                again.model_ms += model_ms;
-                again.usage.add(&reply.usage);
-                again.cost_usd += reply.cost_usd;
-                again.retries += 1;
-                Ok(again)
+                self.again(attempt + 1, model_ms, &reply)
             }
             Err(error) => {
                 let stop = if reply.truncated {
@@ -888,6 +921,7 @@ mod tests {
         let mut a = JsonAgent::new(Scripted {
             replies: vec![GOOD, GOOD, "{bad", STOCK, GOOD],
             temps: vec![],
+            long: vec![],
         });
         a.start(&TEST_OS, "draw a cat", Some("save on the Desktop"), &shot)
             .unwrap();
@@ -971,6 +1005,7 @@ mod tests {
                 GOOD,
             ],
             temps: vec![],
+            long: vec![],
         });
         let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         assert_eq!(d.actions.len(), MAX_ACTIONS);
@@ -986,13 +1021,20 @@ mod tests {
     struct Scripted {
         replies: Vec<&'static str>,
         temps: Vec<f32>,
+        /// Every change of the room for an answer.
+        long: Vec<bool>,
     }
 
     impl Transport for Scripted {
+        fn allow_long(&mut self, long: bool) {
+            self.long.push(long);
+        }
         fn send(&mut self, _: &[Msg], _: &Value, temperature: f32) -> Result<Reply> {
             self.temps.push(temperature);
+            let content = self.replies.remove(0).to_string();
             Ok(Reply {
-                content: self.replies.remove(0).to_string(),
+                truncated: content.ends_with(CUT_OFF),
+                content,
                 usage: Usage {
                     input_tokens: 10,
                     output_tokens: 1,
@@ -1001,10 +1043,12 @@ mod tests {
                 timing: BTreeMap::new(),
                 cost_usd: 0.0,
                 refusal: None,
-                truncated: false,
             })
         }
     }
+
+    /// Ends a scripted reply that ran into the vendor's limit.
+    const CUT_OFF: &str = "and so on and";
 
     fn shot() -> Shot {
         Shot {
@@ -1026,6 +1070,7 @@ mod tests {
         let mut agent = JsonAgent::new(Scripted {
             replies: vec!["{bad", "{bad again", GOOD],
             temps: vec![],
+            long: vec![],
         });
         let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         assert!(d.done);
@@ -1037,10 +1082,46 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_cut_off_at_the_limit_is_asked_again_for_less() {
+        let run = |replies| {
+            let mut agent = JsonAgent::new(Scripted {
+                replies,
+                temps: vec![],
+                long: vec![],
+            });
+            let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
+            (agent, d)
+        };
+        let (agent, d) = run(vec!["and so on and", GOOD]);
+        assert!(d.done);
+        assert_eq!((d.retries, d.usage.output_tokens), (1, 2));
+        // System, task, the request to be short, the good reply.
+        assert_eq!(agent.messages().len(), 4);
+        assert_eq!(agent.messages()[2].text, TOO_LONG);
+        assert_eq!(agent.transport.long, [false, false]);
+
+        let (agent, d) = run(vec!["and so on and", "and so on and", GOOD]);
+        assert!(d.done);
+        assert_eq!(agent.messages().len(), 4);
+        assert_eq!(agent.transport.temps, [0.0, 0.0, 0.3]);
+
+        let (agent, d) = run(vec!["and so on and"; 3]);
+        assert_eq!(d.stop, Stop::MaxTokens);
+        assert_eq!(agent.transport.long, [false, true, false, false]);
+
+        // Cut off, then broken: the question itself stays.
+        let (agent, d) = run(vec!["and so on and", "{bad", GOOD]);
+        assert!(d.done);
+        assert_eq!(agent.messages().len(), 3);
+        assert_eq!(agent.messages()[1].role, Role::User);
+    }
+
+    #[test]
     fn json_retry_gives_up() {
         let mut agent = JsonAgent::new(Scripted {
             replies: vec!["x", "y", "z"],
             temps: vec![],
+            long: vec![],
         });
         let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         assert_eq!(d.stop, Stop::ParseError);
@@ -1055,6 +1136,7 @@ mod tests {
                 GOOD,
             ],
             temps: vec![],
+            long: vec![],
         });
         agent.start(&TEST_OS, "task", None, &shot()).unwrap();
         agent
@@ -1077,6 +1159,7 @@ mod tests {
                 GOOD,
             ],
             temps: vec![],
+            long: vec![],
         });
         let listed = |n: u32| Shot {
             controls: Some(format!(
@@ -1119,6 +1202,7 @@ mod tests {
             let mut agent = JsonAgent::new(Scripted {
                 replies: vec![reply],
                 temps: vec![],
+                long: vec![],
             });
             let first = Shot { by_name, ..shot() };
             let d = agent.start(&TEST_OS, "task", None, &first).unwrap();
@@ -1214,6 +1298,7 @@ mod tests {
             Scripted {
                 replies: vec![GOOD],
                 temps: vec![],
+                long: vec![],
             }
             .send(&[], &Value::Null, 0.0)
         }
