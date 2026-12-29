@@ -3,6 +3,8 @@
 //! [`Os`] in and gives it through [`crate::Platform::os`]; the rules that use it are in the core,
 //! the same for every system.
 
+use crate::scripts::ScriptApp;
+
 /// One operating system.
 pub struct Os {
     /// Its name as the model reads it: "macOS".
@@ -113,6 +115,8 @@ pub struct Apps {
     pub mydive: &'static str,
     /// Its Delete and Cancella keys clear a digit: nothing to lose, and one question per key press.
     pub calculator: &'static str,
+    /// Apps that run code from inside: code goes into them only after the user's yes.
+    pub scripts: &'static [ScriptApp],
 }
 
 impl Apps {
@@ -173,6 +177,7 @@ pub(crate) static TEST_OS: Os = Os {
         terminals: &["cmd.exe"],
         mydive: "mydive.exe",
         calculator: "calc.exe",
+        scripts: &[],
     },
     settings: Settings {
         app: "Settings",

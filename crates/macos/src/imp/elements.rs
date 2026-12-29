@@ -62,6 +62,11 @@ pub fn of_app(pid: i32, timeout: f32) -> Option<CFType> {
     owned(unsafe { AXUIElementCreateApplication(pid) }, timeout)
 }
 
+/// Whether an app answers within `timeout`: not while its main thread is at work.
+pub fn answers(pid: i32, timeout: f32) -> bool {
+    of_app(pid, timeout).is_some_and(|el| attr(el.as_CFTypeRef(), "AXRole").is_some())
+}
+
 fn system_wide(timeout: f32) -> Option<CFType> {
     owned(unsafe { AXUIElementCreateSystemWide() }, timeout)
 }

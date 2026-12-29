@@ -16,6 +16,7 @@ pub mod prompts;
 pub mod provider;
 pub mod run_lock;
 pub mod screen;
+pub mod scripts;
 pub mod ui;
 
 pub use action::{Action, ActionResult, Button, Direction, PlannedAction, Point};

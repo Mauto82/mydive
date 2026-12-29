@@ -22,7 +22,9 @@ cleanup() {
 trap cleanup EXIT
 
 tart clone "$GOLDEN" "$RUN"
-tart run "$RUN" >/dev/null 2>&1 &
+# Tart shares the clipboard with this Mac by default: what the agent copies in the VM would replace
+# the developer's, and theirs would be in reach of the model.
+tart run "$RUN" --no-clipboard >/dev/null 2>&1 &
 for _ in $(seq 1 60); do tart exec "$RUN" true 2>/dev/null && break; sleep 3; done
 # The host side of the VM network (bridge with 192.168.64.1) exists only while a VM runs.
 # It can take a few seconds to get its address: retry until the VM reaches Ollama.

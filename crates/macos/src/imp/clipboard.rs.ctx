@@ -1,0 +1,19 @@
+purpose: "What the clipboard holds, whether it changed, and pasting a script through it"
+
+tensions:
+  - "paste gives back every item in every form it had (a picture, files), unless something was copied meanwhile. Two things are not put back: a password (ConcealedType), which its manager clears only while it is the last thing copied, so ours would stay; and a copy from another device, which could take long to arrive"
+  - "Nothing says when the app has read the clipboard, so it waits a second and then until the app answers accessibility (elements::answers): a script still running keeps Blender's main thread busy, and it would paste the user's own content, which the next screenshot sends to the model. If it does not answer in 30 s the clipboard stays empty and the action fails"
+  - "Only scripts go this way, which cannot be typed: other text is typed (keyboard.rs)"
+  - "The script is marked as passing (nspasteboard.org) so clipboard managers do not keep it"
+
+conceptualTests:
+  - name: "The clipboard comes back"
+    steps:
+      - action: "a picture and a file are on the clipboard, a script is pasted"
+        expect: "the app gets the script; then both are there again in the same forms"
+      - action: "the user copies something during the paste"
+        expect: "what the user copied stays"
+      - action: "a password marked as concealed is on the clipboard, a script is pasted"
+        expect: "the clipboard ends empty"
+      - action: "the app does not answer after the paste"
+        expect: "the clipboard ends empty and the action fails"

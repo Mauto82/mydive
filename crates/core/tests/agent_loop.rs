@@ -65,6 +65,8 @@ struct Fake {
     hidden_extension: Option<&'static str>,
     /// The file being renamed and the others in its folder.
     renaming: Option<(&'static str, &'static [&'static str])>,
+    /// The text on the clipboard, and how many times something was copied.
+    clipboard: Mutex<(Option<&'static str>, i64)>,
     /// Another system than macOS.
     os: Option<&'static Os>,
     /// How many more times the screen is found locked, from the first call that runs on.
@@ -179,6 +181,12 @@ impl Platform for Fake {
     }
     fn type_text(&self, text: &str) -> Result<()> {
         self.log(format!("type {text}"));
+        if let Some((k, app)) = self.key_moves_to
+            && k == format!("type {text}")
+        {
+            *self.front.lock().unwrap() = Some(app.into());
+            *self.active.lock().unwrap() = Some(app.into());
+        }
         if text == "\n" && self.return_opens.is_some() {
             *self.default_button.lock().unwrap() = self.return_opens;
         }
@@ -235,10 +243,16 @@ impl Platform for Fake {
         })
     }
     fn clipboard_change_count(&self) -> Option<i64> {
-        None
+        let (text, count) = *self.clipboard.lock().unwrap();
+        text.map(|_| count)
     }
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>> {
-        Err(vec![])
+        let (text, _) = *self.clipboard.lock().unwrap();
+        text.map(String::from).ok_or(vec![])
+    }
+    fn paste_script(&self, text: &str) -> Result<bool> {
+        self.log(format!("paste {text}"));
+        Ok(true)
     }
     fn opens_at(&self, x: f64, _: f64) -> Option<String> {
         // A Finder row of a .command, at x 900.
@@ -2290,6 +2304,7 @@ static PC: Os = Os {
         terminals: &["cmd.exe"],
         mydive: "mydive.exe",
         calculator: "calc.exe",
+        scripts: &[],
     },
     settings: Settings {
         app: "Settings",
@@ -2464,4 +2479,213 @@ fn a_name_meant_for_another_file_is_not_typed() {
     let r = act(&mut ex, set).unwrap();
     assert!(r.text.contains("Not typed"), "{}", r.text);
     assert!(f.calls().iter().all(|c| !c.contains("Iride")));
+}
+
+const BLENDER: &str = "/Applications/Blender 5.3.app";
+const SCRIPT: &str = "import bpy\nfor x in range(3):\n    bpy.ops.mesh.primitive_cube_add()";
+
+fn in_blender(confirm: ConfirmMode, allow: bool) -> (Arc<Fake>, Executor, Arc<Asked>) {
+    let (f, ex, asked) = asking(Fake::default(), confirm, allow);
+    *f.front.lock().unwrap() = Some(BLENDER.into());
+    *f.active.lock().unwrap() = Some(BLENDER.into());
+    (f, ex, asked)
+}
+
+fn typing(text: &str) -> Action {
+    Action::Type { text: text.into() }
+}
+
+fn pressing(combo: &str) -> Action {
+    Action::Key {
+        combo: combo.into(),
+        repeat: 1,
+    }
+}
+
+#[test]
+fn scripts_are_asked_about_once_per_task() {
+    let (f, mut ex, asked) = in_blender(ConfirmMode::Risky, true);
+    // Work by hand asks nothing.
+    for a in [pressing("g"), pressing("y"), typing("-0.3\n"), left_click()] {
+        assert!(act(&mut ex, a).unwrap().ok);
+    }
+    assert!(asked.what.lock().unwrap().is_empty());
+    for a in [
+        typing(SCRIPT),
+        pressing("option+p"),
+        typing(SCRIPT),
+        pressing("option+p"),
+    ] {
+        assert!(act(&mut ex, a).unwrap().ok);
+    }
+    {
+        let what = asked.what.lock().unwrap();
+        assert_eq!(what.len(), 1, "{what:?}");
+        assert!(what[0].contains("scripts in Blender"));
+    }
+    // In one go, never key by key.
+    let calls = f.calls.lock().unwrap().join("|");
+    assert_eq!(calls.matches("paste import bpy").count(), 2, "{calls}");
+    assert!(!calls.contains("type import"), "{calls}");
+    // The next task asks again.
+    ex.new_task();
+    act(&mut ex, typing(SCRIPT)).unwrap();
+    assert_eq!(asked.what.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn every_way_of_putting_code_in_asks_and_a_no_does_nothing() {
+    for a in [
+        typing(SCRIPT),
+        typing("import os"),
+        typing("os.remove('a')"),
+        pressing("option+p"),
+        pressing("shift+9"),
+        pressing("cmd+v"),
+        pressing("ctrl+v"),
+        // Blender's own Paste, in its menus.
+        left_click(),
+    ] {
+        let (f, mut ex, asked) = in_blender(ConfirmMode::Risky, false);
+        *f.clipboard.lock().unwrap() = (Some("import os"), 7);
+        let r = act(&mut ex, a.clone());
+        assert_eq!(
+            r.unwrap_err(),
+            Abort::Denied("scripts in Blender".into()),
+            "{a:?}"
+        );
+        assert_eq!(asked.what.lock().unwrap().len(), 1, "{a:?}");
+        let calls = f.calls.lock().unwrap().join("|");
+        assert!(
+            !["paste", "type", "key", "click"]
+                .iter()
+                .any(|c| calls.contains(c)),
+            "{calls}"
+        );
+    }
+}
+
+#[test]
+fn code_elsewhere_and_the_users_own_clipboard_ask_nothing() {
+    // In TextEdit it is text, typed as always.
+    let (f, mut ex, asked) = asking(Fake::default(), ConfirmMode::Risky, false);
+    assert!(act(&mut ex, typing(SCRIPT)).unwrap().ok);
+    assert!(!f.calls.lock().unwrap().join("|").contains("paste"));
+    // Code the user copied before the task: clicking in Blender does not paste it.
+    let fake = Fake {
+        clipboard: Mutex::new((Some("import os"), 7)),
+        ..Fake::default()
+    };
+    let (f, mut ex, asked2) = asking(fake, ConfirmMode::Risky, false);
+    *f.front.lock().unwrap() = Some(BLENDER.into());
+    *f.active.lock().unwrap() = Some(BLENDER.into());
+    assert!(act(&mut ex, left_click()).unwrap().ok);
+    assert!(asked.what.lock().unwrap().is_empty() && asked2.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_model_reads_once_how_to_work_in_blender() {
+    let (f, mut ex, _) = in_blender(ConfirmMode::Risky, true);
+    let note = "Blender runs Python scripts";
+    assert!(act(&mut ex, pressing("g")).unwrap().text.contains(note));
+    assert!(!act(&mut ex, pressing("y")).unwrap().text.contains(note));
+    // It starts over from its notes: told again.
+    ex.forgotten();
+    assert!(act(&mut ex, pressing("g")).unwrap().text.contains(note));
+    *f.front.lock().unwrap() = Some(TEXTEDIT.into());
+    *f.active.lock().unwrap() = Some(TEXTEDIT.into());
+    ex.forgotten();
+    assert!(!act(&mut ex, pressing("g")).unwrap().text.contains(note));
+}
+
+#[test]
+fn a_script_can_be_longer_than_other_text() {
+    let long = format!("import bpy\n{}", "x = 1\n".repeat(1500));
+    let (_, mut ex, _) = in_blender(ConfirmMode::Risky, true);
+    assert!(act(&mut ex, typing(&long)).unwrap().ok);
+    let too_long = "x = 1\n".repeat(4000);
+    assert!(!act(&mut ex, typing(&too_long)).unwrap().ok);
+    let (_, mut ex, _) = asking(Fake::default(), ConfirmMode::Risky, true);
+    assert!(!act(&mut ex, typing(&long)).unwrap().ok);
+}
+
+#[test]
+fn code_written_elsewhere_counts_in_blender() {
+    // Saved from TextEdit, opened in Blender: nothing tells the click that runs it.
+    let (f, mut ex, asked) = asking(Fake::default(), ConfirmMode::Risky, false);
+    act(&mut ex, typing(SCRIPT)).unwrap();
+    let to_blender = || {
+        *f.front.lock().unwrap() = Some(BLENDER.into());
+        *f.active.lock().unwrap() = Some(BLENDER.into());
+    };
+    to_blender();
+    assert!(asked.what.lock().unwrap().is_empty());
+    let drag = Action::Drag {
+        from: Point::new(100, 100),
+        to: Point::new(100, 200),
+    };
+    for a in [left_click(), drag, pressing("return"), typing("a.py\n")] {
+        assert!(act(&mut ex, a.clone()).is_err(), "{a:?}");
+    }
+}
+
+#[test]
+fn code_in_bits_and_by_name_is_asked_about() {
+    for (first, then) in [
+        (typing("imp"), typing("ort os")),
+        (pressing("o"), pressing("s")),
+        (typing("for exit"), typing(".a in exec,:pass")),
+        (pressing("g"), pressing("f3")),
+    ] {
+        let (_, mut ex, asked) = in_blender(ConfirmMode::Risky, false);
+        let _ = act(&mut ex, first);
+        assert!(act(&mut ex, then.clone()).is_err(), "{then:?}");
+        assert!(!asked.what.lock().unwrap().is_empty());
+    }
+    // Numbers one after the other are not lines of code.
+    let (_, mut ex, asked) = in_blender(ConfirmMode::Risky, false);
+    for a in [
+        pressing("s"),
+        typing("0.5\n"),
+        pressing("g"),
+        typing("-1\n"),
+        typing("gatto.blend\n"),
+    ] {
+        assert!(act(&mut ex, a).unwrap().ok);
+    }
+    assert!(asked.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn blender_coming_to_the_front_stops_code_being_typed() {
+    let fake = Fake {
+        key_moves_to: Some(("type a", BLENDER)),
+        ..Fake::default()
+    };
+    let (f, mut ex, _) = asking(fake, ConfirmMode::Risky, false);
+    let r = act(&mut ex, typing("a\nimport os\n")).unwrap();
+    assert!(
+        !r.ok && r.text.contains("Blender came to the front"),
+        "{}",
+        r.text
+    );
+    assert!(!f.calls.lock().unwrap().join("|").contains("import"));
+}
+
+#[test]
+fn a_clients_yes_says_when_it_ends_and_what_it_wrote_still_counts() {
+    let (f, ex, asked) = in_blender(ConfirmMode::Risky, true);
+    let mut ex = ex.for_client();
+    act(&mut ex, typing(SCRIPT)).unwrap();
+    assert!(asked.what.lock().unwrap()[0].contains("until it does nothing for 10 minutes"));
+    // The next task: what the last one wrote is still there to run.
+    ex.new_task();
+    act(&mut ex, left_click()).unwrap();
+    assert_eq!(asked.what.lock().unwrap().len(), 2);
+    // So does a task handed to myDive's own agent.
+    let (_, other, asked) = in_blender(ConfirmMode::Risky, true);
+    let mut other = other.after(&ex);
+    act(&mut other, left_click()).unwrap();
+    assert_eq!(asked.what.lock().unwrap().len(), 1);
+    drop(f);
 }
