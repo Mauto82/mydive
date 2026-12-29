@@ -294,7 +294,7 @@ impl Platform for Fake {
     }
     fn scroll_position(&self, _: f64, _: f64, horizontal: bool) -> Option<f64> {
         let (at, max) = (*self.list.lock().unwrap())?;
-        (self.list_bar && !horizontal).then(|| at as f64 / max as f64)
+        (self.list_bar && !horizontal).then_some(at as f64 / max as f64)
     }
     fn ui_target(&self, id: u32) -> Option<UiTarget> {
         let (_, app, label, center) = self.controls.iter().find(|c| c.0 == id)?;

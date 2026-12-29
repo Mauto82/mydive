@@ -4,6 +4,7 @@ tensions:
   - "X11 only. On Wayland no program can see the whole screen or send keys to another one without the compositor's leave, given by hand each time: the point of the Linux build is a virtual machine we control, where the X11 session is a choice (docs/analisi-fattibilita.md)"
   - "An embedded terminal (an editor's panel, a file manager's plugin) is told by the role of the focused element, so active_app answers a terminal while the window is another app's. A canvas that draws a terminal by itself (Electron editors) has no such role and is not told"
   - "alt+f2 is refused: the run dialog of GNOME and Cinnamon is part of the shell and no window, so nothing says that the keys go there. A window of a panel that takes keys counts as a terminal for the same reason"
+  - "names_beside is not answered yet, so a new name typed on the wrong file is not noticed here (experiments section 76). Thunar renames in a window whose title is the file's name, but the model sees it too late when it types in the same step"
   - "Input and pictures need no permission on X11: every program of the session has them. permissions() says whether the server has XTEST and gives a picture, missing() what else the desktop lacks"
   - "What needs a desktop is tested on one (tests/desktop.rs), ignored by default and only with MYDIVE_DESKTOP_TEST set: the container of spike/linux, never a computer in use"
 
