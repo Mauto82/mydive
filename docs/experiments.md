@@ -2690,8 +2690,31 @@ actions confirmed by a small script that clicks Allow. The question came once in
 - **Not shown.** One model, one to three tries per subject, and the note tuned on these same subjects.
   The held-out run was made before the last changes to the note, which only appears in Blender. Still
   possible without a question: running with a click a script that was already in the file opened. Local
-  models have a smaller context (16384 tokens), which a few scripts fill. Not tried: the app itself,
-  Windows (no note and no paste there).
+  models have a smaller context (16384 tokens), which a few scripts fill. Not tried: Windows (no note
+  and no paste there). The app itself came later (section 78).
+
+## 78. 0.3.0 in the real app: the question, and the update from 0.2.4 (2026-12-29)
+
+**Question.** Scripts in Blender had only been tried from the command line (section 77). Does the
+question work in the app, and does 0.3.0 take the place of 0.2.4 as the notes tell users to do?
+
+**Test.** The app built for the release, in a disposable VM with Blender 5.3.0, app in Italian,
+glm-5.4:cloud, "Go on alone" for up to 20 minutes. The "user" was a script that clicks the orb,
+types and clicks the bubble's buttons. One try each.
+
+| What | Result |
+|---|---|
+| "Disegna un bel gatto arancione in Blender", Allow clicked | a cat, whole in the frame: 10 steps, 136 s with the wait for the answer |
+| Questions in that task | 1, in Italian, readable whole in the bubble |
+| A second drawing, same app still open | asked again; Deny ended the task and nothing went in |
+| The clipboard after both | what it held before |
+| 0.2.4 from its disk image, then 0.3.0 from its own in the same place | the settings unchanged, "calcola 12 per 12" ended with 144 in 5 steps, 14 s |
+
+- **One defect found.** After Deny the bubble said "non hai consentito: scripts in Blender", half in
+  English. The refusal of scripts now has its own message, in the app and for Claude's connection; the
+  final build, installed over the first, says "non hai consentito gli script in Blender".
+- **Not shown.** The update ran on a VM where permissions are given to whatever starts the app, so
+  what macOS asks after an update was not seen. Local models and the app's voice were not tried.
 
 ## Open questions
 

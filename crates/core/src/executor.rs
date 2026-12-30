@@ -189,6 +189,8 @@ pub enum Abort {
     Takeover(String),
     /// The action the user said no to.
     Denied(String),
+    /// The app the user allows no scripts in.
+    DeniedScripts(&'static str),
     Stopped,
 }
 
@@ -553,7 +555,7 @@ impl Executor {
             return Err(Abort::Stopped);
         }
         if !allowed {
-            return Err(Abort::Denied(format!("scripts in {}", app.name)));
+            return Err(Abort::DeniedScripts(app.name));
         }
         self.scripts_allowed = Some(app.name);
         self.after_answer(before);

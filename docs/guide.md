@@ -70,6 +70,12 @@ show what it is doing.
   that deletes, sends or pays (in English or Italian), myDive asks in the orb's bubble. It goes by
   the button's name: a message sent with Return from a chat, or a button on a page the browser
   does not describe to macOS, is not asked about. Under **Settings › General › Ask before** you can make it ask before every action.
+- **Drawing in Blender:** one sentence is enough ("draw a nice orange cat in Blender"). myDive
+  writes Python scripts, runs them in Blender and looks at the picture. A script can do whatever you
+  can on the Mac, and myDive does not check it, so it asks first, once per task: **Deny** ends the
+  task. Your clipboard is given back after each script. It recognises code before it goes in, but a
+  click that runs a script already inside a file you opened is not asked about: open only files you
+  trust. Drawings are not always right: look before you use them.
 - **Checking the result:** before saying it is done, myDive looks at a fresh screenshot and checks
   the result: twice by default (**Check the result before finishing**).
 - **The step limit:** after the number of steps in **Step limit** (30 by default), myDive asks
@@ -79,8 +85,8 @@ show what it is doing.
 - **Long tasks, while you are away:** with **At the step limit** set to **Go on alone**, myDive
   does not ask: at each limit it takes stock, writes itself notes and goes on, for up to the time
   in **Alone for at most**. It stops and waits for you when that time is over, when it is stuck
-  twice in a row, or when an action needs your yes (quitting, deleting, sending, paying): the
-  question stays there until you are back. Leave the Mac unlocked and open: myDive keeps the
+  twice in a row, or when an action needs your yes (quitting, deleting, sending, paying, scripts in
+  Blender): the question stays there until you are back. Leave the Mac unlocked and open: myDive keeps the
   display on while it works, and if the screen locks it waits for you to unlock it. Anybody near
   the Mac can use it meanwhile.
 
