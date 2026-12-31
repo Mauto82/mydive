@@ -6,7 +6,9 @@ use anyhow::{Result, anyhow, bail};
 use image::RgbaImage;
 use mydive_core::Os;
 use mydive_core::action::Button;
-use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
+use mydive_core::platform::{
+    Area, Display, Focus, Platform, Spot, TypingTarget, UiTarget, WindowSig,
+};
 use mydive_core::region::Rect;
 use mydive_core::ui::{MenuItem, OtherWindow, UiView};
 
@@ -91,6 +93,12 @@ fn there(px: f64, py: f64) -> (f64, f64) {
 fn here((px, py): (f64, f64)) -> (f64, f64) {
     let (ox, oy) = screen::origin();
     (px - ox, py - oy)
+}
+
+fn area_here(r: Rect) -> Area {
+    let (left, top) = here((r.left.into(), r.top.into()));
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    (left, top, w.into(), h.into())
 }
 
 fn target_here(mut t: UiTarget) -> UiTarget {
@@ -264,11 +272,26 @@ impl Platform for LinuxPlatform {
         }
     }
 
-    fn front_area(&self) -> Option<(f64, f64, f64, f64)> {
-        let r = window_list::frame_rect(window_list::front_window()?)?;
-        let (left, top) = here((r.left.into(), r.top.into()));
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        Some((left, top, w.into(), h.into()))
+    fn focus(&self) -> Option<Focus> {
+        let (role, label, rect) = elements::focus()?;
+        let area = rect.map(area_here);
+        Some(Focus { role, label, area })
+    }
+
+    fn in_front_window(&self, what: Spot) -> Option<bool> {
+        let w = match what {
+            Spot::Control(id) => controls::window_of(id),
+            Spot::Point(x, y) => {
+                let (x, y) = there(x, y);
+                window_list::window_at(x, y)
+            }
+        };
+        window_list::is_in_front(w?)
+    }
+
+    fn front_areas(&self) -> Vec<Area> {
+        let frames = window_list::front_frames().unwrap_or_default();
+        frames.into_iter().map(area_here).collect()
     }
 
     fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {

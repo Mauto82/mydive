@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use mydive_core::platform::{TypingTarget, UNREADABLE, UiTarget};
+use mydive_core::region::Rect;
 use mydive_core::ui::risky_label;
 use x11rb::protocol::xproto::Window;
 
@@ -259,11 +260,24 @@ pub fn typing_target() -> TypingTarget {
 /// other, also with its dots.
 const NAMES_PASSWORDS: [&str; 4] = ["gtk", "Qt", "Chromium", "Gecko"];
 
-/// Whether what has the keys is a password field: [`is_password`].
+/// Whether what has the keys is a password field: [`is_password`]. Suggestions under a field can
+/// have the focus while the keys go to the field, so what no text goes into says nothing.
 pub fn password_field() -> Option<bool> {
     ask(|r| {
         let n = focused(r)?.chain.into_iter().next()?;
-        is_password(r, &n)
+        let field = n.role == role::PASSWORD || n.is(state::EDITABLE);
+        is_password(r, &n).filter(|_| field)
+    })?
+}
+
+/// Role, label and place of what has the keys. No place in GTK 4, which can leave the margins of
+/// its boxes out of it: in zenity's password dialog the caret is 32 points below its field.
+pub fn focus() -> Option<(String, String, Option<Rect>)> {
+    ask(|r| {
+        let f = focused(r)?;
+        let n = f.chain.first()?;
+        let place = n.rect.filter(|_| !f.shift.in_window);
+        Some((role_of(n), label_of(r, n), place))
     })?
 }
 

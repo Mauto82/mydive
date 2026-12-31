@@ -169,10 +169,19 @@ pub trait Platform: Send + Sync {
     fn password_field(&self, element: Option<u32>) -> Option<bool> {
         Some(self.ui_target(element?)?.role == PASSWORD_FIELD)
     }
-    /// Where the front window is, its frame included: left, top, width and height in global
-    /// logical points. `None` when the platform cannot tell, and then the whole screen counts.
-    fn front_area(&self) -> Option<(f64, f64, f64, f64)> {
+    /// What has the keys, when the platform can name it.
+    fn focus(&self) -> Option<Focus> {
         None
+    }
+    /// Whether this is in the window in front, or in a menu or a dialog of it. `None` when the
+    /// platform cannot tell, or for a panel, which is never in front.
+    fn in_front_window(&self, _what: Spot) -> Option<bool> {
+        None
+    }
+    /// Where the front window is, its frame included, and for a dialog the windows of its app too.
+    /// Empty when the platform cannot tell, and then the whole screen counts.
+    fn front_areas(&self) -> Vec<Area> {
+        Vec::new()
     }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),
     /// when there is one and the platform can tell.
@@ -248,6 +257,24 @@ pub trait Platform: Send + Sync {
     fn ui_press_menu(&self, _path: &[String]) -> Result<String> {
         bail!("menus by path are not supported on this platform: click the menu instead")
     }
+}
+
+/// Left, top, width and height in global logical points.
+pub type Area = (f64, f64, f64, f64);
+
+/// What an action goes to: a control by its number, or a point in global logical points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Spot {
+    Control(u32),
+    Point(f64, f64),
+}
+
+/// The element that has the keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Focus {
+    pub role: String,
+    pub label: String,
+    pub area: Option<Area>,
 }
 
 /// A control the model named by number, as the executor checks it.

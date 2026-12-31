@@ -5,8 +5,8 @@
 //! 2026-07-28 it may not: the call itself answers "input required", and the client sends it again
 //! with the answer. The call goes on where it was, so it waits here in between ([`Parked`]).
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,7 @@ use rmcp::model::{
     ElicitResult, ElicitationAction, ElicitationSchema, InputRequest, InputRequiredResult,
     ProgressToken, ProtocolVersion, ServerRequest,
 };
-use rmcp::service::{PeerRequestOptions, RequestContext, ServiceError};
+use rmcp::service::{PeerRequestOptions, RequestContext};
 use rmcp::{ErrorData as McpError, Peer, RoleServer};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
@@ -33,13 +33,18 @@ pub const ASK_WAIT: Duration = Duration::from_secs(20 * 60);
 const KEPT: Duration = Duration::from_secs(10 * 60);
 /// The one field of the form, and the name of the question among those of a result.
 const ALLOW: &str = "allow";
+/// After this many questions in a row without a yes or a no, no more are asked. A few times it may
+/// be somebody asleep; for ever, it would be a message to them every time the wait is over.
+pub(crate) const MOST_UNANSWERED: u8 = 3;
+/// How many answered questions are remembered, to know an answer that comes twice.
+const SPENT: usize = 64;
 
 /// Why there was no yes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum No {
     /// Somebody said no.
     Said,
-    /// The question was put, and nobody answered it.
+    /// The question was put, and nothing came back that is a yes or a no.
     Unanswered(String),
     /// Nobody could be asked.
     Unasked(String),
@@ -50,6 +55,10 @@ pub(crate) enum No {
 impl No {
     fn unasked(why: impl Into<String>) -> Self {
         Self::Unasked(why.into())
+    }
+
+    fn unanswered(why: impl Into<String>) -> Self {
+        Self::Unanswered(why.into())
     }
 
     /// For the client's model. Nothing for a plain no.
@@ -89,7 +98,7 @@ enum Way {
 
 /// What a call does that its client must hear of.
 enum Event {
-    Asks(String, oneshot::Sender<Result<ElicitResult, No>>),
+    Asks(String, oneshot::Sender<Result<(), No>>),
     Ends(Result<CallToolResponse, McpError>),
 }
 
@@ -102,39 +111,23 @@ impl Line {
         self.progress.clone()
     }
 
-    /// Only an accepted form with `allow` ticked, and nothing else in it, is a yes.
     async fn ask(&self, question: String, limit: Duration) -> Result<(), No> {
-        let answer = match &self.way {
-            Way::Request(peer) => self.by_request(peer, question, limit).await?,
+        match &self.way {
+            Way::Request(peer) => self.by_request(peer, question, limit).await,
             Way::Rounds(client) => {
                 let (tx, mut rx) = oneshot::channel();
                 let gone = || No::unasked("the MCP client went away");
                 client.send(Event::Asks(question, tx)).map_err(|_| gone())?;
                 tokio::select! {
                     biased;
-                    () = self.ct.cancelled() => return Err(No::Cancelled),
-                    answer = &mut rx => answer.map_err(|_| gone())??,
-                    () = tokio::time::sleep(limit) => return Err(late(limit)),
+                    () = self.ct.cancelled() => Err(No::Cancelled),
+                    answer = &mut rx => answer.map_err(|_| gone())?,
+                    () = tokio::time::sleep(limit) => Err(late(limit)),
                 }
             }
-            Way::Nowhere => {
-                return Err(No::unasked(
-                    "this MCP client cannot put a question to its user (it does not declare \
-                     elicitation), and myDive runs with --ask-via client",
-                ));
-            }
-        };
-        match (answer.action, answer.content) {
-            (ElicitationAction::Accept, Some(form)) if form == json!({ ALLOW: true }) => Ok(()),
-            (ElicitationAction::Accept, Some(form)) if form == json!({ ALLOW: false }) => {
-                Err(No::Said)
-            }
-            (ElicitationAction::Decline, _) => Err(No::Said),
-            (ElicitationAction::Cancel, _) => Err(No::Unanswered(
-                "the question was closed without an answer".into(),
-            )),
-            _ => Err(No::unasked(
-                "the MCP client sent back something else than a yes or a no",
+            Way::Nowhere => Err(No::unasked(
+                "this MCP client cannot put a question to its user (it does not declare \
+                 elicitation), and myDive runs with --ask-via client",
             )),
         }
     }
@@ -144,21 +137,23 @@ impl Line {
         peer: &Peer<RoleServer>,
         question: String,
         limit: Duration,
-    ) -> Result<ElicitResult, No> {
-        let failed = |e: ServiceError| No::unasked(format!("the MCP client did not ask: {e}"));
+    ) -> Result<(), No> {
         let request = ServerRequest::ElicitRequest(ElicitRequest::new(form(question)));
         let mut sent = peer
             .send_cancellable_request(request, PeerRequestOptions::no_options())
             .await
-            .map_err(failed)?;
+            .map_err(|e| No::unasked(format!("the MCP client cannot be reached: {e}")))?;
         let no = tokio::select! {
             biased;
             () = self.ct.cancelled() => No::Cancelled,
             answer = &mut sent.rx => {
                 return match answer {
-                    Ok(Ok(ClientResult::ElicitResult(answer))) => Ok(answer),
-                    Ok(Ok(_)) => Err(No::unasked("the MCP client answered something else")),
-                    Ok(Err(e)) => Err(failed(e)),
+                    Ok(Ok(ClientResult::ElicitResult(answer))) => verdict(answer),
+                    Ok(Ok(_)) => Err(No::unanswered(ODD)),
+                    // It may have failed with the question already in front of somebody.
+                    Ok(Err(e)) => {
+                        Err(No::Unanswered(format!("the MCP client answered with an error: {e}")))
+                    }
                     Err(_) => Err(No::unasked("the MCP client went away")),
                 };
             }
@@ -167,6 +162,25 @@ impl Line {
         // So that the question does not stay open where nobody waits for it any more.
         let _ = sent.cancel(no.why().map(String::from)).await;
         Err(no)
+    }
+}
+
+const ODD: &str = "the MCP client sent back something else than a yes or a no";
+
+/// Only an accepted form with `allow` ticked, and nothing else in it, is a yes. A client can leave
+/// a box that is not ticked out of the form.
+fn verdict(answer: ElicitResult) -> Result<(), No> {
+    let form = answer.content.unwrap_or_default();
+    match answer.action {
+        ElicitationAction::Accept if form == json!({ ALLOW: true }) => Ok(()),
+        ElicitationAction::Accept if form == json!({ ALLOW: false }) || form == json!({}) => {
+            Err(No::Said)
+        }
+        ElicitationAction::Decline => Err(No::Said),
+        ElicitationAction::Cancel => {
+            Err(No::unanswered("the question was closed without an answer"))
+        }
+        _ => Err(No::unanswered(ODD)),
     }
 }
 
@@ -199,7 +213,7 @@ struct Live {
 struct Parked {
     call: Live,
     what: (String, Value),
-    answer: oneshot::Sender<Result<ElicitResult, No>>,
+    answer: oneshot::Sender<Result<(), No>>,
     since: Instant,
 }
 
@@ -209,8 +223,12 @@ pub struct ClientConfirmer {
     /// The call that has the desktop.
     line: Mutex<Option<Line>>,
     no: Mutex<Option<No>>,
+    /// Questions in a row without a yes or a no.
+    unanswered: AtomicU8,
     asking: AtomicBool,
     parked: Mutex<HashMap<String, Parked>>,
+    /// The keys of the last ones answered.
+    spent: Mutex<VecDeque<String>>,
     gone: CancellationToken,
 }
 
@@ -231,8 +249,10 @@ impl ClientConfirmer {
             limit,
             line: Mutex::default(),
             no: Mutex::default(),
+            unanswered: AtomicU8::new(0),
             asking: AtomicBool::new(false),
             parked: Mutex::default(),
+            spent: Mutex::default(),
             gone: CancellationToken::new(),
         }
     }
@@ -246,6 +266,11 @@ impl ClientConfirmer {
     /// Why the last question got no yes.
     pub(crate) fn last_no(&self) -> Option<No> {
         lock(&self.no).clone()
+    }
+
+    /// Too many questions got no answer: whoever would get the next one is left in peace.
+    pub(crate) fn gave_up(&self) -> bool {
+        self.unanswered.load(Ordering::Relaxed) >= MOST_UNANSWERED
     }
 
     /// A question waits for its answer, and the desktop with it.
@@ -271,6 +296,14 @@ impl ClientConfirmer {
             eprintln!("mydive mcp: taken as a no: {why}");
         }
         let yes = answer.is_ok();
+        match &answer {
+            Ok(()) | Err(No::Said) => self.unanswered.store(0, Ordering::Relaxed),
+            Err(No::Unanswered(_) | No::Cancelled) => {
+                let more = self.unanswered.load(Ordering::Relaxed).saturating_add(1);
+                self.unanswered.store(more, Ordering::Relaxed);
+            }
+            Err(No::Unasked(_)) => {}
+        }
         *lock(&self.no) = answer.err();
         yes
     }
@@ -344,27 +377,38 @@ impl ClientConfirmer {
         token: Option<ProgressToken>,
     ) -> Result<CallToolResponse, McpError> {
         let Some(parked) = lock(&self.parked).remove(key) else {
-            return Ok(error_result(
-                "Refused: this answers no open question (it was answered already, its time was \
-                 over, or myDive was restarted), so nothing was done. Take a new look and send \
-                 the action again without requestState: the user is asked again.",
-            )
+            let known = lock(&self.spent).iter().any(|k| k == key);
+            return Ok(error_result(if known {
+                "Refused: this answer was used already, and what it allowed may have been done. \
+                 Take a new look first, and send the action again (without requestState) only if \
+                 it was not: the user is asked again."
+            } else {
+                "Refused: this answers no question that is open here (its time was over, or \
+                 myDive was restarted since), so this call did nothing. Take a new look, and send \
+                 the action again without requestState if it is still to be done: the user is \
+                 asked again."
+            })
             .into());
         };
-        // The call is lost with its question, as after any odd answer.
-        if what(&request) != parked.what {
-            parked.call.ct.cancel();
-            return Ok(error_result(
-                "Refused: the answer came back with another action than the one the user was \
-                 asked about, so neither was done.",
-            )
-            .into());
+        {
+            let mut spent = lock(&self.spent);
+            spent.truncate(SPENT - 1);
+            spent.push_front(key.to_string());
         }
+        let same = what(&request) == parked.what;
         let answer = request
             .input_responses
             .and_then(|mut all| all.remove(ALLOW))
             .and_then(|a| serde_json::from_value(a).ok())
-            .ok_or(No::unasked("the MCP client came back without an answer"));
+            .ok_or(No::unanswered("the MCP client came back without an answer"))
+            .and_then(verdict);
+        // A yes is to the question that was put. A no is a no, whatever it comes with.
+        let answer = answer.and_then(|()| match same {
+            true => Ok(()),
+            false => Err(No::unanswered(
+                "the answer came back with another action than the one that was asked about",
+            )),
+        });
         // Too late: the call has ended with a no, which is the next event.
         let _ = parked.answer.send(answer);
         self.round(parked.call, parked.what, round, token).await

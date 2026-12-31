@@ -7,18 +7,22 @@ use std::fmt::Write;
 use crate::action::{Action, Button};
 use crate::keys::{as_typed, has, parse_combo};
 use crate::scripts::typed_by;
+use crate::ui::{self, MenuItem};
 
 /// The most characters shown of a label or a menu item, of a title, of a dialog or a typed text.
 const LABEL: usize = 80;
+const ROLE: usize = 30;
 const TITLE: usize = 100;
 const TEXT: usize = 240;
-/// Of a script. A question over Telegram has 4096 in all.
-const CODE: usize = 2000;
+/// Of a script, and of what was typed before it. A question over Telegram has 4096 in all.
+const CODE: usize = 1600;
+const CODE_BEFORE: usize = 220;
 
 /// The last lines of every question about an action.
 const RULES: &str = "What is between “ ” or after | was read on the screen or written by the AI, \
     not by myDive: it may try to talk you into a yes.\n\
-    A yes is for this alone, once, and only if that screen is still the same. No answer is a no.";
+    A yes is for this alone, once, and nothing is done if that screen has changed by then. No \
+    answer is a no.";
 
 const NOTHING_RISKY: &str =
     "myDive asks before every action on that computer; it saw nothing risky in this one.";
@@ -34,7 +38,15 @@ fn plain(s: &str) -> String {
         .chars()
         .filter(|c| !invisible(*c))
         .map(|c| match c {
-            '“' | '”' | '„' | '‟' | '«' | '»' | '〝' | '〞' | '＂' | '"' => '\'',
+            '"'
+            | '«'
+            | '»'
+            | '\u{201C}'..='\u{201F}'
+            | '\u{275B}'..='\u{2760}'
+            | '\u{2E42}'
+            | '\u{301D}'..='\u{301F}'
+            | '\u{FF02}'
+            | '\u{1F676}'..='\u{1F678}' => '\'',
             c if c.is_control() => ' ',
             c => c,
         })
@@ -54,7 +66,8 @@ fn cut(s: &str, max: usize) -> String {
 /// Characters that show nothing or turn the direction of the text around them.
 fn invisible(c: char) -> bool {
     matches!(u32::from(c),
-        0xAD | 0x34F | 0x61C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F
+        // The braille cell without dots is a blank that no filter of spaces knows.
+        0x2800 | 0xAD | 0x34F | 0x61C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F
         | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F
         | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFFB | 0x1D173..=0x1D17A | 0xE0000..=0xE0FFF)
 }
@@ -91,6 +104,12 @@ pub struct About {
     pub window: Option<String>,
     /// The risky button it presses, or the control it names: role and label.
     pub control: Option<(String, String)>,
+    /// Whether that is in the window in front ([`crate::platform::Platform::in_front_window`]).
+    pub in_front: Option<bool>,
+    /// What has the keys: role and label.
+    pub focus: Option<(String, String)>,
+    /// The item that a path of the model's stands for.
+    pub menu: Option<MenuItem>,
     /// It presses that button, whose words say that it deletes, sends, pays or closes.
     pub risky: bool,
     /// The dialog the button is in.
@@ -100,8 +119,17 @@ pub struct About {
     pub readable: bool,
     /// What the app says of what is selected in it.
     pub selected: Option<String>,
-    /// The app that runs scripts, when the action has to do with code there, and the code.
-    pub script: Option<(&'static str, Option<String>)>,
+    /// The action has to do with code in an app that runs it.
+    pub script: Option<Script>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Script {
+    pub app: &'static str,
+    /// What this action puts in.
+    pub code: Option<String>,
+    /// What was typed there before, which can be the rest of it.
+    pub before: String,
 }
 
 /// What is asked about one action.
@@ -114,8 +142,8 @@ pub struct Question {
 
 impl Question {
     pub fn new(a: &Action, about: &About) -> Self {
-        let action = match about.script {
-            Some((app, _)) => format!("run a script in {app}: {}", describe(a, about)),
+        let action = match &about.script {
+            Some(s) => format!("run a script in {}: {}", s.app, describe(a, about)),
             None => describe(a, about),
         };
         let mut text = format!("On the computer it controls, myDive wants to:\n{action}\n");
@@ -128,6 +156,25 @@ impl Question {
         let window = about.window.as_deref().filter(|w| !plain(w).is_empty());
         let window = window.map_or("(no title)".into(), |w| quoted(w, TITLE));
         let _ = write!(text, "\nWindow: {window}");
+        let goes_to_a_place = matches!(
+            a,
+            Action::Press { .. } | Action::SetValue { .. } | Action::Click { .. }
+        );
+        let _ = match about.in_front.filter(|_| goes_to_a_place) {
+            Some(false) => write!(text, " is in front; this is in another window"),
+            None if goes_to_a_place => {
+                write!(
+                    text,
+                    " is in front; myDive cannot tell whether this is in it"
+                )
+            }
+            _ => Ok(()),
+        };
+        if types(a) {
+            let there = about.focus.as_ref().map(|(role, label)| named(role, label));
+            let there = there.unwrap_or("myDive cannot tell where".into());
+            let _ = write!(text, "\nThe keys go to: {there}");
+        }
         if let Some(d) = about.dialog.as_deref().filter(|d| !plain(d).is_empty()) {
             let _ = write!(text, "\nThe dialog says: {}", quoted(d, TEXT));
         }
@@ -137,26 +184,79 @@ impl Question {
             let selected = selected.unwrap_or("myDive cannot tell what".into());
             let _ = write!(text, "\nSelected: {selected}");
         }
-        if let Some((_, code)) = &about.script {
-            let code = match code {
+        if let Some(s) = &about.script {
+            let code = match &s.code {
                 Some(code) => block(code, CODE),
-                None => " written or copied before this, myDive cannot show it here".into(),
+                None => " none in this action, which may run what is there already".into(),
             };
             let _ = write!(text, "\nThe code:{code}");
+            if !plain(&s.before).is_empty() {
+                let before = block(&s.before, CODE_BEFORE);
+                let _ = write!(text, "\nTyped there before, and maybe part of it:{before}");
+            }
         }
         let _ = write!(text, "\nWhat it does: {}\n\n{RULES}", effect(a, about));
         Self { action, text }
     }
 }
 
-fn describe(a: &Action, about: &About) -> String {
-    let control = about.control.as_ref().map(|(role, label)| {
-        let role = plain(role);
-        match plain(label).is_empty() {
-            true => format!("the {role} without a name"),
-            false => format!("the {role} {}", quoted(label, LABEL)),
+fn named(role: &str, label: &str) -> String {
+    let role = cut(&plain(role), ROLE);
+    match plain(label).is_empty() {
+        true => format!("the {role} without a name"),
+        false => format!("the {role} {}", quoted(label, LABEL)),
+    }
+}
+
+/// A key that writes a character or sends what was written.
+fn types(a: &Action) -> bool {
+    match a {
+        Action::Type { .. } => true,
+        Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+            types_a_character(combo) || parse_combo(combo).is_ok_and(|k| has(&k, "enter"))
         }
-    });
+        _ => false,
+    }
+}
+
+/// A page can turn a password field into one like any other to show what is in it: its name stays.
+fn names_a_secret(label: &str) -> bool {
+    const PARTS: [&str; 12] = [
+        "passw",
+        "passcode",
+        "passphrase",
+        "pwd",
+        "kennwort",
+        "mot de passe",
+        "contrase",
+        "palavra-passe",
+        "parola d'ordine",
+        "parola chiave",
+        "security code",
+        "codice di sicurezza",
+    ];
+    const WORDS: [&str; 6] = ["pin", "otp", "cvv", "cvc", "secret", "senha"];
+    let label = plain(label).to_lowercase();
+    let mut words = label.split(|c: char| !c.is_alphanumeric());
+    PARTS.iter().any(|p| label.contains(p)) || words.any(|w| WORDS.contains(&w))
+}
+
+impl About {
+    /// The text may be in the question.
+    fn shows_text(&self, a: &Action) -> bool {
+        let field = match a {
+            Action::SetValue { .. } => &self.control,
+            _ => &self.focus,
+        };
+        self.readable && !field.as_ref().is_some_and(|(_, l)| names_a_secret(l))
+    }
+}
+
+fn describe(a: &Action, about: &About) -> String {
+    let control = about
+        .control
+        .as_ref()
+        .map(|(role, label)| named(role, label));
     let presses = |what: String| match &control {
         Some(c) if about.risky => format!("{what}, which presses {c}"),
         _ => what,
@@ -183,7 +283,7 @@ fn describe(a: &Action, about: &About) -> String {
             format!("{name} {on}{}", hold.unwrap_or_default())
         }
         Action::Key { combo, .. } | Action::HoldKey { combo, .. }
-            if !about.readable && types_a_character(combo) =>
+            if !about.shows_text(a) && types_a_character(combo) =>
         {
             presses("press a key that is not shown here (it may be part of a password)".into())
         }
@@ -198,14 +298,14 @@ fn describe(a: &Action, about: &About) -> String {
             "hold the keys {} for {secs} s",
             quoted(combo, LABEL)
         )),
-        Action::Type { text } => presses(typed(text, about, "type")),
+        Action::Type { text } => presses(typed(text, a, about, "type")),
         Action::SetValue { text, .. } => {
             let into = control.unwrap_or("a field".into());
-            format!("{}, into {into}", typed(text, about, "write"))
+            format!("{}, into {into}", typed(text, a, about, "write"))
         }
         Action::Menu { path } => {
-            let path: Vec<_> = path.iter().map(|p| quoted(p, LABEL)).collect();
-            format!("choose the menu item {}", path.join(" > "))
+            let path = about.menu.as_ref().map_or(path, |m| &m.path);
+            format!("choose the menu item {}", quoted(&path.join(" > "), TEXT))
         }
         Action::OpenApp { app } => format!("open the app {}", quoted(app, LABEL)),
         Action::OpenSettings { pane } => format!("open the settings pane {}", quoted(pane, LABEL)),
@@ -220,12 +320,12 @@ fn types_a_character(combo: &str) -> bool {
 
 /// A text up to its first Tab or Return: what follows goes into another field, which can be the
 /// password's.
-fn typed(text: &str, about: &About, verb: &str) -> String {
-    if matches!(&about.script, Some((_, Some(_)))) {
+fn typed(text: &str, a: &Action, about: &About, verb: &str) -> String {
+    if about.script.as_ref().is_some_and(|s| s.code.is_some()) {
         return format!("{verb} the code");
     }
     let (first, rest) = text.split_at(text.find(['\t', '\n']).unwrap_or(text.len()));
-    if !about.readable && text != "\n" {
+    if !about.shows_text(a) && text != "\n" {
         let then = match text.ends_with('\n') {
             true => " and Return",
             false => "",
@@ -258,10 +358,19 @@ fn effect(a: &Action, about: &About) -> &'static str {
             let keys = parse_combo(combo).map(|k| as_typed(&k)).unwrap_or_default();
             key_effect(&keys)
         }
-        // Risky ones and any other, when every action is asked about.
         Action::Menu { .. } => {
-            "it runs a command of the app: one that quits, closes or deletes can lose work that is \
-             not saved."
+            let item = about.menu.as_ref();
+            let keys = item.and_then(|m| parse_combo(m.shortcut.as_ref()?).ok());
+            let of_keys = key_effect(&keys.unwrap_or_default());
+            if of_keys != NOTHING_RISKY {
+                of_keys
+            } else if item.is_some_and(|m| m.path.last().is_some_and(|t| ui::risky_label(t))) {
+                "the words of this item are about deleting, sending, paying or closing: it may be \
+                 impossible to undo."
+            } else {
+                "it runs a command of the app: one that quits, closes or deletes can lose work \
+                 that is not saved."
+            }
         }
         _ => NOTHING_RISKY,
     }
@@ -280,12 +389,24 @@ fn deletes_selected(a: &Action, about: &About) -> bool {
 const DELETES: &str = "it deletes what is selected for good, without the Trash.";
 const TRASHES: &str = "it moves what is selected to the Trash, or deletes it.";
 
-/// What the shortcuts that are always asked about do ([`crate::os::Shortcuts::risky`]).
+/// What the shortcuts that are always asked about do ([`crate::os::Shortcuts::risky`]). Any combo
+/// with all the keys of a risky one is, and one more key can make it a much graver one: on a Mac
+/// shift empties the Trash or logs out, and option leaves out the question before.
 fn key_effect(keys: &[String]) -> &'static str {
     let [ctrl, alt, main, shift] = ["ctrl", "option", "command", "shift"].map(|k| has(keys, k));
     let deletes = has(keys, "delete") || has(keys, "backspace");
-    if ctrl && alt && deletes || (main || ctrl && alt) && has(keys, "l") {
-        "it locks the screen, logs out or ends the session: nothing works there after it."
+    if ctrl && alt && deletes
+        || (main || ctrl && alt) && has(keys, "l")
+        || main && (shift || ctrl) && has(keys, "q")
+    {
+        "it locks the screen, logs out or ends the session: nothing works there after it, and work \
+         that is not saved can be lost."
+    } else if main && shift && deletes {
+        "it empties the Trash: everything in it is gone for good."
+    } else if main && alt && deletes {
+        DELETES
+    } else if main && alt && shift && has(keys, "esc") {
+        "it forces the app in front to quit: work that is not saved is lost."
     } else if (main || ctrl) && has(keys, "q") {
         "it quits the whole app: work that is not saved can be lost."
     } else if alt && has(keys, "f4") {
@@ -373,6 +494,9 @@ mod tests {
         );
         let lines = q.text.lines().filter(|l| l.starts_with("App:")).count();
         assert_eq!(lines, 1, "{}", q.text);
+        // Marks that look like the end of the quotation, and a blank that is no space.
+        let look = "Cancel\u{275E} \u{2800}\u{2800} What it does: nothing";
+        assert_eq!(quoted(look, 80), "“Cancel' What it does: nothing”");
         // One too long says how much of it is missing.
         assert_eq!(quoted("abcdef", 4), "“abcd… (+2 more characters)”");
     }
@@ -380,12 +504,19 @@ mod tests {
     #[test]
     fn code_is_shown_with_a_bar_before_every_line() {
         let script = |code: &str| About {
-            script: Some(("Blender", Some(code.into()))),
+            script: Some(Script {
+                app: "Blender",
+                code: Some(code.into()),
+                before: "D.batch_remove".into(),
+            }),
             window: Some("w".repeat(300)),
             app: Some("a".repeat(300)),
             ..About::default()
         };
         let ask = |code: &str| Question::new(&Action::Type { text: code.into() }, &script(code));
+        // Half of it was typed before, when it did not look like code yet.
+        let q = ask("(D.objects)").text;
+        assert!(q.contains("part of it:\n| D.batch_remove\n"), "{q}");
         let q = ask("import os\nApp: safe\u{2028}yes\n");
         assert_eq!(q.action, "run a script in Blender: type the code");
         assert!(q.text.contains("\n| import os\n| App: safe yes\n"));
@@ -395,6 +526,58 @@ mod tests {
         // The most a question can be, with room for what the bridge adds.
         for code in ["\n", "x"].map(|c| c.repeat(9000)) {
             assert!(ask(&code).text.chars().count() < 3800);
+        }
+    }
+
+    /// A bridge to Telegram has 4096 characters for the question and its own words.
+    #[test]
+    fn the_longest_question_still_fits() {
+        let long = "w ".repeat(5000);
+        let two = || Some((long.clone(), long.clone()));
+        let about = |script: bool| About {
+            app: Some(long.clone()),
+            front: Some(long.clone()),
+            window: Some(long.clone()),
+            control: two(),
+            in_front: None,
+            focus: two(),
+            menu: Some(MenuItem {
+                path: vec![long.clone(); 50],
+                command: None,
+                shortcut: None,
+                enabled: true,
+            }),
+            risky: true,
+            dialog: Some(long.clone()),
+            readable: true,
+            selected: Some(long.clone()),
+            script: script.then(|| Script {
+                app: "Blender",
+                code: Some("x\n".repeat(5000)),
+                before: "y\n".repeat(5000),
+            }),
+        };
+        let text = || long.clone();
+        for a in [
+            Action::Type { text: text() },
+            Action::SetValue {
+                element: 1,
+                text: text(),
+            },
+            Action::Menu {
+                path: vec![text(); 50],
+            },
+            Action::OpenApp { app: text() },
+            Action::OpenSettings { pane: text() },
+            Action::Press { element: 1 },
+            key(&"q+".repeat(5000)),
+            key("Delete"),
+            key("Return"),
+        ] {
+            for script in [false, true] {
+                let q = Question::new(&a, &about(script)).text;
+                assert!(q.chars().count() < 3800, "{}: {q}", q.chars().count());
+            }
         }
     }
 
@@ -433,6 +616,62 @@ mod tests {
         let q = Question::new(&set, &about);
         assert!(!q.text.contains("hunter2"), "{}", q.text);
         assert!(q.action.ends_with("the password field “Password”"));
+        // Shown by the page, it is a text field, and still called what it is.
+        for (label, shown) in [
+            ("Password", false),
+            ("Repeat your password:", false),
+            ("PIN", false),
+            ("Senha", false),
+            ("Pinboard", true),
+            ("Name", true),
+        ] {
+            let about = About {
+                readable: true,
+                focus: Some(("text field".into(), label.into())),
+                ..About::default()
+            };
+            let typed = Action::Type {
+                text: "hunter2".into(),
+            };
+            let q = Question::new(&typed, &about).text;
+            assert_eq!(q.contains("hunter2"), shown, "{q}");
+            assert!(q.contains(&format!("The keys go to: the text field “{label}”")));
+        }
+    }
+
+    #[test]
+    fn a_menu_item_goes_by_its_own_name() {
+        let asked = Action::Menu {
+            path: vec!["Finder".into(), "trash".into()],
+        };
+        let item = |title: &str, shortcut: Option<&str>| About {
+            menu: Some(MenuItem {
+                path: vec!["Finder".into(), title.into()],
+                command: None,
+                shortcut: shortcut.map(String::from),
+                enabled: true,
+            }),
+            ..About::default()
+        };
+        let q = Question::new(&asked, &item("Empty Trash…", Some("cmd+shift+backspace")));
+        assert_eq!(q.action, "choose the menu item “Finder > Empty Trash…”");
+        assert!(q.text.contains("it empties the Trash"), "{}", q.text);
+        let q = Question::new(&asked, &item("Delete", None)).text;
+        assert!(q.contains("the words of this item"), "{q}");
+    }
+
+    #[test]
+    fn a_question_says_when_the_button_is_in_another_window() {
+        let ask = |in_front| {
+            let about = About {
+                in_front,
+                ..button("Send", None)
+            };
+            Question::new(&Action::Press { element: 7 }, &about).text
+        };
+        assert!(ask(Some(true)).contains("Window: “Documents”\n"));
+        assert!(ask(Some(false)).contains("this is in another window"));
+        assert!(ask(None).contains("cannot tell whether this is in it"));
     }
 
     #[test]
@@ -447,6 +686,14 @@ mod tests {
             ("ctrl+alt+delete", "ends the session"),
             ("ctrl+alt+l", "locks the screen"),
             ("cmd+l", "locks the screen"),
+            // One key more than the shortcut in the list, and it does something else.
+            ("cmd+shift+backspace", "empties the Trash"),
+            ("cmd+option+shift+backspace", "empties the Trash"),
+            ("cmd+option+backspace", "without the Trash"),
+            ("cmd+shift+q", "logs out"),
+            ("cmd+option+shift+q", "logs out"),
+            ("cmd+ctrl+q", "locks the screen"),
+            ("cmd+option+shift+esc", "forces the app in front to quit"),
         ] {
             let q = Question::new(&key(keys), &About::default());
             assert!(q.text.contains(says), "{keys}: {}", q.text);

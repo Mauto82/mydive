@@ -1575,7 +1575,7 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
         wait(300);
     });
     let r = d.act(key("shift+Delete"));
-    assert!(!r.ok && r.text.contains("looks different"), "{}", r.text);
+    assert!(!r.ok && r.text.contains("the keys go to"), "{}", r.text);
     phone.was_asked(&[
         "“shift+Delete”",
         "deletes what is selected for good",
@@ -1589,6 +1589,8 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
     d.must(key("shift+Delete"));
     let delete = d.control("button", "Delete");
     d.picture("delete-from-afar");
+    // The window the dialog is about counts too.
+    assert_eq!(d.platform.front_areas().len(), 2);
     d.must(click(&delete));
     phone.was_asked(&["click the button “Delete”", "The dialog says: “", "one.txt"]);
     until("the file is gone", || left() == [false, true]);
@@ -1606,6 +1608,10 @@ fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
     d.open("Mousepad");
     d.type_text("Total: 10");
     let quit = || key("ctrl+q");
+    // In the words of the menu, and with what its shortcut does.
+    phone.meanwhile(|| keys_of_the_user("1"));
+    assert!(!d.act(menu(&["file", "quit"])).ok);
+    phone.was_asked(&["the menu item “File > Quit”", "quits the whole app"]);
     for happens in ["1", "ctrl+f", "ctrl+n"] {
         phone.meanwhile(move || {
             keys_of_the_user(happens);
@@ -1649,6 +1655,78 @@ fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
     close_apps();
 }
 
+/// Two windows of a browser side by side: the question names the one in front, so a button in the
+/// other is not for it.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_button_in_the_window_behind_is_not_pressed() {
+    close_apps();
+    let dir = files(
+        "side-by-side",
+        &[
+            (
+                "one.html",
+                "<title>One</title><button>Delete account</button>",
+            ),
+            ("two.html", "<title>Two</title>Nothing here"),
+        ],
+    );
+    let page = |name: &str| format!("file://{}/{name}", dir.display());
+    let window = |name: &str, x: &str| {
+        let size = [
+            "windowsize",
+            "%1",
+            "600",
+            "500",
+            "windowmove",
+            "%1",
+            x,
+            "60",
+        ];
+        let mut c = Command::new("xdotool");
+        c.args(["search", "--name", name]).args(size);
+        assert!(c.status().unwrap().success());
+        wait(500);
+    };
+    let title = |d: &Desk| {
+        d.platform
+            .window_signature()
+            .map_or(String::new(), |w| w.title)
+    };
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    let args = [
+        "--force-renderer-accessibility",
+        "--user-data-dir=/tmp/side-by-side",
+        "--new-window",
+    ];
+    let [one, two] = ["one.html", "two.html"].map(page);
+    let _one = Running::start("chromium", &[&args[..], &[&one]].concat());
+    until("the first is there", || title(&d).starts_with("One"));
+    window("^One", "10");
+    let delete = d.control("button", "Delete account");
+    let _two = Running::start("chromium", &[&args[..], &[&two]].concat());
+    until("the second is there", || title(&d).starts_with("Two"));
+    window("^Two", "640");
+    d.picture("side-by-side");
+    let (press, click) = (Action::Press { element: delete.id }, click(&delete));
+    for a in [&press, &click] {
+        let r = d.act(a.clone());
+        assert!(!r.ok && r.text.contains("Bring its window"), "{}", r.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+    let mut c = Command::new("xdotool");
+    c.args(["search", "--name", "^One", "windowactivate", "--sync"]);
+    assert!(c.status().unwrap().success());
+    wait(500);
+    for a in [press, click] {
+        d.must(a);
+        let q = phone.was_asked(&["the button “Delete account”", "Window: “One"]);
+        assert!(!q.contains("is in front;"));
+    }
+    close_apps();
+}
+
 /// With a question before every action: what goes into a password field is never in it, nor into
 /// one that may be: GTK 4 (zenity here) does not say which of its fields are.
 #[test]
@@ -1663,7 +1741,9 @@ fn o_from_afar_a_password_is_not_in_the_question() {
         )],
     );
     let page = format!("file://{}/page.html", page.display());
-    let cases: [(&str, &[&str], &[(&str, &str, Option<bool>)]); 5] = [
+    // Role and label of a field, and whether it is a password's.
+    type Field = (&'static str, &'static str, Option<bool>);
+    let cases: [(&str, &[&str], &[Field]); 5] = [
         ("zenity", &["--password"], &[("text field", "", None)]),
         ("zenity", &["--entry"], &[("text field", "", None)]),
         ("mousepad", &[], &[("text area", "", Some(false))]),
@@ -1719,7 +1799,7 @@ fn o_from_afar_a_password_is_not_in_the_question() {
                 d.platform.password_field(None) == *is
             });
             d.must(typed("hunter2"));
-            let q = phone.was_asked(&[]);
+            let q = phone.was_asked(&[&format!("The keys go to: the {role}")]);
             assert_eq!(q.contains("hunter2"), shown, "{role} {label}");
             d.must(key("7"));
             let q = phone.was_asked(&[]);

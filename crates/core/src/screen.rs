@@ -24,7 +24,7 @@ use image::{DynamicImage, ImageEncoder, RgbImage};
 
 use crate::action::Point;
 use crate::os::Os;
-use crate::platform::{Display, Platform};
+use crate::platform::{Area, Display, Platform, TypingTarget};
 use crate::scripts::script_app;
 
 /// Which displays the model sees: all of them as arranged, or only the main one (the one with
@@ -372,14 +372,24 @@ impl Screen {
         let mut geo = self.geometry();
         let img = DynamicImage::ImageRgba8(self.grab(&geo).ok()?).to_rgb8();
         geo.model = img.dimensions();
-        let window = self.platform.front_area().map(|(x, y, w, h)| {
+        let place = |(x, y, w, h): Area| {
             let (a, b) = (to_model(&geo, x, y), to_model(&geo, x + w, y + h));
             [a.x, a.y, b.x, b.y]
-        });
+        };
+        let windows = self.platform.front_areas().into_iter().map(place);
+        let windows = windows.collect();
+        let caret = match self.platform.typing_target() {
+            TypingTarget::Other => Caret::Nowhere,
+            _ => match self.platform.focus().and_then(|f| f.area) {
+                Some(area) => Caret::In(place(area)),
+                None => Caret::Anywhere,
+            },
+        };
         Some(Rest {
             scale: geo.model.0 as f64 / geo.logical.0,
-            picture: Picture(without_top_strips(self.platform.os().top_strip, (geo, img))),
-            window,
+            picture: without_top_strips(self.platform.os().top_strip, (geo, img)),
+            windows,
+            caret,
         })
     }
 
@@ -678,57 +688,90 @@ const REST_LOOKS: usize = 4;
 const CARET_WIDTH: f64 = 3.0;
 const CARET_HEIGHT: std::ops::RangeInclusive<f64> = 8.0..=48.0;
 
+/// Outside the front window: as much as a clock changes, and never more than this many pixels,
+/// however large the desktop.
+const ELSEWHERE_SHARE: f64 = 0.002;
+const ELSEWHERE_MOST: f64 = 4096.0;
+
+/// Where a blinking caret can be: what has the keys, when the platform says.
+#[derive(Debug, Clone, Copy)]
+enum Caret {
+    Anywhere,
+    In([i32; 4]),
+    Nowhere,
+}
+
 /// The screen and the front window on it, compared more strictly than a [`Picture`]: "Pay 10" and
-/// "Pay 90" differ by some fifty pixels.
+/// "Pay 90" differ by some fifty pixels, and the grey of a selected line by a shade.
 pub struct Rest {
-    picture: Picture,
-    /// Left, top, right, bottom of the front window in the picture; `None` counts all of it.
-    window: Option<[i32; 4]>,
+    picture: RgbImage,
+    /// Left, top, right, bottom in the picture of the windows that count; none counts all of it.
+    windows: Vec<[i32; 4]>,
+    caret: Caret,
     /// Pixels to a logical point.
     scale: f64,
 }
 
 impl Rest {
-    /// What is no longer the same, if anything is but a blinking caret. A clock in a panel is
-    /// outside the window in front.
+    /// What is no longer the same, if anything is but a blinking caret. In the windows that count
+    /// every pixel must be equal; a clock in a panel is outside them.
     pub fn changed(&self, before: &Rest) -> Option<&'static str> {
-        if self.window != before.window {
+        if self.windows != before.windows {
             return Some("the window in front is not where it was");
         }
-        if !self.picture.same(&before.picture) {
-            return Some("the screen looks different");
+        if self.picture.dimensions() != before.picture.dimensions() {
+            return Some("the screen has another size");
         }
-        let (w, h) = self.picture.0.dimensions();
-        let [left, top, right, bottom] = self.window.unwrap_or([0, 0, w as i32, h as i32]);
         let inside = |x: u32, y: u32| {
-            let (x, y) = (x as i32, y as i32);
-            (left..right).contains(&x) && (top..bottom).contains(&y)
+            let at = [x as i32, y as i32, x as i32 + 1, y as i32 + 1];
+            self.windows.is_empty() || self.windows.iter().any(|w| within(at, *w))
         };
-        let mut n = 0;
+        let (mut n, mut elsewhere) = (0, 0);
         // Left, top, right, bottom of all that changed, the last two outside.
-        let mut at = [u32::MAX, u32::MAX, 0, 0];
-        let pixels = self.picture.0.enumerate_pixels();
-        for ((x, y, p), q) in pixels.zip(before.picture.0.pixels()) {
-            if moved(p, q) && inside(x, y) {
+        let mut at = [i32::MAX, i32::MAX, 0, 0];
+        let pixels = self.picture.enumerate_pixels();
+        for ((x, y, p), q) in pixels
+            .zip(before.picture.pixels())
+            .filter(|((_, _, p), q)| p != q)
+        {
+            if inside(x, y) {
                 n += 1;
+                let (x, y) = (x as i32, y as i32);
                 at = [
                     at[0].min(x),
                     at[1].min(y),
                     at[2].max(x + 1),
                     at[3].max(y + 1),
                 ];
+            } else if moved(p, q) {
+                elsewhere += 1;
             }
+        }
+        let all = f64::from(self.picture.width()) * f64::from(self.picture.height());
+        if f64::from(elsewhere) > (all * ELSEWHERE_SHARE).min(ELSEWHERE_MOST) {
+            return Some("the screen looks different");
         }
         if n == 0 {
             return None;
         }
         let (w, h) = (f64::from(at[2] - at[0]), f64::from(at[3] - at[1]));
-        // A full bar: the strokes of a letter leave gaps.
-        let caret = w <= CARET_WIDTH * self.scale
+        // A full bar: the strokes of most letters leave gaps.
+        let bar = w <= CARET_WIDTH * self.scale
             && CARET_HEIGHT.contains(&(h / self.scale))
             && f64::from(n) >= 0.8 * w * h;
+        let there = |c: &Caret| match c {
+            Caret::Anywhere => true,
+            Caret::In(area) => within(at, *area),
+            Caret::Nowhere => false,
+        };
+        let caret = bar && there(&self.caret) && there(&before.caret);
         (!caret).then_some("something in the window in front looks different")
     }
+}
+
+/// Whether a rectangle is all inside another one.
+fn within(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3]
 }
 
 pub struct Patch(RgbImage);
@@ -808,26 +851,28 @@ mod tests {
 
     #[test]
     fn at_rest_a_caret_may_blink_and_nothing_else_may_change() {
-        const INK: image::Rgb<u8> = image::Rgb([0, 0, 0]);
-        let rest = |window, scale, marks: &[[u32; 4]]| {
+        const FRONT: [i32; 4] = [100, 100, 900, 700];
+        let rest = |windows: &[[i32; 4]], caret, scale, marks: &[([u32; 4], u8)]| {
             let mut img = RgbImage::from_pixel(1280, 800, image::Rgb([240, 240, 240]));
-            for [x, y, w, h] in marks {
+            for ([x, y, w, h], ink) in marks {
                 for (x, y) in (*y..y + h).flat_map(|y| (*x..x + w).map(move |x| (x, y))) {
-                    img.put_pixel(x, y, INK);
+                    img.put_pixel(x, y, image::Rgb([*ink; 3]));
                 }
             }
             Rest {
-                picture: Picture(img),
-                window,
+                picture: img,
+                windows: windows.to_vec(),
+                caret,
                 scale,
             }
         };
-        let front = Some([100, 100, 900, 700]);
-        let changed = |scale, marks: &[[u32; 4]]| {
-            rest(front, scale, marks)
-                .changed(&rest(front, scale, &[]))
+        let with = |caret, scale, marks: &[[u32; 4]]| {
+            let marks: Vec<_> = marks.iter().map(|m| (*m, 0)).collect();
+            rest(&[FRONT], caret, scale, &marks)
+                .changed(&rest(&[FRONT], caret, scale, &[]))
                 .is_some()
         };
+        let changed = |scale, marks: &[[u32; 4]]| with(Caret::Anywhere, scale, marks);
         assert!(!changed(1.0, &[]));
         assert!(!changed(1.0, &[[400, 300, 1, 17]]));
         assert!(!changed(2.0, &[[400, 300, 4, 34]]));
@@ -836,18 +881,28 @@ mod tests {
         assert!(changed(2.0, &[[400, 300, 5, 1], [403, 301, 1, 17]]));
         assert!(changed(1.0, &[[400, 300, 2, 2]]));
         assert!(changed(1.0, &[[400, 300, 1, 17], [500, 300, 1, 17]]));
+        // A caret is in what has the keys: a bar elsewhere marks another line of a list.
+        let field = Caret::In([390, 290, 600, 320]);
+        assert!(!with(field, 1.0, &[[400, 300, 1, 17]]));
+        assert!(with(field, 1.0, &[[400, 330, 1, 17]]));
+        assert!(with(Caret::Nowhere, 1.0, &[[400, 300, 1, 17]]));
+        // The pale grey of a selected line, a shade away from the white.
+        let any = Caret::Anywhere;
+        let still = rest(&[FRONT], any, 1.0, &[]);
+        let pale = rest(&[FRONT], any, 1.0, &[([300, 300, 200, 20], 232)]);
+        assert!(pale.changed(&still).is_some());
         // The clock of a panel, outside the window; the same without knowing where the window is.
-        let clock = [[1200, 780, 30, 10]];
-        assert!(!changed(1.0, &clock));
-        assert!(
-            rest(None, 1.0, &clock)
-                .changed(&rest(None, 1.0, &[]))
-                .is_some()
-        );
+        let clock = [([1200, 780, 30, 10], 0)];
+        assert!(!changed(1.0, &[clock[0].0]));
+        let nowhere = |marks| rest(&[], any, 1.0, marks);
+        assert!(nowhere(&clock).changed(&nowhere(&[])).is_some());
+        // The window behind a dialog counts as well.
+        let dialog = |marks| rest(&[FRONT, [1100, 700, 1280, 800]], any, 1.0, marks);
+        assert!(dialog(&clock).changed(&dialog(&[])).is_some());
         // A notification that covers more than a clock, and a window that moved.
         assert!(changed(1.0, &[[950, 20, 300, 60]]));
-        let moved = rest(Some([101, 100, 901, 700]), 1.0, &[]);
-        assert!(moved.changed(&rest(front, 1.0, &[])).is_some());
+        let moved = rest(&[[101, 100, 901, 700]], any, 1.0, &[]);
+        assert!(moved.changed(&still).is_some());
     }
 
     #[test]

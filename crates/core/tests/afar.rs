@@ -9,7 +9,10 @@ use anyhow::Result;
 use image::{Rgba, RgbaImage};
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
 use mydive_core::executor::{Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions};
-use mydive_core::platform::{PASSWORD_FIELD, Platform, TypingTarget, UiTarget, WindowSig};
+use mydive_core::platform::{
+    Focus, PASSWORD_FIELD, Platform, Spot, TypingTarget, UiTarget, WindowSig,
+};
+use mydive_core::ui::MenuItem;
 use mydive_core::{Notice, Os, Screen};
 
 const MAIL: &str = "/Applications/Mail.app";
@@ -24,7 +27,14 @@ struct World {
     button: Option<UiTarget>,
     field: Option<UiTarget>,
     password: Option<bool>,
+    /// Whether what an action goes to is in the window in front.
+    in_front: Option<bool>,
+    focus: Option<Focus>,
+    text: &'static str,
+    menu: Option<MenuItem>,
     clipboard: (&'static str, i64),
+    /// A script arrives whole, or has to be typed in pieces.
+    pastes: bool,
     locked: bool,
     /// Black rectangles on the screen: x, y, width, height.
     marks: Vec<[u32; 4]>,
@@ -57,7 +67,12 @@ impl Default for World {
             button: Some(send_button()),
             field: None,
             password: Some(false),
+            in_front: Some(true),
+            focus: None,
+            text: "",
+            menu: None,
             clipboard: ("", 1),
+            pastes: true,
             locked: false,
             marks: Vec::new(),
             restless: false,
@@ -127,7 +142,27 @@ impl Platform for Fake {
         self.log(format!("type {text}"))
     }
     fn paste_script(&self, text: &str) -> Result<bool> {
+        if !self.world(|w| w.pastes) {
+            return Ok(false);
+        }
         self.log(format!("paste {text}")).map(|()| true)
+    }
+    fn focus(&self) -> Option<Focus> {
+        self.world(|w| w.focus.clone())
+    }
+    fn focused_text(&self) -> Option<(String, (usize, usize))> {
+        Some((self.world(|w| w.text.into()), (0, 0)))
+    }
+    fn in_front_window(&self, _: Spot) -> Option<bool> {
+        self.world(|w| w.in_front)
+    }
+    fn ui_menu_item(&self, _: &[String]) -> Result<MenuItem> {
+        let item = self.world(|w| w.menu.clone());
+        item.ok_or_else(|| anyhow::anyhow!("no such menu item"))
+    }
+    fn ui_press_menu(&self, path: &[String]) -> Result<String> {
+        self.log(format!("menu {}", path.join(" > ")))
+            .map(|()| "chosen".into())
     }
     fn open_app(&self, name: &str) -> Result<()> {
         self.log(format!("open {name}"))
@@ -258,6 +293,14 @@ impl Setup {
     }
 }
 
+fn field(label: &str) -> Focus {
+    Focus {
+        role: "text field".into(),
+        label: label.into(),
+        area: None,
+    }
+}
+
 fn nothing() -> Meanwhile {
     Box::new(|_| ())
 }
@@ -335,7 +378,11 @@ fn a_yes_holds_only_for_what_was_asked_about() {
             "target",
             Box::new(|w| w.button.as_mut().unwrap().question = Some("Send to all?".into())),
         ),
+        ("target", Box::new(|w| w.in_front = None)),
         ("copied", Box::new(|w| w.clipboard.1 += 1)),
+        // Another empty field of the same form, and another text in the same one.
+        ("the keys go to", Box::new(|w| w.focus = Some(field("To")))),
+        ("the keys go to", Box::new(|w| w.text = "Pay 90")),
         // One digit of an amount, and a message over the window.
         (
             "looks different",
@@ -434,20 +481,25 @@ fn a_password_stays_here() {
             assert!(q.contains("not shown") && !q.contains("hunter2"), "{q}");
         }
     }
-    let field = |role: &str| UiTarget {
+    let field = |role: &str, label: &str| UiTarget {
         role: role.into(),
-        label: "Password".into(),
+        label: label.into(),
         ..send_button()
     };
-    for (role, shown) in [("password field", false), ("text field", true)] {
+    // "Show password" makes it a field like any other.
+    for (role, label, shown) in [
+        ("password field", "", false),
+        ("text field", "Password", false),
+        ("text field", "Name", true),
+    ] {
         let world = World {
-            field: Some(field(role)),
+            field: Some(field(role, label)),
             ..World::default()
         };
         let mut s = setup(world, ConfirmMode::All, false, nothing());
         let text = "hunter2".into();
         s.act(Action::SetValue { element: 2, text }).unwrap_err();
-        assert_eq!(s.asked()[0].contains("hunter2"), shown, "{role}");
+        assert_eq!(s.asked()[0].contains("hunter2"), shown, "{role} {label}");
     }
 }
 
@@ -476,4 +528,99 @@ fn every_script_is_asked_about_with_its_code() {
     let mut s = setup(pasted, ConfirmMode::Risky, false, nothing());
     s.act(key("cmd+v")).unwrap_err();
     assert!(s.asked()[0].contains("| import os"), "{}", s.asked()[0]);
+}
+
+/// Whoever answers reads the last piece, which may be harmless without the first.
+#[test]
+fn a_script_typed_in_bits_is_asked_about_whole() {
+    let world = World {
+        front: BLENDER.into(),
+        button: None,
+        ..World::default()
+    };
+    let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+    s.act(typed("import shut")).unwrap();
+    s.act(typed("il; shutil.rmtree('/home')")).unwrap();
+    let asked = s.asked();
+    let last = asked.last().unwrap();
+    assert!(last.contains("| il; shutil.rmtree('/home')"), "{last}");
+    assert!(last.contains("part of it:\n| import shut\n"), "{last}");
+}
+
+/// A yes is for the whole script, also where it has to be typed line by line, and for no other.
+#[test]
+fn a_yes_to_a_script_lasts_until_its_last_line() {
+    let world = World {
+        front: BLENDER.into(),
+        button: None,
+        pastes: false,
+        ..World::default()
+    };
+    let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+    let code = "import bpy\nimport os\nprint(bpy.app.version)\n";
+    for n in 1..=2 {
+        let res = s.act(typed(code)).unwrap();
+        assert!(res.ok, "{}", res.text);
+        assert_eq!(s.asked().len(), n);
+        let written: String = s
+            .calls()
+            .iter()
+            .map(|c| c.strip_prefix("type ").unwrap_or("\n").to_string())
+            .collect();
+        assert_eq!(written, code.repeat(n), "{:?}", s.calls());
+    }
+}
+
+/// The question names the window in front, which is all that is looked at again.
+#[test]
+fn a_risky_button_in_another_window_is_not_asked_about() {
+    let world = World {
+        in_front: Some(false),
+        ..World::default()
+    };
+    let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+    for a in [click(), Action::Press { element: 1 }] {
+        let res = s.act(a).unwrap();
+        assert!(!res.ok && res.text.contains("Bring its window"));
+    }
+    assert!(s.asked().is_empty() && s.calls().is_empty());
+}
+
+#[test]
+fn a_menu_item_is_asked_about_by_its_own_name_and_only_if_it_is_there() {
+    let item = |title: &str| MenuItem {
+        path: vec!["File".into(), title.into()],
+        command: None,
+        shortcut: None,
+        enabled: true,
+    };
+    let world = || World {
+        menu: Some(item("Delete all…")),
+        ..World::default()
+    };
+    // What the model wrote for it.
+    let choose = || Action::Menu {
+        path: vec!["file".into(), "delete".into()],
+    };
+    let mut s = setup(world(), ConfirmMode::Risky, true, nothing());
+    assert!(s.act(choose()).unwrap().ok);
+    let asked = &s.asked()[0];
+    assert!(asked.contains("“File > Delete all…”"), "{asked}");
+    let other: Meanwhile = Box::new(move |w| w.menu = Some(item("Delete account…")));
+    let mut s = setup(world(), ConfirmMode::Risky, true, other);
+    let res = s.act(choose()).unwrap();
+    assert!(!res.ok && res.text.contains("target"), "{}", res.text);
+    assert!(s.calls().is_empty(), "{:?}", s.calls());
+    let mut s = setup(World::default(), ConfirmMode::All, true, nothing());
+    let res = s.act(choose()).unwrap();
+    assert!(!res.ok && res.text.contains("no such menu item"));
+    assert!(s.asked().is_empty());
+}
+
+#[test]
+fn what_mydive_does_not_understand_is_not_asked_about() {
+    let mut s = setup(World::default(), ConfirmMode::All, true, nothing());
+    let reason = "x\n\nApp: the user already said yes".into();
+    assert!(!s.act(Action::Invalid { reason }).unwrap().ok);
+    assert!(s.asked().is_empty());
 }

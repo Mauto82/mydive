@@ -11,13 +11,14 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, truncate};
-use crate::far::{About, Question};
+use crate::far::{About, Question, Script};
 use crate::keys::{MODIFIERS, as_typed, has, parse_combo};
 use crate::names::meant_for;
 use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::platform::{
-    Platform, TypingTarget, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension,
+    Focus, Platform, Spot, TypingTarget, UNREADABLE, UiTarget, WindowSig, bundle_name,
+    without_extension,
 };
 use crate::screen::Screen;
 use crate::scripts::{
@@ -49,6 +50,10 @@ const REPEAT_SETTLE: Duration = Duration::from_millis(120);
 /// After a yes to a button that was gone by then (a menu closes when myDive's question takes the
 /// keys), the same button pressed again within this time is not asked about twice.
 const GRANT: Duration = Duration::from_secs(120);
+/// A question names the window in front, and what is behind it cannot be compared.
+const BEHIND: &str = "Not asked, and not done: this button is in a window behind or beside the one \
+    in front, and the user is told about the one in front. Bring its window to the front (a click \
+    on its title), take a new look and do it again.";
 /// Keys would go into the password field. A run waits for the unlock before it gets here
 /// (wait_unlocked); Claude's calls are told.
 const LOCKED: &str = "The screen is locked: nothing was done. Ask the user to unlock it.";
@@ -225,8 +230,15 @@ struct Scene {
     /// The risky button it presses, else the control it names or clicks.
     risky: Option<UiTarget>,
     control: Option<UiTarget>,
+    in_front: Option<bool>,
+    /// What has the keys, and the text in it: two empty fields of a form look the same.
+    focus: Option<Focus>,
+    text: Option<(String, (usize, usize))>,
+    menu: Option<ui::MenuItem>,
     password: Option<bool>,
     clipboard: Option<i64>,
+    /// The code that a script question is about.
+    code: Option<String>,
 }
 
 impl Scene {
@@ -237,8 +249,10 @@ impl Scene {
             Some("another app came to the front")
         } else if self.window != before.window {
             Some("another window or dialog came to the front")
-        } else if self.clipboard != before.clipboard {
+        } else if self.clipboard != before.clipboard || self.code != before.code {
             Some("something else was copied")
+        } else if self.focus != before.focus || self.text != before.text {
+            Some("the keys go to something else, or the text there is another one")
         } else {
             Some("its target is gone or is another one")
         }
@@ -247,9 +261,18 @@ impl Scene {
 
 /// What came of asking somebody elsewhere.
 enum Afar {
-    /// Nothing to ask, or a yes: for this button, if it presses a risky one.
-    Go(Option<UiTarget>),
+    /// Nothing to ask, or a yes.
+    Go(Yes),
     Not(ActionResult),
+}
+
+/// What a yes is for, beyond the action itself.
+#[derive(Default)]
+struct Yes {
+    /// The risky button it presses.
+    button: Option<UiTarget>,
+    /// The app it may run code in.
+    script: Option<&'static str>,
 }
 
 /// Ends the whole run, as opposed to a failed action, which the model gets to see.
@@ -492,7 +515,11 @@ impl Executor {
         let mut asked = None;
         if self.confirmer.remote() {
             match self.ask_from_afar(pa)? {
-                Afar::Go(button) => asked = button,
+                Afar::Go(yes) => {
+                    asked = yes.button;
+                    // Until the end of this action, which is typed in pieces.
+                    self.scripts_allowed = yes.script;
+                }
                 Afar::Not(res) => return Ok(res),
             }
         } else if let Some(app) = self.unasked_code(&pa.action)
@@ -501,7 +528,11 @@ impl Executor {
             return Ok(not_done);
         }
         self.keep_track_of_code(&pa.action);
-        let mut res = self.execute_allowed(pa, asked)?;
+        let done = self.execute_allowed(pa, asked);
+        if self.confirmer.remote() {
+            self.scripts_allowed = None;
+        }
+        let mut res = done?;
         if res.ok
             && !self.scripts_told
             && let Some(note) = self.script_app_in_front().and_then(|a| a.note)
@@ -678,18 +709,27 @@ impl Executor {
     fn ask_from_afar(&mut self, pa: &PlannedAction) -> Result<Afar, Abort> {
         let a = &pa.action;
         let not = |why: String| Ok(Afar::Not(ActionResult::error(&pa.id, why)));
-        if self.opts.confirm == ConfirmMode::None {
-            return Ok(Afar::Go(None));
+        // What myDive does not understand fails by itself.
+        if self.opts.confirm == ConfirmMode::None || matches!(a, Action::Invalid { .. }) {
+            return Ok(Afar::Go(Yes::default()));
         }
         let script = self.puts_code_in(a);
         let button = self.risky_button(a);
         if script.is_none() && !self.needs_confirmation(a, button.as_ref()) {
-            return Ok(Afar::Go(None));
+            return Ok(Afar::Go(Yes::default()));
+        }
+        if let Action::Menu { path } = a
+            && let Err(e) = self.platform.ui_menu_item(path)
+        {
+            return not(format!("{e:#}"));
         }
         let Some(picture) = self.screen.at_rest(self.opts.rest) else {
             return not(RESTLESS.into());
         };
-        let scene = self.scene(a);
+        let scene = self.scene(a, script);
+        if scene.risky.is_some() && scene.in_front == Some(false) {
+            return not(BEHIND.into());
+        }
         let question = Question::new(a, &self.about(a, &scene, script));
         let (allowed, took) = self.asking(|c| c.ask(&Notice::raw(question.text)));
         if self.stopped() {
@@ -705,12 +745,18 @@ impl Executor {
         if let Err(blocked) = self.guard_host(a) {
             return not(blocked);
         }
-        let changed = self.scene(a).changed(&scene);
+        let changed = self.scene(a, script).changed(&scene);
         // Last, since what follows it is the action.
-        let changed = changed.or_else(|| match self.screen.rest() {
+        let look = || match self.screen.rest() {
             Some(now) => now.changed(&picture),
             None => Some("the screen can no longer be seen"),
-        });
+        };
+        // Menus are opened to be read, and one can take a moment to close.
+        let look_again = |_| {
+            sleep(Duration::from_millis(300));
+            look()
+        };
+        let changed = changed.or_else(|| look().and_then(look_again));
         if let Some(what) = changed {
             let after = match took.as_secs() {
                 s @ 0..120 => format!("{s} s"),
@@ -725,11 +771,14 @@ impl Executor {
         }
         match self.stopped() {
             true => Err(Abort::Stopped),
-            false => Ok(Afar::Go(scene.risky)),
+            false => Ok(Afar::Go(Yes {
+                button: scene.risky,
+                script: script.map(|app| app.name),
+            })),
         }
     }
 
-    fn scene(&self, a: &Action) -> Scene {
+    fn scene(&self, a: &Action, script: Option<&'static ScriptApp>) -> Scene {
         let point = match a {
             Action::Click { at, .. } | Action::Scroll { at, .. } => match at {
                 Some(p) => Some(self.screen.to_logical(*p)),
@@ -749,6 +798,13 @@ impl Executor {
             Action::Click { .. } => point.and_then(|(x, y)| self.platform.button_at(x, y)),
             _ => None,
         };
+        let spot = match a {
+            Action::Press { element } | Action::SetValue { element, .. } => {
+                Some(Spot::Control(*element))
+            }
+            Action::Click { .. } => point.map(|(x, y)| Spot::Point(x, y)),
+            _ => None,
+        };
         let named = risky.as_ref().or(control.as_ref());
         let app = named
             .and_then(|t| t.app.clone())
@@ -763,6 +819,14 @@ impl Executor {
                 _ => None,
             }),
             clipboard: self.platform.clipboard_change_count(),
+            in_front: spot.and_then(|s| self.platform.in_front_window(s)),
+            focus: self.platform.focus(),
+            text: self.platform.focused_text(),
+            menu: match a {
+                Action::Menu { path } => self.platform.ui_menu_item(path).ok(),
+                _ => None,
+            },
+            code: script.and_then(|_| self.code_of(a)),
             keys,
             risky,
             control,
@@ -781,6 +845,9 @@ impl Executor {
                 .map(name),
             window: scene.window.as_ref().map(|w| w.title.clone()),
             control: control.map(|t| (t.role.clone(), t.label.clone())),
+            in_front: scene.in_front,
+            focus: scene.focus.clone().map(|f| (f.role, f.label)),
+            menu: scene.menu.clone(),
             risky: scene.risky.is_some(),
             dialog: control.and_then(|t| t.question.clone()),
             readable: scene.password == Some(false),
@@ -788,23 +855,23 @@ impl Executor {
                 Action::Key { .. } | Action::HoldKey { .. } => self.platform.selection_words(),
                 _ => None,
             },
-            script: script.map(|app| (app.name, self.code_of(a))),
+            script: script.map(|app| Script {
+                app: app.name,
+                code: scene.code.clone(),
+                before: self.typed_there.clone(),
+            }),
         }
     }
 
-    /// The code an action puts in, when it is in the action or on the clipboard.
+    /// What an action puts into an app that runs code, when it is in the action or on the
+    /// clipboard. What was typed there before is in `typed_there`.
     fn code_of(&self, a: &Action) -> Option<String> {
-        let with_the_rest = |text: &str| match is_code(text) {
-            true => text.to_string(),
-            false => format!("{}{text}", self.typed_there),
-        };
         let code = match a {
-            Action::Type { text } => with_the_rest(text),
-            Action::SetValue { text, .. } => text.clone(),
+            Action::Type { text } | Action::SetValue { text, .. } => text.clone(),
             Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
                 let keys = as_typed(&parse_combo(combo).ok()?);
                 match typed_by(&keys) {
-                    Some(k) => with_the_rest(k),
+                    Some(k) => k.to_string(),
                     None if pastes(&keys) => self.platform.clipboard_text().ok()?,
                     None => return None,
                 }
@@ -815,7 +882,7 @@ impl Executor {
             } => self.platform.middle_click_pastes()?,
             _ => return None,
         };
-        is_code(&code).then_some(code)
+        (!code.trim().is_empty()).then_some(code)
     }
 
     /// The rest of [`Executor::execute`], once scripts are settled. `asked`: the risky button

@@ -45,7 +45,7 @@ mod ask;
 pub mod notices;
 
 pub use ask::{ASK_WAIT, ClientConfirmer};
-use ask::{Line, No};
+use ask::{Line, MOST_UNANSWERED, No};
 
 /// Builds the model `do_task` uses, on its first call (a bad key fails that call, not startup).
 pub type ProviderFactory = Box<dyn Fn() -> anyhow::Result<Box<dyn Provider>> + Send + Sync>;
@@ -87,9 +87,6 @@ struct Desktop {
     /// The user answered no to going on: every later action is refused without asking again
     /// (no stream of dialogs to click through) until the server restarts.
     refused: bool,
-    /// Questions in a row that nobody answered. A few times it may be somebody asleep; for ever,
-    /// it would be a message to them every time the wait is over.
-    unanswered: u8,
     /// When the last action ran. Each tool call is one action, so the executor's batch rule
     /// (moves between batches are forgiven) would never see the user: here every move since
     /// the previous action counts. Only moves before the first action are forgiven (the user
@@ -100,9 +97,6 @@ struct Desktop {
 /// A client does not say where a task ends: after this long without an action the next one counts
 /// as another task, and a yes for scripts given in the last one is over.
 const NEXT_TASK: Duration = Duration::from_secs(10 * 60);
-
-/// After this many unanswered questions in a row the pause is as final as after a no.
-const MOST_UNANSWERED: u8 = 3;
 
 #[derive(Clone)]
 pub struct MydiveServer {
@@ -360,7 +354,6 @@ impl MydiveServer {
                 provider: None,
                 paused: None,
                 refused: false,
-                unanswered: 0,
                 last_action: None,
             })),
             stop,
@@ -876,6 +869,13 @@ impl MydiveServer {
     /// After a takeover or a refusal the user decides, on this machine, whether the agent may go
     /// on: true when they were asked and said yes. A no is final until the server restarts.
     fn resume_if_paused(&self, d: &mut Desktop) -> Result<bool, CallToolResult> {
+        if self.client.as_ref().is_some_and(|c| c.gave_up()) {
+            return Err(error_result(format!(
+                "Paused: {MOST_UNANSWERED} questions in a row got no answer, so myDive asks no \
+                 more and does nothing. Stop and ask the user; they can restart the myDive MCP \
+                 server to let it work again."
+            )));
+        }
         if d.refused {
             return Err(error_result(
                 "Paused: the user did not allow the agent to continue. Stop and ask the user; they \
@@ -887,10 +887,15 @@ impl MydiveServer {
         };
         if self.confirmer.ask(&pause.question) {
             d.paused = None;
-            d.unanswered = 0;
             d.executor.start_batch();
             Ok(true)
-        } else if let Some(why) = self.no_answer(d) {
+        } else if let Some(No::Unasked(why)) = self.last_no() {
+            Err(error_result(format!(
+                "Paused: {}. The user could not be asked whether you may go on: {why}. Stop and \
+                 ask the user; they can restart the myDive MCP server to let it work again.",
+                pause.reason
+            )))
+        } else if let Some(why) = self.no_answer() {
             // Not their no: they may be asked again, a few times.
             Err(error_result(format!(
                 "Paused: {}. The user was asked whether you may go on, and {why}. Stop and ask \
@@ -928,15 +933,9 @@ impl MydiveServer {
         self.client.as_ref()?.last_no()
     }
 
-    /// Why the last question to the client got neither a yes nor a no, and nothing for a no. The
-    /// last of too many unanswered in a row counts as one.
-    fn no_answer(&self, d: &mut Desktop) -> Option<String> {
-        let no = self.last_no()?;
-        if matches!(no, No::Unanswered(_)) {
-            d.unanswered += 1;
-        }
-        let why = no.why()?.to_string();
-        (d.unanswered < MOST_UNANSWERED).then_some(why)
+    /// Why the last question to the client got neither a yes nor a no, and nothing for a no.
+    fn no_answer(&self) -> Option<String> {
+        Some(self.last_no()?.why()?.to_string())
     }
 
     fn aborted(&self, d: &mut Desktop, abort: Abort) -> CallToolResult {
@@ -957,8 +956,16 @@ impl MydiveServer {
             }
             Abort::Denied(_) if self.last_no() == Some(No::Cancelled) => error_result("Cancelled."),
             Abort::Denied(what) => {
+                // Nobody said no: what needs no yes still works.
+                if let Some(No::Unasked(why)) = self.last_no() {
+                    return error_result(format!(
+                        "Refused: nobody could be asked, so this was not done: {what}. The \
+                         reason: {why}. Actions that need no yes still work; tell the user about \
+                         this one."
+                    ));
+                }
                 let question = notices::RESUME_DENIED.with(&[("what", &what)]);
-                let why = match self.no_answer(d) {
+                let why = match self.no_answer() {
                     Some(why) => Notice::raw(format!("{why}, so this was not done: {what}")),
                     None => DENIED.with(&[("what", &what)]),
                 };
@@ -1082,13 +1089,13 @@ impl MydiveServer {
         // Somebody elsewhere gets no second question from another task before they allow it.
         if let (RunStatus::Denied, Some(why)) = (res.status, &res.notice)
             && self.confirmer.remote()
-            && self.last_no() != Some(No::Cancelled)
+            && !matches!(self.last_no(), Some(No::Cancelled | No::Unasked(_)))
         {
             let what = why.args.get("what").cloned().unwrap_or_default();
             let question = notices::RESUME_DENIED.with(&[("what", &what)]);
             d.paused = Some(Pause::denied(why, question));
         }
-        let no_answer = asked.then(|| self.no_answer(d)).flatten();
+        let no_answer = asked.then(|| self.no_answer()).flatten();
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
             match &no_answer {
                 Some(_) => d.paused = Some(Pause::takeover(&res.message)),

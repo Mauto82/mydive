@@ -354,6 +354,43 @@ pub fn with_popups(w: Window) -> Vec<Window> {
     out
 }
 
+/// Whether a window is the front one, or a menu of it. `None` for what is never in front: the
+/// desktop, a panel, a notification.
+pub fn is_in_front(w: Window) -> Option<bool> {
+    let front = front_window()?;
+    if w == front {
+        Some(true)
+    } else if is_shell(w) {
+        None
+    } else if managed().contains(&w) {
+        Some(false)
+    } else {
+        let pid = pid_of(front);
+        (pid.is_some() && pid_of(w) == pid).then_some(true)
+    }
+}
+
+/// Where what a question names is: the front window, its open menus, and for a dialog the window
+/// it is about (all of its app's when it does not say which).
+pub fn front_frames() -> Option<Vec<Rect>> {
+    let front = front_window()?;
+    let mut out = vec![frame_rect(front)?];
+    let managed = managed();
+    let mut others = with_popups(front);
+    others.retain(|w| !managed.contains(w));
+    if is_dialog(front) {
+        let parent = x().ok()?.numbers(front, "WM_TRANSIENT_FOR");
+        match parent.first().filter(|w| managed.contains(w)) {
+            Some(w) => others.push(*w),
+            None => others.extend(beside(front)),
+        }
+    }
+    let shown: Vec<Window> = on_screen().into_iter().map(|(_, w)| w).collect();
+    others.retain(|w| *w != front && shown.contains(w));
+    out.extend(others.into_iter().filter_map(frame_rect));
+    Some(out)
+}
+
 fn has_state(w: Window, name: &str) -> bool {
     x().is_ok_and(|x| x.numbers(w, "_NET_WM_STATE").contains(&x.atom(name)))
 }

@@ -374,7 +374,8 @@ async fn anything_but_a_ticked_yes_is_a_no() {
         ),
         (r#"{"action": "cancel"}"#, "closed without an answer"),
         (r#"{"action": "accept"}"#, "something else"),
-        (r#"{"action": "accept", "content": {}}"#, "something else"),
+        // A client that leaves out a box that is not ticked.
+        (r#"{"action": "accept", "content": {}}"#, "did not allow"),
         (
             r#"{"action": "accept", "content": {"allow": "true"}}"#,
             "something else",
@@ -412,7 +413,7 @@ async fn anything_but_a_ticked_yes_is_a_no() {
             c.send(json!({"jsonrpc": "2.0", "id": q.key, "error": e}))
                 .await;
             let (text, error) = c.result().await;
-            assert!(error && text.contains("did not ask"), "{text}");
+            assert!(error && text.contains("answered with an error"), "{text}");
             assert!(c.keys().is_empty());
         }
     }
@@ -468,9 +469,9 @@ async fn a_client_that_cannot_ask_gets_a_clear_no() {
         let (text, error) = c.result().await;
         let says = text.contains("cannot put a question to its user");
         assert!(error && says && text.contains("cmd+q"), "{mcp:?}: {text}");
+        assert!(!text.contains("did not allow"), "nobody said no: {text}");
         assert!(c.keys().is_empty(), "{mcp:?}");
-        // What needs no yes went through before.
-        let mut c = client(mcp, false, LONG).await;
+        // What needs no yes still goes through.
         c.request("tools/call", press("cmd+s")).await;
         assert!(!c.result().await.1);
         assert_eq!(c.keys(), ["command+s"]);
@@ -635,6 +636,9 @@ async fn an_answer_is_good_once_and_for_its_own_question() {
     refused(c.result().await);
     assert_eq!(c.keys().len(), 1);
     // With another action than the one asked about: neither is done, now or later.
+    c.answer(&q, YES).await;
+    let (text, error) = c.result().await;
+    assert!(error && text.contains("used already"), "{text}");
     let q = c.asked(press("cmd+q")).await;
     for keys in ["cmd+option+esc", "cmd+q"] {
         let other = Question {
@@ -647,13 +651,77 @@ async fn an_answer_is_good_once_and_for_its_own_question() {
         refused(c.result().await);
     }
     assert_eq!(c.keys().len(), 1);
-    // Back without an answer.
+    // Back without an answer, to the question whether to go on.
     let q = c.asked(press("cmd+q")).await;
+    assert!(q.text.contains("go on"), "{}", q.text);
     let mut again = press("cmd+q");
     again["requestState"] = q.key.clone();
     c.request("tools/call", again).await;
     let (text, error) = c.result().await;
     assert!(error && text.contains("without an answer"), "{text}");
+    assert_eq!(c.keys().len(), 1);
+}
+
+/// Whatever else is changed on the way back, somebody said no.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_with_another_action_is_still_a_no() {
+    let mut c = client(Mcp::New, true, LONG).await;
+    let q = c.asked(press("cmd+q")).await;
+    let other = Question {
+        call: press("a"),
+        ..q
+    };
+    c.answer(&other, r#"{"action": "decline"}"#).await;
+    let (text, error) = c.result().await;
+    assert!(error && text.contains("did not allow"), "{text}");
+    let q = c.asked(press("a")).await;
+    assert!(q.text.contains("cmd+q"), "{}", q.text);
+    assert!(c.keys().is_empty());
+}
+
+/// A phone must not ring for ever because its answers do not get through.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_three_questions_without_an_answer_no_more_are_sent() {
+    let odd = r#"{"action": "accept", "content": {"allow": "yes"}}"#;
+    for mcp in BOTH {
+        for answer in [odd, r#"{"action": "cancel"}"#] {
+            let mut c = client(mcp, true, LONG).await;
+            for _ in 0..3 {
+                let q = c.asked(press("cmd+q")).await;
+                c.answer(&q, answer).await;
+                assert!(c.result().await.1);
+            }
+            c.request("tools/call", press("a")).await;
+            let (text, error) = c.result().await;
+            assert!(error && text.contains("3 questions in a row"), "{text}");
+            assert!(c.keys().is_empty(), "{mcp:?}");
+        }
+    }
+    // Calls given up count too, and a yes in between starts again.
+    let mut c = client(Mcp::Old, true, LONG).await;
+    for gives_up in [true, true, false, true, true, true] {
+        let q = c.asked(press("cmd+q")).await;
+        if !gives_up {
+            c.answer(&q, YES).await;
+            assert!(!c.result().await.1);
+            continue;
+        }
+        c.send(
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": c.next, "reason": "Esc"}}),
+        )
+        .await;
+        let got = c.receive().await;
+        assert_eq!(got["method"], "notifications/cancelled", "{got}");
+    }
+    c.request("tools/call", press("a")).await;
+    let text = loop {
+        let got = c.receive().await;
+        if got["id"] == c.next {
+            break got["result"]["content"][0]["text"].to_string();
+        }
+    };
+    assert!(text.contains("3 questions in a row"), "{text}");
     assert_eq!(c.keys().len(), 1);
 }
 

@@ -390,8 +390,14 @@ pub fn target(id: u32) -> Option<UiTarget> {
 pub fn password_field(id: u32) -> Option<bool> {
     ask(move |r| {
         let h = r.held.get(&id)?;
-        is_password(r, &r.read(&h.at, h.shift)?)
+        let n = r.read(&h.at, h.shift)?;
+        // A value chosen from a list is no password.
+        is_password(r, &n).or_else(|| (!is_field(&n)).then_some(false))
     })?
+}
+
+pub fn window_of(id: u32) -> Option<Window> {
+    ask(move |r| r.held.get(&id).map(|h| h.window))?
 }
 
 /// What a button says now: a page can keep it and turn "Continue" into "Place order", and the
