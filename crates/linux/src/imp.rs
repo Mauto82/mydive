@@ -95,6 +95,17 @@ fn here((px, py): (f64, f64)) -> (f64, f64) {
     (px - ox, py - oy)
 }
 
+fn window_of(what: Spot) -> Option<u32> {
+    match what {
+        Spot::Keys => window_list::foreground(),
+        Spot::Control(id) => controls::window_of(id),
+        Spot::Point(x, y) => {
+            let (x, y) = there(x, y);
+            window_list::window_at(x, y)
+        }
+    }
+}
+
 fn area_here(r: Rect) -> Area {
     let (left, top) = here((r.left.into(), r.top.into()));
     let (w, h) = (r.right - r.left, r.bottom - r.top);
@@ -273,24 +284,25 @@ impl Platform for LinuxPlatform {
     }
 
     fn focus(&self) -> Option<Focus> {
-        let (role, label, rect) = elements::focus()?;
-        let area = rect.map(area_here);
-        Some(Focus { role, label, area })
+        let mut focus = elements::focus()?;
+        focus.area = focus.area.map(|(left, top, w, h)| {
+            let (left, top) = here((left, top));
+            (left, top, w, h)
+        });
+        Some(focus)
     }
 
     fn in_front_window(&self, what: Spot) -> Option<bool> {
-        let w = match what {
-            Spot::Control(id) => controls::window_of(id),
-            Spot::Point(x, y) => {
-                let (x, y) = there(x, y);
-                window_list::window_at(x, y)
-            }
-        };
-        window_list::is_in_front(w?)
+        let there = window_list::is_in_front(window_of(what)?);
+        match what {
+            // On the desktop or a panel while a window is in front.
+            Spot::Keys if window_list::front_window().is_some() => Some(there == Some(true)),
+            _ => there,
+        }
     }
 
-    fn front_areas(&self) -> Vec<Area> {
-        let frames = window_list::front_frames().unwrap_or_default();
+    fn front_areas(&self, target: Option<Spot>) -> Vec<Area> {
+        let frames = window_list::front_frames(target.and_then(window_of)).unwrap_or_default();
         frames.into_iter().map(area_here).collect()
     }
 

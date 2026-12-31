@@ -10,7 +10,7 @@ use image::{Rgba, RgbaImage};
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
 use mydive_core::executor::{Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions};
 use mydive_core::platform::{
-    Focus, PASSWORD_FIELD, Platform, Spot, TypingTarget, UiTarget, WindowSig,
+    Area, Focus, PASSWORD_FIELD, Platform, Spot, TypingTarget, UiTarget, WindowSig,
 };
 use mydive_core::ui::MenuItem;
 use mydive_core::{Notice, Os, Screen};
@@ -33,6 +33,13 @@ struct World {
     text: &'static str,
     menu: Option<MenuItem>,
     clipboard: (&'static str, i64),
+    /// The button that a space presses.
+    focused_button: Option<UiTarget>,
+    typing: TypingTarget,
+    /// Where the front window is; the whole screen when it is not known.
+    window_area: Option<Area>,
+    /// Happens when the screen is first looked at for a question.
+    at_first_look: Option<Box<dyn FnOnce(&mut World) + Send>>,
     /// A script arrives whole, or has to be typed in pieces.
     pastes: bool,
     locked: bool,
@@ -72,6 +79,10 @@ impl Default for World {
             text: "",
             menu: None,
             clipboard: ("", 1),
+            focused_button: None,
+            typing: TypingTarget::Text,
+            window_area: None,
+            at_first_look: None,
             pastes: true,
             locked: false,
             marks: Vec::new(),
@@ -104,6 +115,9 @@ impl Platform for Fake {
         let mut img = RgbaImage::from_pixel(800, 600, Rgba([240, 240, 240, 255]));
         self.world(|w| {
             w.captures += 1;
+            if let Some(happens) = w.at_first_look.take() {
+                happens(w);
+            }
             let mut marks = w.marks.clone();
             if w.restless {
                 marks.push([w.captures * 20, 300, 10, 10]);
@@ -195,7 +209,19 @@ impl Platform for Fake {
         self.log(format!("set e{id} {text}")).map(|()| "set".into())
     }
     fn typing_target(&self) -> TypingTarget {
-        TypingTarget::Text
+        self.world(|w| w.typing)
+    }
+    fn key_button(&self, keys: &[String]) -> Option<UiTarget> {
+        let button = self.world(|w| w.focused_button.clone());
+        button.filter(|_| keys == ["space"])
+    }
+    fn front_areas(&self, target: Option<Spot>) -> Vec<Area> {
+        let window = self.world(|w| w.window_area);
+        let there = target.and_then(|t| match t {
+            Spot::Point(x, y) => Some((x - 40.0, y - 40.0, 80.0, 80.0)),
+            _ => None,
+        });
+        window.into_iter().chain(window.and(there)).collect()
     }
     fn password_field(&self, element: Option<u32>) -> Option<bool> {
         match element {
@@ -298,6 +324,7 @@ fn field(label: &str) -> Focus {
         role: "text field".into(),
         label: label.into(),
         area: None,
+        text: None,
     }
 }
 
@@ -401,10 +428,116 @@ fn a_yes_holds_only_for_what_was_asked_about() {
         assert!(!res.ok && res.text.contains(why), "{i} {why}: {}", res.text);
         assert!(s.calls().is_empty(), "{i} {why}: {:?}", s.calls());
     }
-    // A blinking caret is no change.
-    let caret: Meanwhile = Box::new(|w| w.marks.push([300, 300, 1, 17]));
-    let mut s = setup(World::default(), ConfirmMode::Risky, true, caret);
-    assert!(s.act(click()).unwrap().ok);
+    // A blinking caret is no change, in a field: a page that has the keys marks a line with a bar.
+    for (typing, focus, passes) in [
+        (TypingTarget::Text, None, true),
+        (TypingTarget::Unknown, None, true),
+        (TypingTarget::Unknown, Some(field("Inbox")), false),
+        (TypingTarget::Other, None, false),
+    ] {
+        let world = World {
+            typing,
+            focus: focus.clone(),
+            ..World::default()
+        };
+        let caret: Meanwhile = Box::new(|w| w.marks.push([300, 300, 1, 17]));
+        let mut s = setup(world, ConfirmMode::Risky, true, caret);
+        assert_eq!(s.act(click()).unwrap().ok, passes, "{typing:?} {focus:?}");
+    }
+}
+
+/// A notification is never the window in front, and one takes the place of another with the same
+/// button.
+#[test]
+fn the_window_an_action_goes_to_must_be_the_same_too() {
+    for (mark, passes) in [([100, 120, 6, 9], false), ([400, 300, 6, 9], true)] {
+        let world = World {
+            window_area: Some((0.0, 0.0, 20.0, 20.0)),
+            in_front: None,
+            ..World::default()
+        };
+        let other: Meanwhile = Box::new(move |w| w.marks.push(mark));
+        let mut s = setup(world, ConfirmMode::Risky, true, other);
+        assert_eq!(s.act(click()).unwrap().ok, passes, "{mark:?}");
+    }
+}
+
+/// Every space of a text presses the button that has the keys, and a key held down repeats.
+#[test]
+fn one_yes_is_not_for_many_presses() {
+    let world = || World {
+        focused_button: Some(send_button()),
+        ..World::default()
+    };
+    let mut s = setup(world(), ConfirmMode::Risky, true, nothing());
+    let hold = |combo: &str| Action::HoldKey {
+        combo: combo.into(),
+        secs: 5.0,
+    };
+    for a in [
+        typed(&" ".repeat(96)),
+        typed("x  "),
+        typed("a b\n"),
+        hold("space"),
+        hold("cmd+q"),
+    ] {
+        let res = s.act(a.clone()).unwrap();
+        assert!(
+            !res.ok && res.text.contains("Not asked"),
+            "{a:?}: {}",
+            res.text
+        );
+    }
+    assert!(s.asked().is_empty() && s.calls().is_empty());
+    assert!(s.act(typed(" ")).unwrap().ok);
+    assert_eq!((s.asked().len(), s.calls().len()), (1, 1));
+    // In a field Return presses the button once, after the text.
+    let mut s = setup(World::default(), ConfirmMode::Risky, true, nothing());
+    assert!(s.act(typed("see you there\n")).unwrap().ok);
+    assert_eq!(s.asked().len(), 1);
+}
+
+/// The question names one window, and the desktop behind it has the keys.
+#[test]
+fn keys_that_go_elsewhere_are_not_asked_about() {
+    let world = World {
+        in_front: Some(false),
+        ..World::default()
+    };
+    let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+    let res = s.act(key("cmd+backspace")).unwrap();
+    assert!(!res.ok && res.text.contains("the keys do not go"));
+    assert!(s.asked().is_empty() && s.calls().is_empty());
+}
+
+/// Between the decision to ask and the question an app can finish opening.
+#[test]
+fn what_changes_before_the_question_is_not_asked_about_as_it_was() {
+    let mut s = setup(World::default(), ConfirmMode::All, true, nothing());
+    s.fake.world(|w| {
+        w.button = None;
+        w.at_first_look = Some(Box::new(|w| w.front = BLENDER.into()));
+    });
+    let res = s.act(typed("import os")).unwrap();
+    assert!(
+        !res.ok && res.text.contains("just before the question"),
+        "{}",
+        res.text
+    );
+    let item = MenuItem {
+        path: vec!["File".into(), "Close".into()],
+        command: None,
+        shortcut: None,
+        enabled: true,
+    };
+    s.fake.world(|w| {
+        w.menu = Some(item);
+        w.at_first_look = Some(Box::new(|w| w.menu = None));
+    });
+    let path = vec!["File".into(), "Harmless".into()];
+    let res = s.act(Action::Menu { path }).unwrap();
+    assert!(!res.ok && res.text.contains("just before the question"));
+    assert!(s.asked().is_empty() && s.calls().is_empty());
 }
 
 #[test]
@@ -545,6 +678,46 @@ fn a_script_typed_in_bits_is_asked_about_whole() {
     let last = asked.last().unwrap();
     assert!(last.contains("| il; shutil.rmtree('/home')"), "{last}");
     assert!(last.contains("part of it:\n| import shut\n"), "{last}");
+    // Blanks between the halves, which Python does not mind, and a first half that is pasted.
+    for first in [
+        typed(&format!("D.batch_remove{}", " ".repeat(300))),
+        key("cmd+v"),
+    ] {
+        let world = World {
+            front: BLENDER.into(),
+            clipboard: ("D.batch_remove", 1),
+            button: None,
+            ..World::default()
+        };
+        let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+        s.act(first).unwrap();
+        assert!(s.asked().is_empty());
+        s.act(typed("(D.objects)")).unwrap();
+        let last = s.asked().pop().unwrap();
+        assert!(last.contains("part of it:\n| D.batch_remove"), "{last}");
+    }
+}
+
+/// Written elsewhere and brought in with the mouse: no step has the code in it.
+#[test]
+fn code_that_may_be_pasted_is_in_the_question() {
+    let mut s = setup(World::default(), ConfirmMode::Risky, true, nothing());
+    s.fake.world(|w| w.button = None);
+    let code = "import os; os.remove('x')";
+    s.act(typed(code)).unwrap();
+    assert!(s.asked().is_empty());
+    s.fake.world(|w| {
+        w.front = BLENDER.into();
+        w.clipboard = ("import os; os.remove('x')", 2);
+    });
+    s.act(click()).unwrap();
+    let q = s.asked().pop().unwrap();
+    assert!(q.contains(&format!("on the clipboard:\n| {code}")), "{q}");
+    // Copied over since: what is known is that there was some.
+    s.fake.world(|w| w.clipboard = ("hello", 3));
+    s.act(key("Return")).unwrap();
+    let q = s.asked().pop().unwrap();
+    assert!(q.contains("The AI wrote code before this"), "{q}");
 }
 
 /// A yes is for the whole script, also where it has to be typed line by line, and for no other.

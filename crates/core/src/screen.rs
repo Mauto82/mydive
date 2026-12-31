@@ -24,7 +24,7 @@ use image::{DynamicImage, ImageEncoder, RgbImage};
 
 use crate::action::Point;
 use crate::os::Os;
-use crate::platform::{Area, Display, Platform, TypingTarget};
+use crate::platform::{Area, Display, Platform, Spot, TypingTarget};
 use crate::scripts::script_app;
 
 /// Which displays the model sees: all of them as arranged, or only the main one (the one with
@@ -353,11 +353,11 @@ impl Screen {
     /// The screen once it no longer moves by itself, for an answer that comes minutes later:
     /// looked at every `gap` until twice the same. `None` if it never is (a video, an advert), or
     /// if it cannot be captured.
-    pub fn at_rest(&self, gap: Duration) -> Option<Rest> {
-        let mut last = self.rest()?;
+    pub fn at_rest(&self, gap: Duration, target: Option<Spot>) -> Option<Rest> {
+        let mut last = self.rest(target)?;
         for _ in 0..REST_LOOKS {
             sleep(gap);
-            let next = self.rest()?;
+            let next = self.rest(target)?;
             if next.changed(&last).is_none() {
                 return Some(next);
             }
@@ -368,7 +368,7 @@ impl Screen {
 
     /// The screen now, to compare with one [`Screen::at_rest`]. In all its pixels: made smaller for
     /// the model, a digit of a large display is as thin as a caret.
-    pub fn rest(&self) -> Option<Rest> {
+    pub fn rest(&self, target: Option<Spot>) -> Option<Rest> {
         let mut geo = self.geometry();
         let img = DynamicImage::ImageRgba8(self.grab(&geo).ok()?).to_rgb8();
         geo.model = img.dimensions();
@@ -376,14 +376,13 @@ impl Screen {
             let (a, b) = (to_model(&geo, x, y), to_model(&geo, x + w, y + h));
             [a.x, a.y, b.x, b.y]
         };
-        let windows = self.platform.front_areas().into_iter().map(place);
+        let windows = self.platform.front_areas(target).into_iter().map(place);
         let windows = windows.collect();
-        let caret = match self.platform.typing_target() {
-            TypingTarget::Other => Caret::Nowhere,
-            _ => match self.platform.focus().and_then(|f| f.area) {
-                Some(area) => Caret::In(place(area)),
-                None => Caret::Anywhere,
-            },
+        // A page has the keys as a whole, and a bar in it marks a line of a list.
+        let caret = match (self.platform.typing_target(), self.platform.focus()) {
+            (TypingTarget::Other, _) | (TypingTarget::Unknown, Some(_)) => Caret::Nowhere,
+            (_, Some(f)) if f.area.is_some() => Caret::In(place(f.area?)),
+            _ => Caret::Anywhere,
         };
         Some(Rest {
             scale: geo.model.0 as f64 / geo.logical.0,
@@ -852,6 +851,7 @@ mod tests {
     #[test]
     fn at_rest_a_caret_may_blink_and_nothing_else_may_change() {
         const FRONT: [i32; 4] = [100, 100, 900, 700];
+        const INK: image::Rgb<u8> = image::Rgb([0, 0, 0]);
         let rest = |windows: &[[i32; 4]], caret, scale, marks: &[([u32; 4], u8)]| {
             let mut img = RgbImage::from_pixel(1280, 800, image::Rgb([240, 240, 240]));
             for ([x, y, w, h], ink) in marks {
@@ -903,6 +903,22 @@ mod tests {
         assert!(changed(1.0, &[[950, 20, 300, 60]]));
         let moved = rest(&[[101, 100, 901, 700]], any, 1.0, &[]);
         assert!(moved.changed(&still).is_some());
+        // On four displays a share of 0.2% would be a message of 200 by 90.
+        let desk = |marked: bool| {
+            let mut img = RgbImage::from_pixel(3840, 2400, image::Rgb([240, 240, 240]));
+            for (x, y) in (0..90).flat_map(|y| (0..100).map(move |x| (x, y))) {
+                if marked {
+                    img.put_pixel(2000 + x, 1000 + y, INK);
+                }
+            }
+            Rest {
+                picture: img,
+                windows: vec![FRONT],
+                caret: any,
+                scale: 1.0,
+            }
+        };
+        assert!(desk(true).changed(&desk(false)).is_some());
     }
 
     #[test]

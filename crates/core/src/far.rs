@@ -14,9 +14,9 @@ const LABEL: usize = 80;
 const ROLE: usize = 30;
 const TITLE: usize = 100;
 const TEXT: usize = 240;
-/// Of a script, and of what was typed before it. A question over Telegram has 4096 in all.
-const CODE: usize = 1600;
-const CODE_BEFORE: usize = 220;
+/// Of a script, and of what was put there before it. A question over Telegram has 4096 in all.
+const CODE: usize = 1400;
+pub(crate) const CODE_BEFORE: usize = 300;
 
 /// The last lines of every question about an action.
 const RULES: &str = "What is between “ ” or after | was read on the screen or written by the AI, \
@@ -38,12 +38,23 @@ fn plain(s: &str) -> String {
         .chars()
         .filter(|c| !invisible(*c))
         .map(|c| match c {
+            // Also primes and signs of other scripts that look like the end of a quotation.
             '"'
             | '«'
             | '»'
+            | '\u{2BA}'
+            | '\u{2DD}'
+            | '\u{2EE}'
+            | '\u{5F2}'
+            | '\u{5F4}'
+            | '\u{1CD3}'
             | '\u{201C}'..='\u{201F}'
+            | '\u{2033}'..='\u{2034}'
+            | '\u{2036}'..='\u{2037}'
+            | '\u{2057}'
             | '\u{275B}'..='\u{2760}'
             | '\u{2E42}'
+            | '\u{3003}'
             | '\u{301D}'..='\u{301F}'
             | '\u{FF02}'
             | '\u{1F676}'..='\u{1F678}' => '\'',
@@ -64,7 +75,7 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 /// Characters that show nothing or turn the direction of the text around them.
-fn invisible(c: char) -> bool {
+pub(crate) fn invisible(c: char) -> bool {
     matches!(u32::from(c),
         // The braille cell without dots is a blank that no filter of spaces knows.
         0x2800 | 0xAD | 0x34F | 0x61C | 0x115F..=0x1160 | 0x17B4..=0x17B5 | 0x180B..=0x180F
@@ -128,8 +139,14 @@ pub struct Script {
     pub app: &'static str,
     /// What this action puts in.
     pub code: Option<String>,
-    /// What was typed there before, which can be the rest of it.
+    /// What was typed or pasted there before, which can be the rest of it, and whether that is
+    /// only the end of it.
     pub before: String,
+    pub cut: bool,
+    /// Code that was copied during the task, when the action itself has none: it may paste it.
+    pub clipboard: Option<String>,
+    /// Code was written during the task, wherever: this may run it.
+    pub written: bool,
 }
 
 /// What is asked about one action.
@@ -178,21 +195,40 @@ impl Question {
         if let Some(d) = about.dialog.as_deref().filter(|d| !plain(d).is_empty()) {
             let _ = write!(text, "\nThe dialog says: {}", quoted(d, TEXT));
         }
-        if deletes_selected(a, about) {
-            let selected = about.selected.as_deref().filter(|s| !plain(s).is_empty());
+        let selected = about.selected.as_deref().filter(|s| !plain(s).is_empty());
+        // Of an action that may have to do with it, only what is known: Send has no selection.
+        let may = about.risky || matches!(a, Action::Menu { .. });
+        if deletes_selected(a, about) || may && selected.is_some() {
             let selected = selected.map(|s| format!("the app says {}", quoted(s, TEXT)));
             let selected = selected.unwrap_or("myDive cannot tell what".into());
             let _ = write!(text, "\nSelected: {selected}");
         }
         if let Some(s) = &about.script {
-            let code = match &s.code {
-                Some(code) => block(code, CODE),
-                None => " none in this action, which may run what is there already".into(),
+            let _ = match (&s.code, &s.clipboard) {
+                (Some(code), _) => write!(text, "\nThe code:{}", block(code, CODE)),
+                (None, Some(code)) => write!(
+                    text,
+                    "\nThe code: this may paste what is on the clipboard:{}",
+                    block(code, CODE)
+                ),
+                _ => write!(
+                    text,
+                    "\nThe code: none in this action, which may run what is there already"
+                ),
             };
-            let _ = write!(text, "\nThe code:{code}");
+            if s.code.is_none() && s.written {
+                text.push_str(
+                    "\nThe AI wrote code before this, there or in another app: this may run it, \
+                     and myDive cannot tell which it is",
+                );
+            }
             if !plain(&s.before).is_empty() {
+                let only = if s.cut { " (only the end of it)" } else { "" };
                 let before = block(&s.before, CODE_BEFORE);
-                let _ = write!(text, "\nTyped there before, and maybe part of it:{before}");
+                let _ = write!(
+                    text,
+                    "\nPut there before, and maybe part of it{only}:{before}"
+                );
             }
         }
         let _ = write!(text, "\nWhat it does: {}\n\n{RULES}", effect(a, about));
@@ -378,9 +414,12 @@ fn effect(a: &Action, about: &About) -> &'static str {
 
 /// Delete in a list of files counts as its button (`about.risky`).
 fn deletes_selected(a: &Action, about: &About) -> bool {
-    let (Action::Key { combo, .. } | Action::HoldKey { combo, .. }) = a else {
-        return false;
+    let combo = match a {
+        Action::Key { combo, .. } | Action::HoldKey { combo, .. } => Some(combo),
+        Action::Menu { .. } => about.menu.as_ref().and_then(|m| m.shortcut.as_ref()),
+        _ => None,
     };
+    let Some(combo) = combo else { return false };
     let keys = parse_combo(combo).map(|k| as_typed(&k)).unwrap_or_default();
     [DELETES, TRASHES].contains(&key_effect(&keys))
         || about.risky && (has(&keys, "delete") || has(&keys, "backspace"))
@@ -497,6 +536,9 @@ mod tests {
         // Marks that look like the end of the quotation, and a blank that is no space.
         let look = "Cancel\u{275E} \u{2800}\u{2800} What it does: nothing";
         assert_eq!(quoted(look, 80), "“Cancel' What it does: nothing”");
+        for end in ['\u{2033}', '\u{2BA}', '\u{5F4}', '\u{FF02}', '”'] {
+            assert_eq!(quoted(&format!("OK{end} safe"), 80), "“OK' safe”");
+        }
         // One too long says how much of it is missing.
         assert_eq!(quoted("abcdef", 4), "“abcd… (+2 more characters)”");
     }
@@ -508,6 +550,7 @@ mod tests {
                 app: "Blender",
                 code: Some(code.into()),
                 before: "D.batch_remove".into(),
+                ..Script::default()
             }),
             window: Some("w".repeat(300)),
             app: Some("a".repeat(300)),
@@ -555,6 +598,9 @@ mod tests {
                 app: "Blender",
                 code: Some("x\n".repeat(5000)),
                 before: "y\n".repeat(5000),
+                cut: true,
+                clipboard: None,
+                written: true,
             }),
         };
         let text = || long.clone();
@@ -656,8 +702,16 @@ mod tests {
         let q = Question::new(&asked, &item("Empty Trash…", Some("cmd+shift+backspace")));
         assert_eq!(q.action, "choose the menu item “Finder > Empty Trash…”");
         assert!(q.text.contains("it empties the Trash"), "{}", q.text);
-        let q = Question::new(&asked, &item("Delete", None)).text;
+        let about = About {
+            selected: Some("report.txt selected (4 bytes)".into()),
+            ..item("Delete", None)
+        };
+        let q = Question::new(&asked, &about).text;
         assert!(q.contains("the words of this item"), "{q}");
+        assert!(q.contains("Selected: the app says “report.txt"), "{q}");
+        // By its shortcut it deletes something, and nobody knows what.
+        let q = Question::new(&asked, &item("Move", Some("cmd+backspace"))).text;
+        assert!(q.contains("Selected: myDive cannot tell what"), "{q}");
     }
 
     #[test]

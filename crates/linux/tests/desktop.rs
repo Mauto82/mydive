@@ -1584,13 +1584,20 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
     ]);
     assert_eq!(left(), [true, true]);
     keys_of_the_user("Up");
+    wait(300);
+    // By the menu it is the same file.
+    let r = d.act(menu(&["Edit", "Delete"]));
+    assert!(!r.ok, "{}", r.text);
+    phone.was_asked(&["Edit > Delete", "Selected: the app says “'one.txt'"]);
+    assert_eq!(left(), [true, true]);
+    keys_of_the_user("Up");
     // The same file, and nothing happens for a while.
     phone.meanwhile(|| wait(5000));
     d.must(key("shift+Delete"));
     let delete = d.control("button", "Delete");
     d.picture("delete-from-afar");
     // The window the dialog is about counts too.
-    assert_eq!(d.platform.front_areas().len(), 2);
+    assert_eq!(d.platform.front_areas(None).len(), 2);
     d.must(click(&delete));
     phone.was_asked(&["click the button “Delete”", "The dialog says: “", "one.txt"]);
     until("the file is gone", || left() == [false, true]);

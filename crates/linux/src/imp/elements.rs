@@ -1,10 +1,10 @@
 //! The element at a point and the focused one, and what they stand for: the button a click or a
 //! key would press, the text in a field, how far a list is scrolled.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
-use mydive_core::platform::{TypingTarget, UNREADABLE, UiTarget};
-use mydive_core::region::Rect;
+use mydive_core::platform::{Focus, TypingTarget, UNREADABLE, UiTarget};
 use mydive_core::ui::risky_label;
 use x11rb::protocol::xproto::Window;
 
@@ -270,14 +270,30 @@ pub fn password_field() -> Option<bool> {
     })?
 }
 
-/// Role, label and place of what has the keys. No place in GTK 4, which can leave the margins of
+/// Read whole up to this many characters, to tell that it changed.
+const COMPARED_MAX: i32 = 200_000;
+
+/// What has the keys, its place in the server's coordinates. No place in GTK 4, which can leave the margins of
 /// its boxes out of it: in zenity's password dialog the caret is 32 points below its field.
-pub fn focus() -> Option<(String, String, Option<Rect>)> {
+pub fn focus() -> Option<Focus> {
     ask(|r| {
         let f = focused(r)?;
         let n = f.chain.first()?;
-        let place = n.rect.filter(|_| !f.shift.in_window);
-        Some((role_of(n), label_of(r, n), place))
+        let area = n.rect.filter(|_| !f.shift.in_window).map(|r| {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            (r.left.into(), r.top.into(), w.into(), h.into())
+        });
+        let text = n.is(state::EDITABLE).then(|| {
+            let mut sum = DefaultHasher::new();
+            (r.length(&n.at), r.beginning(&n.at, COMPARED_MAX)).hash(&mut sum);
+            sum.finish()
+        });
+        Some(Focus {
+            role: role_of(n),
+            label: label_of(r, n),
+            area,
+            text,
+        })
     })?
 }
 

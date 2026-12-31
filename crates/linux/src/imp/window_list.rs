@@ -370,14 +370,15 @@ pub fn is_in_front(w: Window) -> Option<bool> {
     }
 }
 
-/// Where what a question names is: the front window, its open menus, and for a dialog the window
-/// it is about (all of its app's when it does not say which).
-pub fn front_frames() -> Option<Vec<Rect>> {
+/// Where what a question names is: the front window, its open menus, for a dialog the window it is
+/// about (all of its app's when it does not say which), and the one its action goes to.
+pub fn front_frames(target: Option<Window>) -> Option<Vec<Rect>> {
     let front = front_window()?;
     let mut out = vec![frame_rect(front)?];
     let managed = managed();
     let mut others = with_popups(front);
     others.retain(|w| !managed.contains(w));
+    others.extend(target.filter(|w| !is_desktop(*w)));
     if is_dialog(front) {
         let parent = x().ok()?.numbers(front, "WM_TRANSIENT_FOR");
         match parent.first().filter(|w| managed.contains(w)) {

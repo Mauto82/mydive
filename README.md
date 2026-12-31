@@ -275,12 +275,15 @@ the person said.
   somebody moved the mouse, and the same inside `do_task`. The question says the app, the window, the action
   and what it does. Words read on the screen are in “ ”: a page can write there too. A text is left out when
   it goes into a password field, or when myDive cannot tell (always on macOS and Windows for now, and in
-  GTK 4 apps).
-- **A yes is for that action, once,** and only if the screen is still the same: app, window, button,
-  clipboard and picture are compared again after the answer. Scripts are asked about one by one.
-- **Everything else is a no:** no answer within `--ask-wait` minutes (20), a client that cannot ask, goes away
-  or sends anything but a plain yes. After three questions without an answer in a row it stops asking until
-  it is restarted. Give the bridge a shorter limit than myDive, so that it can tell the person.
+  GTK 4 apps); code for Blender is always shown, so type no password there. What the question could not name
+  truly is refused without one: a risky button in a window behind the one in front, a text that would press
+  one button many times.
+- **A yes is for that action, once,** and only if the screen is still the same: app, window, button, what has
+  the keys, clipboard and picture are compared again after the answer. Scripts are asked about one by one.
+- **Everything else is a no:** no answer within `--ask-wait` minutes (20), a client that goes away or sends
+  anything but a plain yes. After three questions in a row without a yes or a no it stops asking, and
+  working, until it is restarted. With a client that cannot ask, only what needs a yes is refused. Give the
+  bridge a shorter limit than myDive, so that it can tell the person.
 
 **Keep the bridge out of the agent's reach.** Questions and answers travel on the same pipe as the calls: no
 port is opened, and myDive never sees the bridge's token. But a program with the same user as the bridge can

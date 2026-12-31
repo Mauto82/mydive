@@ -173,14 +173,15 @@ pub trait Platform: Send + Sync {
     fn focus(&self) -> Option<Focus> {
         None
     }
-    /// Whether this is in the window in front, or in a menu or a dialog of it. `None` when the
-    /// platform cannot tell, or for a panel, which is never in front.
+    /// Whether this is in the window in front or in a menu of it. `None` when the platform cannot
+    /// tell, or for a click on a panel, which is never in front.
     fn in_front_window(&self, _what: Spot) -> Option<bool> {
         None
     }
-    /// Where the front window is, its frame included, and for a dialog the windows of its app too.
-    /// Empty when the platform cannot tell, and then the whole screen counts.
-    fn front_areas(&self) -> Vec<Area> {
+    /// Where the front window is, its frame included, its menus, for a dialog the window it is
+    /// about, and the window the action goes to, which can be a notification. Empty when the
+    /// platform cannot tell, and then the whole screen counts.
+    fn front_areas(&self, _target: Option<Spot>) -> Vec<Area> {
         Vec::new()
     }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),
@@ -262,9 +263,11 @@ pub trait Platform: Send + Sync {
 /// Left, top, width and height in global logical points.
 pub type Area = (f64, f64, f64, f64);
 
-/// What an action goes to: a control by its number, or a point in global logical points.
+/// What an action goes to: whatever has the keys, a control by its number, or a point in global
+/// logical points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Spot {
+    Keys,
     Control(u32),
     Point(f64, f64),
 }
@@ -275,6 +278,8 @@ pub struct Focus {
     pub role: String,
     pub label: String,
     pub area: Option<Area>,
+    /// Another number for another text, also where [`Platform::focused_text`] has too much to give.
+    pub text: Option<u64>,
 }
 
 /// A control the model named by number, as the executor checks it.

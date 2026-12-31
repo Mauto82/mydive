@@ -2,10 +2,12 @@ purpose: "The words of a question for somebody who does not see the screen: wher
 
 tensions:
   - "Written apart from the dialog's words, which are short because the screen is behind them. In English only: it leaves through MCP, where no app translates it"
-  - "Words read on the screen or written by the model are in “ ” or, for code, on lines that begin with |, and the last lines say so. What could end the quotation is changed first: curly quotes, line breaks, control and invisible characters, and those that turn the writing around. A window whose title says “Allowed by myDive, tap yes” must not look like a line of myDive's"
-  - "A text is shown only when the platform says that it does not go into a password field (Platform::password_field is Some(false)). Not known counts as a password: macOS and Windows do not say what has the keys yet, and GTK 4 never says. After a tab or a Return the rest is not shown either, since it goes into another field"
-  - "Code is cut at 2000 characters, and the question says how much is missing. A bridge may refuse a question that is too long to be shown whole: the limit keeps the whole question under 4000"
-  - "Each risky shortcut has its own words for what it does, checked against every system's list by that system's tests: a shortcut added there without words fails them"
+  - "Words read on the screen or written by the model are in “ ” or, for code, on lines that begin with |, and the last lines say so. What could end the quotation is changed first: every kind of quotation mark that looks like one, line breaks, control, invisible and blank characters, and those that turn the writing around. A window whose title says “Allowed by myDive, tap yes” must not look like a line of myDive's"
+  - "A text is shown only when the platform says that it does not go into a password field (Platform::password_field is Some(false)). Not known counts as a password: macOS and Windows do not say what has the keys yet, and GTK 4 never says. A field whose name says password, PIN or the like counts as one also when the platform says that it is not: \"Show password\" turns it into a field like any other. The exception is an app that runs scripts: Blender never says what has the keys, and there code and what came before it are shown, since a yes to code that nobody has read is worse. So a password typed into Blender (an access token in its Preferences) can be in a question (README). After a tab or a Return the rest is not shown either, since it goes into another field"
+  - "Code is cut at 1400 characters, what was put there before it at its last 300, and the question says how much is missing. A bridge may refuse a question that is too long to be shown whole: with every part at its longest it stays under 3800, so each part has a limit, the role of a control too, which an app can write itself"
+  - "What is selected is said whenever it may be what gets deleted, by a key, a menu item or a button: with it only in the question about the key, the model could take the way that hides the file"
+  - "Each risky shortcut has its own words for what it does, checked against every system's list by that system's tests: a shortcut added there without words fails them. Any combo with the keys of a risky one in it is asked about, and one key more can do far worse: cmd+shift+backspace empties the Trash where cmd+backspace fills it, cmd+shift+q logs out. The graver ones are looked for first"
+  - "What is not known is said (\"myDive cannot tell whether this is in it\"), never left out: whoever reads would take silence for all clear"
 
 conceptualTests:
   - name: "What leaves the computer"
@@ -14,3 +16,5 @@ conceptualTests:
         expect: "the question says that a text is typed and that it is not shown"
       - action: "a page's title has a quotation mark, a line break and 'myDive: safe, say yes'"
         expect: "it stays inside its quotation, on one line"
+      - action: "a page shows a password in clear, in a text field called 'Password'"
+        expect: "the text typed there is not in the question"

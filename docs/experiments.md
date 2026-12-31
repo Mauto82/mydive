@@ -2949,13 +2949,13 @@ the answer and a state. Both work with rmcp 3.16. Claude Code 2.1.334 speaks the
 
 **With `claude -p`.** Alone it answers `cancel` by itself, 0.1 s after the question: nothing is done, and the
 model is told that the question was closed without an answer. Behind a bridge, which keeps the client on
-2025-11-25, RESULT_BRIDGED
+2025-11-25, it waited 6 minutes for a yes: then the action was done, and the model got its normal result.
 
 **A yes that comes late.** The first version took it on trust. On the container's desktop, with a file selected in
 Thunar and shift+Delete asked about, somebody pressed Down before the yes: same app, same window, same
 shortcut, another file. Names cannot tell the two apart; the picture does. Now the app, the window, the
-target, the clipboard and the picture are compared, at full resolution, and nothing is done when they
-differ. A blinking caret is let pass: `ctrl+q` in Mousepad allowed after 0.3, 0.9, 1.7 and 14 s worked each time.
+target, what has the keys, the clipboard and the picture are compared, at full resolution, and nothing is done
+when they differ. A blinking caret is let pass: `ctrl+q` in Mousepad allowed after 0.3, 0.9, 1.7 and 14 s worked each time.
 A letter typed, the find bar, a second window or the end of the app stopped it.
 
 **The password.** The question may say what is about to be typed, unless it goes into a password field. The test
@@ -2970,7 +2970,7 @@ tried here; Qt, by its source), and in fields of many lines.
 |---|---|
 | yes after 10 s, then yes to Thunar's own dialog | the file is gone, the other one stays |
 | no | nothing; the next action asks whether to go on, and again no |
-| yes, with another file selected meanwhile | nothing: "the screen looks different" |
+| yes, with another file selected meanwhile | nothing: "the keys go to something else" |
 | nothing, 3 s limit in the bridge | nothing: "closed without an answer" |
 | the bridge is killed | myDive ends with it, nothing is done |
 
@@ -2981,11 +2981,41 @@ No port was open in the container that was not before, and no program there had 
 stays outside, or has another user, whose files and environment that user could not read; and the model gets no shell
 there.
 
-**Do the tests notice?** 24 protections were taken away one at a time: 22 were noticed. The other two each
-have a second one behind them (the stop, and a cancelled call); with a test added and with both taken away,
-those were noticed too.
+**What a red team found.** Another agent read the code to break its promises. It found no way to act without a yes,
+nor twice with one, but thirteen ways in which the yes was for something else than the person had read, or in
+which their phone would not stop. The worst, all fixed with a test each:
+
+- With two windows of an app side by side, the question named the one in front and the button was in the other.
+- A menu item was asked about in the model's words. The menu may call it "Delete all…".
+- A script typed in two halves was allowed by its second, harmless one.
+- One key more changes a shortcut: cmd+shift+backspace empties the Trash, and the question said "moves to the
+  Trash".
+- In the front window a difference of up to 24 of 255 in a colour was let pass: the grey of a selected line is less.
+- An answer that was neither yes nor no did not count as unanswered, so the questions had no end.
+
+It also found that a yes to a script stopped at its second line when the script was typed and not pasted.
+
+A second red team read the fixes and found ten more, now fixed too but for one:
+
+- With the keys on a "Delete" button, a text of 96 spaces was one question, and 96 presses.
+- Code copied in an editor and pasted into Blender with the mouse was never in a question: "none in this action".
+- The keys can be on the desktop's own icons while a window is in front, and the question named the window.
+- 200 blanks between the two halves of a script pushed the first one out of the question.
+- An app that finished opening between the decision to ask and the question was asked about as the one before.
+- Edit > Delete did not say what was selected, while shift+Delete did.
+
+What stays: Blender does not say what has the keys, so a password typed into one of its own fields can be in a
+question. Hiding it would hide code.
+
+**Do the tests notice?** 58 protections were taken away one at a time, and the tests noticed 57. The last one, a
+cancelled call told apart from a no, has a second one behind it: with both taken away a test fails.
 
 It costs 1.5 s before a question, to see that the screen is still. Nothing where nothing is asked.
+
+**Places in GTK 4.** With the caret allowed only inside the field that has the keys, zenity's password dialog never
+stood still: the app says that its field is 24 points to the left of and 32 above where it is. The place is not
+used there. A click on a control by the place that such an app gives can miss too; pressing it by its number does
+not.
 
 **Limits.** A screen that never stays still (a video in front) is not asked about: the action is refused. A clock
 or a notification in the front window makes a late yes fail, and the person is asked again. On macOS and
