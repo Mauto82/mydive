@@ -1,0 +1,5 @@
+purpose: "The connection to the X server"
+
+tensions:
+  - "Wayland is recognized by the server (Xwayland's extension, or the names of its outputs) and not by WAYLAND_DISPLAY: a virtual display started from a Wayland session is a real X11 one, and there the variable is set too"
+  - "Through Xwayland a picture of the screen is black and keys reach only its own windows: refusing is better than a run that looks as if it worked"

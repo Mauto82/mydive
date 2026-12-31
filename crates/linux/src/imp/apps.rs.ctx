@@ -1,0 +1,9 @@
+purpose: "Apps by the names the desktop's menus show, opened or brought to the front, and the app each window belongs to"
+
+tensions:
+  - "An app is known by the path of its .desktop file, matched to a window by class and program. A terminal is known by its program or its class before any file: one can have a file with any name, and any window class (xterm -class Mousepad)"
+  - "A .desktop file in the home folder counts only when it does no more than an installed one: the same program, with an address, a folder or what a browser writes for a saved web app. The model can write one in a text editor, and open_app would run whatever it says; a switch alone is enough (Chromium's --renderer-cmd-prefix). Even then it names only the windows of its own program: with StartupWMClass it could call the terminal or the file manager by another name. The price: apps that a user installed for themselves alone (flatpak --user, an AppImage's entry) are not opened"
+  - "The app that runs myDive goes by its program, never by a .desktop file: the hosts are read once, at the start, and its window can open later"
+  - "open_app takes names and .desktop files, never a program's path"
+  - "Chromium and its relatives show the bus their own buttons and nothing of the page unless started with --force-renderer-accessibility: open_app adds it. One already running without it cannot be helped: its page has to be read from the picture (experiments section 75)"
+  - "The program is started in a process group of its own: ctrl+C in the terminal that runs myDive must stop myDive alone"

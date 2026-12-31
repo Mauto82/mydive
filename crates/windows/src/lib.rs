@@ -9,7 +9,6 @@ mod orb;
 mod os;
 mod packages;
 mod panes;
-mod region;
 
 #[cfg(windows)]
 mod imp;

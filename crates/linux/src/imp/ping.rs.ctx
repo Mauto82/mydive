@@ -1,0 +1,5 @@
+purpose: "Whether an app has worked through what it was sent"
+
+tensions:
+  - "_NET_WM_PING is the window manager's question to an app that may hang. Asked by us it tells when the app has read the keys sent before it, which the X server cannot know. The window manager sees the answers too and ignores the ones it did not ask for"
+  - "It says the keys were read, not that what they do is finished: Chromium still has to pass them to the page"

@@ -1,7 +1,5 @@
 //! Rectangles of the screen: which part of a window shows under the ones above it.
 
-#![cfg_attr(not(windows), allow(dead_code))]
-
 /// Left, top, right, bottom; right and bottom are outside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {

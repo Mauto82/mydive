@@ -17,7 +17,7 @@ use windows::core::BOOL;
 use super::kept_out::KeptOut;
 use super::own_windows::LeftOut;
 use super::window_list;
-use crate::region::{Rect, Shown, to_cover};
+use mydive_core::region::{Rect, Shown, to_cover};
 
 /// What a window that must stay out is painted with.
 const COVER: [u8; 4] = [128, 128, 128, 255];

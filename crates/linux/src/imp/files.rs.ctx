@@ -1,0 +1,6 @@
+purpose: "Which app a file opens in, from what a file manager says of it: its name, or the kind in its line and in the status bar"
+
+tensions:
+  - "A program is told by its ending, or by what the desktop calls its kind (Executable, Shell script, Desktop entry), read in every language from shared-mime-info. The file itself is never looked for: the file manager gives a name, not a folder"
+  - "The user's own tables of kinds and of default apps count, since the file manager follows them, but the model can write them: a kind made into a program, or a default app that is a .desktop file we left out, answers a terminal"
+  - "Not covered, because a text editor can write them and something else runs them later: ~/.config/autostart, the shell's profile, Thunar's custom actions (uca.xml). A machine for an agent should have them read-only"

@@ -1,0 +1,11 @@
+purpose: "Key combos, held keys and typed text, as synthetic input (XTEST)"
+
+tensions:
+  - "A character that no key types is given to a key that means nothing, 8 at most: xdotool changes one key for every such character and lost accents, because an app looks up what a key types when it gets to the event, not when it was pressed"
+  - "So a key is given another character only after the app has worked through the ones before: Ping asks it (_NET_WM_PING, answered in the order of the queue). A fixed wait of 60 ms was not enough on a busy machine. An app that does not answer pings gets the fixed wait"
+  - "Keymap::find skips the keys given before, whatever they type now: an È typed by such a key came out as Ò, because the same call then gave the key to Ò (experiments section 75)"
+  - "What is behind AltGr goes through a spare key too, not AltGr: in some layouts it is ctrl+alt, a shortcut"
+  - "The numeric keypad's digits go through a spare key as well: on their own key they are digits only with Num Lock on, and Shift turns that around"
+  - "GTK 3 and 4 cut a character's number to 16 bits when it looks for dead keys: ＠ (U+FF20) becomes the Compose key and takes the next two characters with it. There it is inserted through accessibility instead (elements::insert)"
+  - "Caps lock is turned off by the server's state and back on after, not by its key, which a layout can use for something else. Shift is released also when the key was refused"
+  - "The spare keys keep their character after the run: taking it back while an app is still reading would change what was typed"

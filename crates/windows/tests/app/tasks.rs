@@ -90,15 +90,27 @@ fn a_note_is_written() {
     let at = orb.center();
 
     // A task that writes: the keys go to the app and not to the orb they were typed in.
-    model.will([
-        json!([{"name": "open_app", "app": "Notepad"}]),
-        json!([{"name": "key", "text": "ctrl+n"}, {"name": "type", "text": "a note from the orb"}]),
-    ]);
-    orb.run(at, "write a note");
-    orb.wait_for("Done");
+    let note = "a note from the orb";
+    let write = || {
+        model.will([
+            json!([{"name": "open_app", "app": "Notepad"}]),
+            json!([{"name": "key", "text": "ctrl+n"}, {"name": "type", "text": note}]),
+        ]);
+        orb.run(at, "write a note");
+        // Both steps made: a "Done" read before could be the one of the first try.
+        wait("the third answer", || (model.times() >= 3).then_some(()));
+        orb.wait_for("Done");
+        desk.focused_text().map(|(text, _)| text)
+    };
+    let mut written = write();
+    // The new Notepad loses a character in about 8000 (experiments section 69): not twice.
+    let lost_one = |w: &str| (0..note.len()).any(|i| [&note[..i], &note[i + 1..]].concat() == w);
+    if written.as_deref().is_some_and(lost_one) {
+        println!("  written again, it was {written:?}");
+        written = write();
+    }
     picture(&desk, "task-done");
-    let written = desk.focused_text().map(|(text, _)| text);
-    assert_eq!(written.as_deref(), Some("a note from the orb"));
+    assert_eq!(written.as_deref(), Some(note));
     no_orb_in(&model.asked(), &desk, at, "task");
 }
 

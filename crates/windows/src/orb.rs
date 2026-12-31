@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use crate::region::Rect;
+use mydive_core::region::Rect;
 
 /// Which way the orb's window opens from it: (to the left, upward).
 pub type Way = (bool, bool);

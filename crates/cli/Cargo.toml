@@ -24,3 +24,6 @@ mydive-macos.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 mydive-windows.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mydive-linux.workspace = true

@@ -24,7 +24,7 @@
 An open-source desktop agent: tell it a task, and a model looks at your screen and uses the mouse and keyboard to do it. Or ask it to guide you: it shows where to click, and you do it.
 
 - **Models:** Ollama (local models or Ollama cloud), OpenRouter (including its EU-only endpoint), Anthropic (Claude, with an API key), Google Gemini and any OpenAI-compatible server. Or Claude through Claude Code or the Claude app, with no key.
-- **Platforms:** macOS. Windows is **experimental and paused**: the command line and the app build from source and pass automated tests on throwaway test machines, but nobody has used them by hand, so try them only in a virtual machine. The command line sees the screen, reads and presses the controls, and asks before a button that deletes, sends or pays; a model has done 22 short tasks with it on Windows 11 in English ([section 69](docs/experiments.md)). In the app, tasks, guide mode, the emergency stop and Claude's connection work in those tests, with a scripted model ([section 72](docs/experiments.md)). There is no installer and no voice, and none is planned until somebody with a Windows PC can try the app. On Linux only the core builds.
+- **Platforms:** macOS. Windows is **experimental and paused**: the command line and the app build from source and pass automated tests on throwaway test machines, but nobody has used them by hand, so try them only in a virtual machine. The command line sees the screen, reads and presses the controls, and asks before a button that deletes, sends or pays; a model has done 22 short tasks with it on Windows 11 in English ([section 69](docs/experiments.md)). In the app, tasks, guide mode, the emergency stop and Claude's connection work in those tests, with a scripted model ([section 72](docs/experiments.md)). There is no installer and no voice, and none is planned until somebody with a Windows PC can try the app. **Linux** is new and only for **X11** sessions, in a virtual machine or a container: the command line and the MCP server work there, the app does not exist ([Linux](#linux)).
 
 > Early MVP. Let it work in a test account or a virtual machine first.
 
@@ -62,10 +62,12 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 | `crates/core` | Agent loop, actions, prompts, providers. No OS-specific code. |
 | `crates/macos` | macOS adapter: screen capture, CGEvent input, frontmost window, clipboard |
 | `crates/windows` | Windows adapter (early): screen capture, input, controls and menus, apps, windows, clipboard, settings pages |
+| `crates/linux` | Linux adapter (early, X11 only): the same, through XTEST, EWMH and AT-SPI |
 | `crates/store` | Settings and history in SQLite; API keys in the system keychain |
 | `crates/cli` | `mydive run "task"`, `mydive doctor` |
 | `app/` | Tauri 2 app: an orb always on screen (click it, type a task, Enter), guide mode, voice, settings and history from the menu bar icon |
 | `spike/` | The Python prototype, kept as the eval harness. Results are in `docs/experiments.md`. |
+| `spike/linux/` | A throwaway Linux desktop in a container, for tests and trials |
 | `docs/` | User guide, experiment log, [how controls are acted on by name](docs/acting-by-name.md), feasibility analysis (Italian) |
 
 ## Download
@@ -149,6 +151,64 @@ Claude Code or the Claude app, and Claude uses the Mac through the myDive app's 
 the app's permissions and guards. **Connect** registers it; the orb asks the first time a client
 wants to use the Mac. A project folder where Claude Code runs another `mydive` of its own is
 listed there, and **Use this app** removes its local entry.
+
+## Linux
+
+`mydive mcp`, `mydive run` and `mydive doctor` work on an **X11** session: early, and tried only in
+the container of `spike/linux` ([section 75](docs/experiments.md)). A Wayland session is refused with
+a message, since no program there may see the whole screen or press keys in another one. There is no
+app, no orb and no voice.
+
+To try it, with Docker and nothing else:
+
+```bash
+spike/scripts/linux-desktop.sh
+```
+
+It builds the command line and starts a throwaway desktop with a text editor, a file manager, Chromium
+and Firefox. Then `spike/scripts/linux-desktop.sh shot screen.png` saves a picture of it, `exec mydive
+doctor` checks it, `test` runs the desktop tests, and `stop` removes it. To drive it from Claude Code:
+
+```bash
+claude mcp add mydive-linux -- docker exec -i mydive-linux mydive mcp --no-delegate --confirm none
+```
+
+On a machine of your own, `cargo build --release -p mydive-cli` and then `mydive doctor`, which says
+what is missing. It wants a window manager (EWMH), an accessibility bus (`at-spi2-core`) and, for its
+questions, `zenity`.
+
+**Browsers.** myDive reads a page's controls by number only if the browser shows them:
+
+- **Firefox** does once accessibility is on, which myDive turns on when it starts, also with Firefox
+  already open.
+- **Chromium** needs the switch `--force-renderer-accessibility` when it starts. `open_app` adds it. If
+  something else starts it, put the switch in its settings (`/etc/chromium.d/` on Debian). Without it the
+  page can be read only as a picture.
+
+**Blender.** myDive asks before code goes in, as on the Mac, but cannot draw with scripts there yet: it
+types them line by line, and Blender's editor breaks the indents.
+
+**What the rules cannot tell on Linux.** The guards are the same ones, but some things there say less
+than on a Mac. None of this is refused:
+
+- Buttons of a panel or a dock do not say which app they start: a click there can open a terminal,
+  though nothing can be typed into it.
+- A terminal drawn by an app itself (in Electron editors) does not say it is one.
+- A click or a key is not asked about in an app without accessibility, or in one that has stopped
+  answering.
+- Files that run later by themselves are ordinary files for a text editor: `~/.config/autostart`, the
+  shell's profile, Thunar's custom actions. Make them read-only on a machine for an agent.
+- Which program started myDive is found from its parent processes. Inside `tmux`, or started by a
+  service, that is not the terminal's window; terminals are refused all the same.
+- A lock screen is known when the system reports it (logind) or by its name, for the common ones.
+
+Where myDive can see that it does not know, it refuses: a file manager that shows icons without names
+(Thunar's icon view) cannot be clicked until it shows a list. Set the list as the default there, and
+the same task takes a third fewer steps:
+
+```bash
+xfconf-query -c thunar -p /default-view -n -t string -s ThunarDetailsView
+```
 
 ## Use it from Claude Code or the Claude app (MCP)
 

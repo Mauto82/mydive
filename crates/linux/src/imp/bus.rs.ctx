@@ -1,0 +1,12 @@
+purpose: "Reads and acts on controls through AT-SPI, the accessibility bus, on a thread of its own"
+
+tensions:
+  - "One thread with one connection, asked with a time limit: an app that hangs holds the thread and not the executor. A job that panics gives no answer, as an app that hangs does, and the thread goes on"
+  - "turn_on sets org.a11y.Status IsEnabled when the platform is made: without it Chromium, Firefox and Qt put nothing on the bus. ScreenReaderEnabled is left alone: it can make a desktop start speaking, and it did not make Chromium show its pages (experiments section 75)"
+  - "Many elements are asked for at once (TOGETHER) and answered in any order: one by one, a page of 240 elements took seconds"
+  - "Properties are asked one by one: one GetAll on a window's element ended a Qt 6 editor (segmentation fault), with the user's text in it. The three calls go together, so it costs little"
+  - "The element of a window is found by process, title and place, since AT-SPI does not know X windows"
+  - "GTK 4 says 0, 0 for every place on the screen, and a wrong one is worse than none: a click would go there. Its places are asked in the window and moved by the window's corner. They come out up to 6 points off, since it leaves out the space around what is inside (GTK 4.18): inside the button all the same. A size of millions counts as no place: that element would be at every point"
+  - "Collection.GetMatches answers in one call what a walk answers in hundreds, but GTK 4 and Qt do not have it: find walks what shows when there is no answer"
+  - "No answer in time is no button: an app that hangs on the bus is not asked about before a click or a key. Refusing instead would stop every click in an app without accessibility"
+  - "Firefox gives an empty text when asked for more characters than there are, and no places at the first question after a page loads: hence length before text, and place asks twice"
