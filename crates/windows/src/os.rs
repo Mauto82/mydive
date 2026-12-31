@@ -102,6 +102,8 @@ a click. Typing a whole date into one part does not work.",
         calculator: "calculatorapp.exe",
         // No note: a script typed key by key gets Blender's own indents on top, and there is no
         // way to paste here yet.
+        // None yet: Windows does not tell the core what has the keys.
+        letter_commands: &[],
         scripts: &[ScriptApp {
             name: "Blender",
             starts: "blender",

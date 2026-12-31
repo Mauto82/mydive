@@ -2836,6 +2836,56 @@ types and clicks the bubble's buttons. One try each.
 - **Not shown.** The update ran on a VM where permissions are given to whatever starts the app, so
   what macOS asks after an update was not seen. Local models and the app's voice were not tried.
 
+### 79. Names typed as commands in Logic Pro
+
+**Question.** On the developer's own Mac glm-5.4:cloud renamed the tracks and regions of a Logic Pro
+project (11 and 10 steps). Asked the same in another project, it opened windows at random and
+started a recording, until it was stopped. Why, and can the executor prevent it?
+
+**Cause.** Run logs were off, so the run itself cannot be replayed. But in Logic Pro a letter outside
+a text field is a command (R records, P opens the Piano Roll), a double click on a region opens its
+editor and not its name, and myDive typed wherever the keys were. The model sends a double click,
+cmd+A, the name and Return in one batch, so it does not see that no field opened.
+
+**What macOS says has the keys** (VM, macOS 26.6, eleven app states): a text field or area when one
+is open; a group, a button or a scroll area in Finder, Calculator, Reminders, Calendar and Freeform; only
+the window or nothing in Photos, Chess and one web page. Finder's list has a text selection even
+with no field open, so the role decides, not the selection.
+
+**The rule.** Text needs a field, checked before the first letter and after each Return. In Logic
+Pro, MainStage and GarageBand nothing is typed unless a field is confirmed. Elsewhere text with
+letters is held back once, only where the app names something that is not a field.
+
+**Test.** Logic Pro cannot be installed in the VM (it needs an Apple account), so a small stand-in
+app has its name, tracks, regions whose double click opens an editor, an Edit menu with Rename
+Regions, and 21 letters as commands. With no field open the name "Percussion" ran ten commands
+there, the recording included; with the rule, none. Then the model, 25 steps at most, 0.3.0 and the
+rule in turn:
+
+| Task | Version | All names right | Commands run by typed names |
+|---|---|---|---|
+| 4 tracks | 0.3.0 | 4 of 4 | 0 |
+| 4 tracks | rule | 4 of 4 | 0 |
+| 4 tracks and 4 regions, first round | 0.3.0 | 2 of 4 | 0, 54, 16, 24 |
+| same | rule, first message | 1 of 4 | 0, 0, 0, 0 |
+| 4 tracks and 4 regions, clean desktop | 0.3.0 | 0 of 4 | 34, 38, 18, 24 |
+| same | rule, message that points to the menus | 4 of 4 | 0, 0, 0, 0 |
+
+- The first round is not a fair count of the names: windows left open by an earlier check covered the
+  app, and each run was cut at 150 s.
+- The message matters as much as the rule: told only that no field was open, the model went on
+  double clicking; told to look in the menus, it found Rename Regions.
+- Two of the last four runs had every name right but reached the step limit before saying so.
+- **Held-out suite** (15 other tasks, once): 14 of 15. The rule acted twice, in the same Finder task,
+  both times rightly: the model had clicked beside the file, no name was open, and once every file
+  was selected. The task went on to succeed, and 4 of 4 times when repeated.
+- **The one that failed**, making the first line bold in TextEdit, was repeated: 3 of 4 with the rule, 5
+  of 5 without. The rule never acted in it. In both failures the model pressed shift+End, which on a
+  Mac selects to the end of the document; in the other runs it chose other keys.
+- **Not shown.** Logic Pro itself: whether it tells macOS that its name field is open was not
+  checked. If it does not, myDive will refuse to type there instead of running commands. A letter
+  the model presses on purpose as a shortcut still goes through (once in these runs).
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
@@ -2849,6 +2899,7 @@ types and clicks the bubble's buttons. One try each.
 - Where hybrid perception pays off: harder apps, smaller models, text-only steps without a screenshot.
 - Logic Pro open: who moves the cursor during a batch (section 36)? A run with screenshots kept
   will tell; if it is the app, the takeover guard should count only hardware mouse events.
+- Logic Pro: does it name its text fields to Accessibility (section 79)?
 - Live words while speaking: does SpeechTranscriber need volatile results turned on (section 36)?
 - Research reports (section 40): does the facts-only rule cut invented details on real web
   searches? Needs runs on real pages with the screenshots kept.

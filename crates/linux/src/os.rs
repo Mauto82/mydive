@@ -61,6 +61,8 @@ arrow or a click.",
         terminals: &TERMINALS,
         mydive: MYDIVE,
         calculator: "org.gnome.calculator.desktop",
+        // None yet: Linux does not tell the core what has the keys.
+        letter_commands: &[],
         // From a distribution, a snap or its own site; from Flathub.
         scripts: &[blender("blender"), blender("org.blender.")],
     },

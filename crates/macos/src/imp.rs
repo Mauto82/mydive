@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, ensure};
 use image::RgbaImage;
 use mydive_core::Os;
 use mydive_core::action::Button;
-use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
+use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
 use mydive_core::ui::{MenuItem, OtherWindow, UiView};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication};
 
@@ -233,6 +233,10 @@ impl Platform for MacPlatform {
 
     fn window_signature(&self) -> Option<WindowSig> {
         elements::window_signature()
+    }
+
+    fn typing_target(&self) -> TypingTarget {
+        elements::typing_target()
     }
 
     fn focused_text(&self) -> Option<(String, (usize, usize))> {

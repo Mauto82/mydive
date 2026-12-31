@@ -9,6 +9,17 @@ use crate::action::Button;
 use crate::os::Os;
 use crate::ui::{MenuItem, OtherWindow, UiView};
 
+/// What has the keys, as far as the system tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingTarget {
+    /// A text field or a document.
+    Text,
+    /// Something else: a list, a button, a drawing area. There a letter may be a command.
+    Other,
+    /// The app does not say: Blender, some web pages.
+    Unknown,
+}
+
 /// Identifies the focused window: changes when an action opens or closes a window, a dialog or a
 /// sheet such as Save.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +150,10 @@ pub trait Platform: Send + Sync {
     /// up without becoming the active app (Spotlight), since front_app skips panels.
     fn keyboard_panel(&self) -> Option<String> {
         None
+    }
+    /// Where typed text would go: [`TypingTarget`].
+    fn typing_target(&self) -> TypingTarget {
+        TypingTarget::Unknown
     }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),
     /// when there is one and the platform can tell.

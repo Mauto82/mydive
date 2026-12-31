@@ -27,6 +27,8 @@ An open-source desktop agent: tell it a task, and a model looks at your screen a
 - **Platforms:** macOS. Windows is **experimental and paused**: the command line and the app build from source and pass automated tests on throwaway test machines, but nobody has used them by hand, so try them only in a virtual machine. The command line sees the screen, reads and presses the controls, and asks before a button that deletes, sends or pays; a model has done 22 short tasks with it on Windows 11 in English ([section 69](docs/experiments.md)). In the app, tasks, guide mode, the emergency stop and Claude's connection work in those tests, with a scripted model ([section 72](docs/experiments.md)). There is no installer and no voice, and none is planned until somebody with a Windows PC can try the app. **Linux** is new and only for **X11** sessions, in a virtual machine or a container: the command line and the MCP server work there, the app does not exist ([Linux](#linux)).
 
 > Early MVP. Let it work in a test account or a virtual machine first.
+>
+> **Not reliable in professional apps yet.** In Logic Pro, Blender and the like, and in setting up the system, the same task can go well once and badly the next time: on the developer's own Mac 4 of 20 such tasks were done, against 12 of 15 on the web ([section 47](docs/experiments.md)). There, work on a copy of the project and stay at the Mac.
 
 **Using the app:** see [the guide](docs/guide.md). **The story:** a [presentation of myDive and a comparison with Skydive](https://mautoblog.com/en/posts/mydive-open-source-desktop-agent-features-skydive-comparison-2026/) ([in Italian](https://mautoblog.com/posts/mydive-agente-desktop-open-source-funzioni-confronto-skydive-2026/)), and [how it was built, in 14 episodes](https://mautoblog.com/en/guide/mydive/) ([in Italian](https://mautoblog.com/guide/mydive/)). It covers permissions, tasks, guide mode, voice and the microphone, profiles, privacy, and what to do when something does not work.
 
@@ -46,6 +48,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 **Safety rules.** myDive's own code enforces these, not the prompt:
 
 - **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
+- **No text where letters are commands.** In Logic Pro, MainStage and GarageBand it types only while macOS says a text field is open: outside one, R records and P opens the Piano Roll. In other apps it is told once when no field seems open.
 - **Confirmation for risky actions.** It asks before quit, force quit or move to Trash, and before a button that deletes, sends or pays (by its name, in English and Italian).
 - **Scripts only with your yes.** In Blender myDive draws by writing and running Python scripts. A script can do whatever you can on the Mac, and myDive does not check what it does, so it asks first, once per task. It recognises code before it goes into Blender, but it cannot tell when a script that was already in the file you opened is run.
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.

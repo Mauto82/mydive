@@ -15,7 +15,9 @@ use crate::keys::{MODIFIERS, as_typed, has, parse_combo};
 use crate::names::meant_for;
 use crate::notice::{self, Notice};
 use crate::os::Os;
-use crate::platform::{Platform, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension};
+use crate::platform::{
+    Platform, TypingTarget, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension,
+};
 use crate::screen::Screen;
 use crate::scripts::{
     MAX_SCRIPT_CHARS, ScriptApp, is_code, pastes, script_app, typed_by, types_code,
@@ -183,6 +185,16 @@ const MOVED: &str = "Not clicked: the page changed at that point after your scre
     loaded and moved it, often an advert), so the click would have hit something else. Take a new \
     look and click your target where it is now.";
 
+/// How long a field may take to open after a double click before text is refused.
+const FIELD_WAIT: Duration = Duration::from_millis(500);
+const NO_FIELD: &str = "Not typed: no text field has the keys, and in this app letters alone are \
+    commands (they record, open windows, change the project). Open the field first and check in a \
+    new screenshot that it is open. If a double click on the name opens something else, close that, \
+    select the item and look in the menus for the command that renames it.";
+const MAYBE_NO_FIELD: &str = "Not typed: what has the keys is not a text field, so letters could \
+    run commands. Click or open the field first. If letters are meant to go there (a list that \
+    finds what you type), send the same action again.";
+
 /// Ends the whole run, as opposed to a failed action, which the model gets to see.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Abort {
@@ -209,6 +221,8 @@ pub struct Executor {
     waited: Duration,
     /// The last action was a click not made because its target had moved.
     held_back: bool,
+    /// Text was just held back because no text field seemed open. See [`Executor::no_field`].
+    fieldless: bool,
     /// A name not given because it fits another file better: (the file, the name). See
     /// [`Executor::wrong_file`].
     doubted: Option<(String, String)>,
@@ -257,6 +271,7 @@ impl Executor {
             granted: None,
             waited: Duration::ZERO,
             held_back: false,
+            fieldless: false,
             doubted: None,
             scripts_allowed: None,
             client: false,
@@ -403,6 +418,10 @@ impl Executor {
         self.check_takeover()?;
         if let Err(blocked) = self.guard_host(&pa.action) {
             return Ok(ActionResult::error(&pa.id, blocked));
+        }
+        // Text held back goes through only when it is sent again at once, not after a click.
+        if !pa.action.is_passive() && !matches!(pa.action, Action::Type { .. }) {
+            self.fieldless = false;
         }
         // Once in a row: where something always moves (a video), the second click goes through.
         let held_back = std::mem::take(&mut self.held_back);
@@ -769,6 +788,11 @@ impl Executor {
                 ),
             ));
         }
+        let insists = std::mem::take(&mut self.fieldless);
+        if let Some(why) = self.no_field(text, insists) {
+            self.fieldless = true;
+            return Ok(ActionResult::error(id, why));
+        }
         if let Some(why) = self.wrong_file(text) {
             return Ok(ActionResult::error(id, why));
         }
@@ -788,6 +812,7 @@ impl Executor {
             return Ok(ActionResult::error(id, format!("{e:#}")));
         }
         let mut typed = 0;
+        let mut after_return = false;
         for (i, piece) in type_pieces(text).iter().enumerate() {
             if i > 0 {
                 if self.stopped() {
@@ -837,6 +862,14 @@ impl Executor {
                     ));
                 }
             }
+            // The Return before closed the field, and the next name would be commands.
+            if after_return && let Some(why) = self.no_field(piece, insists) {
+                return Ok(ActionResult::error(
+                    id,
+                    format!("{why} (stopped after {typed} of {total} characters)"),
+                ));
+            }
+            after_return = piece == "\n";
             if piece == "\n"
                 && let Err(blocked) = self.guard_return()
             {
@@ -872,6 +905,34 @@ impl Executor {
             ));
         }
         Ok(ActionResult::ok(id))
+    }
+
+    /// Why this text is not typed: no text field has the keys, and its letters would be commands.
+    /// Where the app does not say what has them, only the apps known for it are kept out; where
+    /// it is something else, once in a row, since a list may be searched by typing.
+    fn no_field(&self, text: &str, insists: bool) -> Option<String> {
+        if text.trim_matches(['\n', '\t']).is_empty() {
+            return None;
+        }
+        let commands = self.keys_owner().is_some_and(|app| {
+            let list = self.os().apps.letter_commands;
+            list.contains(&bundle_name(&app).as_str())
+        });
+        let letters = text.chars().any(char::is_alphabetic);
+        let held = |target| match target {
+            TypingTarget::Text => false,
+            _ if commands => true,
+            TypingTarget::Other => letters && !insists,
+            TypingTarget::Unknown => false,
+        };
+        let start = Instant::now();
+        while held(self.platform.typing_target()) {
+            if start.elapsed() >= FIELD_WAIT {
+                return Some(if commands { NO_FIELD } else { MAYBE_NO_FIELD }.into());
+            }
+            sleep(Duration::from_millis(100));
+        }
+        None
     }
 
     /// Why this name is not typed: the file being renamed is not the one it describes. Said once;

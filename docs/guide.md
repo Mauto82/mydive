@@ -70,6 +70,11 @@ show what it is doing.
   that deletes, sends or pays (in English or Italian), myDive asks in the orb's bubble. It goes by
   the button's name: a message sent with Return from a chat, or a button on a page the browser
   does not describe to macOS, is not asked about. Under **Settings › General › Ask before** you can make it ask before every action.
+- **Professional apps:** do not rely on it there yet. In Logic Pro, Blender and the like the same task
+  can go well once and badly the next time. Work on a copy of the project, stay at the Mac, and if it
+  goes wrong press `⌘⇧⎋` and close the copy without saving. In Logic Pro, MainStage and GarageBand
+  letters outside a text field are commands (R records), so myDive types only while macOS says a field
+  is open; if it cannot tell, it does not type.
 - **Drawing in Blender:** one sentence is enough ("draw a nice orange cat in Blender"). myDive
   writes Python scripts, runs them in Blender and looks at the picture. A script can do whatever you
   can on the Mac, and myDive does not check it, so it asks first, once per task: **Deny** ends the

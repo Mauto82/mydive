@@ -102,7 +102,7 @@ impl Desk {
     /// The user is asked, and says no.
     fn asks(&mut self, action: Action) {
         match self.try_it(action) {
-            Err(Abort::Denied(_)) => {}
+            Err(Abort::Denied(_) | Abort::DeniedScripts(_)) => {}
             other => panic!("nobody was asked: {other:?}"),
         }
     }

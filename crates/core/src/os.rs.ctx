@@ -6,6 +6,7 @@ tensions:
   - "Settings with no panes means there is no open_settings on that system, not that the list is missing: the action is left out of the prompt and of the reply schema"
   - "Words are whole lines of the prompt, not single terms swapped into Mac sentences: the rules about shortcuts and date fields are different rules on another system. They are measured like any prompt change (project.ctx), and on the Mac they are the measured ones, unchanged to the byte"
   - "In a terminal the Mac's cmd shortcuts pass, but where the main key is ctrl only the app switch does: ctrl+m is Return in a terminal, ctrl+r runs the history"
+  - "letter_commands is a hard rule: in an app that does not name its text fields to the system, typing becomes impossible. Taken on purpose for Apple's music apps, where a wrong letter records over a song, before their own fields could be checked (tried on a stand-in app, experiments section 79). Check an app before adding it"
   - "TEST_OS is unlike a Mac on purpose: a rule in the core that still assumes cmd or .app fails its tests. The loop's tests (tests/agent_loop.rs) run on the Mac's data, which is what was measured, and one of them on a PC's"
   - "crates/mcp still speaks Mac in its tool descriptions and server instructions (cmd, System Settings): they are fixed at compile time by the tool macros"
 
