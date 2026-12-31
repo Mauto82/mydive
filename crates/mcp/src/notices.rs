@@ -19,21 +19,23 @@ mydive_core::notices! {
 /// The question for somebody who is not at that computer: "you moved the mouse" would be wrong.
 /// Other notices, and what the core wrote for them ([`mydive_core::far`]), stay as they are.
 pub fn from_afar(q: &Notice) -> String {
+    let mut end = ".";
     let because = if q.is(&notice::RESUME) || q.is(&RESUME_MOVED) {
         "somebody, or something, moved the mouse on the computer it controls".to_string()
     } else if q.is(&RESUME_KILLED) {
         "somebody pressed its stop keys on the computer it controls".to_string()
     } else if q.is(&RESUME_DENIED) || q.is(&RESUME_DENIED_SCRIPTS) {
         let what = q.args.get("what").map(String::as_str);
+        end = "";
         format!(
-            "you did not allow this, or did not answer in time:\n{}\n",
+            "you did not allow this, or did not answer in time:\n{}",
             what.unwrap_or("run a script")
         )
     } else {
         return q.text.clone();
     };
     format!(
-        "myDive stopped because {because}.\n\nLet it go on using the mouse and keyboard there? \
+        "myDive stopped because {because}{end}\n\nLet it go on using the mouse and keyboard there? \
          It takes a new look first, and asks again before a risky action. No answer is a no."
     )
 }

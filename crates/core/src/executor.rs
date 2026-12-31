@@ -712,12 +712,15 @@ impl Executor {
             None => Some("the screen can no longer be seen"),
         });
         if let Some(what) = changed {
+            let after = match took.as_secs() {
+                s @ 0..120 => format!("{s} s"),
+                s => format!("{} min", s / 60),
+            };
             return not(format!(
-                "Not done: the user allowed this ({}) after {} min, from elsewhere, but since they \
-                 were asked {what}. Take a new look and, if this is still right, do it again: \
-                 they are asked about what is there now.",
-                question.action,
-                took.as_secs().div_ceil(60)
+                "Not done: the user allowed this ({}) after {after}, from elsewhere, but since \
+                 they were asked {what}. Take a new look and, if this is still right, do it \
+                 again: they are asked about what is there now.",
+                question.action
             ));
         }
         match self.stopped() {
@@ -781,6 +784,10 @@ impl Executor {
             risky: scene.risky.is_some(),
             dialog: control.and_then(|t| t.question.clone()),
             readable: scene.password == Some(false),
+            selected: match a {
+                Action::Key { .. } | Action::HoldKey { .. } => self.platform.selection_words(),
+                _ => None,
+            },
             script: script.map(|app| (app.name, self.code_of(a))),
         }
     }

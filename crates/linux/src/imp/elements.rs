@@ -733,6 +733,18 @@ pub fn selection_opens() -> Vec<String> {
     }
 }
 
+/// What the file manager in front says in its status bar, which counts what is selected also where
+/// it is scrolled out of sight.
+pub fn selection_words() -> Option<String> {
+    let w = window_list::front_window()?;
+    apps::identity(w).filter(|a| files::is_file_manager(a))?;
+    ask(move |r| {
+        let top = r.top(w)?;
+        let bars = r.find(&top.node, top.shift, &[state::SHOWING], &[role::STATUS_BAR]);
+        Some(bars.first()?.name.clone())
+    })?
+}
+
 /// Waits for what an action changed to be readable.
 pub fn settle() {
     std::thread::sleep(Duration::from_millis(150));

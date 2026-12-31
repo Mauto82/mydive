@@ -98,6 +98,8 @@ pub struct About {
     /// The text may be shown: it goes neither into a password field nor into one that the platform
     /// cannot tell from it.
     pub readable: bool,
+    /// What the app says of what is selected in it.
+    pub selected: Option<String>,
     /// The app that runs scripts, when the action has to do with code there, and the code.
     pub script: Option<(&'static str, Option<String>)>,
 }
@@ -128,6 +130,12 @@ impl Question {
         let _ = write!(text, "\nWindow: {window}");
         if let Some(d) = about.dialog.as_deref().filter(|d| !plain(d).is_empty()) {
             let _ = write!(text, "\nThe dialog says: {}", quoted(d, TEXT));
+        }
+        if deletes_selected(a, about) {
+            let selected = about.selected.as_deref().filter(|s| !plain(s).is_empty());
+            let selected = selected.map(|s| format!("the app says {}", quoted(s, TEXT)));
+            let selected = selected.unwrap_or("myDive cannot tell what".into());
+            let _ = write!(text, "\nSelected: {selected}");
         }
         if let Some((_, code)) = &about.script {
             let code = match code {
@@ -259,6 +267,19 @@ fn effect(a: &Action, about: &About) -> &'static str {
     }
 }
 
+/// Delete in a list of files counts as its button (`about.risky`).
+fn deletes_selected(a: &Action, about: &About) -> bool {
+    let (Action::Key { combo, .. } | Action::HoldKey { combo, .. }) = a else {
+        return false;
+    };
+    let keys = parse_combo(combo).map(|k| as_typed(&k)).unwrap_or_default();
+    [DELETES, TRASHES].contains(&key_effect(&keys))
+        || about.risky && (has(&keys, "delete") || has(&keys, "backspace"))
+}
+
+const DELETES: &str = "it deletes what is selected for good, without the Trash.";
+const TRASHES: &str = "it moves what is selected to the Trash, or deletes it.";
+
 /// What the shortcuts that are always asked about do ([`crate::os::Shortcuts::risky`]).
 fn key_effect(keys: &[String]) -> &'static str {
     let [ctrl, alt, main, shift] = ["ctrl", "option", "command", "shift"].map(|k| has(keys, k));
@@ -272,9 +293,9 @@ fn key_effect(keys: &[String]) -> &'static str {
     } else if main && alt && has(keys, "esc") {
         "it opens the list that forces apps to quit."
     } else if shift && deletes && !main {
-        "it deletes what is selected for good, without the Trash."
+        DELETES
     } else if main && deletes {
-        "it moves what is selected to the Trash, or deletes it."
+        TRASHES
     } else {
         NOTHING_RISKY
     }
@@ -319,6 +340,27 @@ mod tests {
         }
         // Telegram's limit under a picture.
         assert!(q.text.chars().count() < 1000, "{}", q.text);
+    }
+
+    #[test]
+    fn what_is_selected_is_said_before_it_is_deleted() {
+        let mut about = About::default();
+        let ask = |combo: &str, about: &About| Question::new(&key(combo), about).text;
+        for combo in ["shift+Delete", "cmd+BackSpace"] {
+            assert!(ask(combo, &about).contains("Selected: myDive cannot tell what"));
+        }
+        about.selected = Some("“one.txt” | 2 bytes".into());
+        let q = ask("shift+Delete", &about);
+        assert!(
+            q.contains("Selected: the app says “'one.txt' | 2 bytes”"),
+            "{q}"
+        );
+        // Other keys have nothing to do with it, Delete in a text neither.
+        for combo in ["cmd+q", "Delete"] {
+            assert!(!ask(combo, &about).contains("Selected"), "{combo}");
+        }
+        about.risky = true;
+        assert!(ask("Delete", &about).contains("Selected: the app says"));
     }
 
     #[test]

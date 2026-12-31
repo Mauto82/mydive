@@ -1580,6 +1580,7 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
         "“shift+Delete”",
         "deletes what is selected for good",
         "hunar",
+        "Selected: the app says “'one.txt'",
     ]);
     assert_eq!(left(), [true, true]);
     keys_of_the_user("Up");

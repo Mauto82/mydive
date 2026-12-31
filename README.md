@@ -255,6 +255,47 @@ claude mcp add mydive -- /path/to/mydive mcp
 
 The app that starts the server (your terminal, or the Claude app) needs the Screen Recording and Accessibility permissions. `mydive mcp --help` lists the options: another model for `do_task`, `--no-delegate`, `--no-screenshot-after`, `--log-dir`.
 
+### When nobody is at that computer
+
+Before a risky action myDive asks with a dialog on the screen it controls. On a virtual machine that nobody
+looks at, `--ask-via client` sends the question to the MCP client instead, for a person who is somewhere
+else:
+
+```bash
+mydive mcp --no-delegate --ask-via client
+```
+
+It is asked with MCP's elicitation, one yes or no box, in the version the client speaks: 2025-11-25 and
+older, or 2026-07-28. Claude Code shows it to whoever is at the keyboard; run as `claude -p` there is
+nobody, and it closes the question itself, which is a no. To answer from a phone, put a bridge between the client and
+myDive: a program that starts `mydive mcp`, passes every line on, and answers `elicitation/create` with what
+the person said.
+
+- **What is asked:** what the dialog would ask: risky shortcuts and buttons, scripts, whether to go on after
+  somebody moved the mouse, and the same inside `do_task`. The question says the app, the window, the action
+  and what it does. Words read on the screen are in “ ”: a page can write there too. A text is left out when
+  it goes into a password field, or when myDive cannot tell (always on macOS and Windows for now, and in
+  GTK 4 apps).
+- **A yes is for that action, once,** and only if the screen is still the same: app, window, button,
+  clipboard and picture are compared again after the answer. Scripts are asked about one by one.
+- **Everything else is a no:** no answer within `--ask-wait` minutes (20), a client that cannot ask, goes away
+  or sends anything but a plain yes. After three questions without an answer in a row it stops asking until
+  it is restarted. Give the bridge a shorter limit than myDive, so that it can tell the person.
+
+**Keep the bridge out of the agent's reach.** Questions and answers travel on the same pipe as the calls: no
+port is opened, and myDive never sees the bridge's token. But a program with the same user as the bridge can
+read that token, and one with the same user as myDive can write a yes into its pipe, or use the desktop without
+asking it anything.
+
+- The best place is another machine: the bridge there, myDive in the virtual machine, SSH between the two
+  (`your-bridge -- ssh agent-vm mydive mcp --no-delegate --ask-via client`). Give that SSH key this one
+  command, or whoever has it can start myDive with `--confirm none`: in the machine's
+  `~/.ssh/authorized_keys`,
+  `restrict,command="DISPLAY=:0 mydive mcp --no-delegate --ask-via client" ssh-ed25519 …`.
+- In the same machine, give the bridge another user, who starts myDive as the user of the desktop.
+- The model must have no shell and no file tools as either user (`claude -p --tools ""` leaves it the MCP tools
+  alone).
+
 ## Evaluating changes
 
 Evals run in disposable Tart VMs, never on your desktop. The tasks and their checks live in `spike/tasks*.toml`.

@@ -1,0 +1,34 @@
+purpose: "myDive's yes or no questions put to the MCP client, for a person who is not at the computer, in both ways MCP has for it"
+
+tensions:
+  - "Two ways, chosen by what the client speaks: a request of the server's (up to 2025-11-25), or a call that is sent again with the answer (2026-07-28). A bridge in front of the server can take the question to a phone"
+  - "A yes is an answer whose action is accept and whose content is exactly {allow: true}. Everything else is a no: decline, cancel, a box left empty, 1 or \"true\", a second field, an error, silence, a client that goes away, a cancelled call. The form has one box, since a bridge can only stand for one yes"
+  - "Only when nobody is there to answer is a no not final (No::Unanswered, No::Unasked): the server pauses and asks before the next action. After three of those in a row it stops asking until it restarts (lib.rs MOST_UNANSWERED), or a model that tries again would ring somebody's phone all night"
+  - "myDive has a time limit of its own (ASK_WAIT, 20 minutes, --ask-wait), longer than the 15 of the bridge it was tried with: the bridge should say no first, and tell the person that the time is up. At myDive's limit the question is withdrawn with notifications/cancelled, and a yes that comes later does nothing"
+  - "From 2026-07-28 a server may not send a request. The tool call is answered with input_required, the question in it and a requestState, and the client sends the same call again with the answer. The action stays parked here, holding the desktop: the state is only the name of what is parked, 16 random bytes, taken out at the first use. So the client cannot make one up, use one twice, or bring a yes given for one call to another: tool and arguments are compared, and when they differ neither is done. An answer that comes with no state counts for nothing: the question is asked"
+  - "What comes back in 2026-07-28 is the client's word, as the answer to a request is in the older version: whoever writes to the server's stdin says the yes. The model does not write there, the client does. That is why the bridge belongs in front of the server and out of reach of whoever has a shell where myDive runs (README)"
+  - "A client says at initialize, or in each call from 2026-07-28 on, whether it can ask (the elicitation capability). When it does not say so nothing is sent: the refusal says why, and what to put in front. No question falls back to a dialog on the screen: nobody is there, and the model could see it"
+  - "The line to the client belongs to the call that is running (a task-local), not to the server: with two calls open the question goes with the one that raised it. The progress of do_task goes with the request that is open, which changes at each round: a token whose request is answered must not be used again"
+  - "The confirmer runs on a blocking thread, where the executor waits. When the client goes (hang_up) every question ends with a no, or the process would stay with the desktop locked"
+
+conceptualTests:
+  - name: "Yes, and only yes"
+    steps:
+      - action: "a risky shortcut; the client accepts with allow true"
+        expect: "it is sent once; the same shortcut again raises another question"
+      - action: "the client declines, cancels, accepts without content, with allow 1 or \"true\", or with another field beside it"
+        expect: "nothing is sent, and the result says why"
+  - name: "Nobody there"
+    steps:
+      - action: "no answer within the limit, then a yes"
+        expect: "refused at the limit, the question withdrawn; the late yes does nothing"
+      - action: "three questions in a row without an answer, then another action"
+        expect: "refused at once, without a question"
+      - action: "the client ends while the question is open"
+        expect: "the server ends too, and nothing was sent"
+      - action: "a client that does not declare elicitation"
+        expect: "risky actions are refused with that reason; the others go through"
+  - name: "The state of 2026-07-28"
+    steps:
+      - action: "a yes with a state that myDive never gave, with one already used, or with the state of another action"
+        expect: "refused; nothing is sent"

@@ -143,6 +143,11 @@ pub trait Platform: Send + Sync {
     fn selection_opens(&self) -> Vec<String> {
         Vec::new()
     }
+    /// What the app in front says of what is selected in it, in its own words ("Selection: 2
+    /// files: 15 bytes"), for whoever is asked about deleting it without seeing the screen.
+    fn selection_words(&self) -> Option<String> {
+        None
+    }
     /// The active app, which gets the keystrokes: usually front_app, but an app can take the
     /// keyboard with a floating window (a terminal's hotkey window) while another app's window is
     /// in front. `None` when the platform cannot tell.

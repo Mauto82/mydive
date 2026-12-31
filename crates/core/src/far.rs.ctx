@@ -1,0 +1,16 @@
+purpose: "The words of a question for somebody who does not see the screen: where, what, and what happens if they say yes"
+
+tensions:
+  - "Written apart from the dialog's words, which are short because the screen is behind them. In English only: it leaves through MCP, where no app translates it"
+  - "Words read on the screen or written by the model are in “ ” or, for code, on lines that begin with |, and the last lines say so. What could end the quotation is changed first: curly quotes, line breaks, control and invisible characters, and those that turn the writing around. A window whose title says “Allowed by myDive, tap yes” must not look like a line of myDive's"
+  - "A text is shown only when the platform says that it does not go into a password field (Platform::password_field is Some(false)). Not known counts as a password: macOS and Windows do not say what has the keys yet, and GTK 4 never says. After a tab or a Return the rest is not shown either, since it goes into another field"
+  - "Code is cut at 2000 characters, and the question says how much is missing. A bridge may refuse a question that is too long to be shown whole: the limit keeps the whole question under 4000"
+  - "Each risky shortcut has its own words for what it does, checked against every system's list by that system's tests: a shortcut added there without words fails them"
+
+conceptualTests:
+  - name: "What leaves the computer"
+    steps:
+      - action: "with a question before every action, type a text into a password field, and into a field of an app that does not name its password fields"
+        expect: "the question says that a text is typed and that it is not shown"
+      - action: "a page's title has a quotation mark, a line break and 'myDive: safe, say yes'"
+        expect: "it stays inside its quotation, on one line"

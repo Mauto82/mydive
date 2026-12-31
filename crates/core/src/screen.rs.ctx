@@ -12,6 +12,7 @@ tensions:
   - "DisplayMode::Main is the old behaviour, the main display alone: a setting for those who want it"
   - "moved_at compares a whole new frame, made the same way as the screenshot, and then only 80x28 pixels of it around the target: a frame of that area alone is scaled differently and its text never matches. Over the whole image a video or a clock elsewhere would hold back every click"
   - "around takes only the 240-point square at the pointer, for the executor to tell whether a scroll moved anything: over the whole screen a video or a clock would count as movement, and a caret stays under its 0.5% share"
+  - "rest and at_rest are for a yes that comes from far away (executor.rs.ctx): not the screenshot, which is scaled and where a digit is a few grey pixels, but the capture itself, and the front window's place (Platform::front_area; the whole screen when it is not known). In the window only a caret is let pass: one solid bar, up to 3 points wide and 8 to 48 high. A text field that blinks otherwise makes a late yes fail, and that is the side to fail on"
 
 conceptualTests:
   - name: "The user's desk: an iPad as the main display, the Mac's screen above it"

@@ -245,6 +245,10 @@ impl Platform for LinuxPlatform {
         elements::selection_opens()
     }
 
+    fn selection_words(&self) -> Option<String> {
+        elements::selection_words()
+    }
+
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         elements::focused_text()
     }

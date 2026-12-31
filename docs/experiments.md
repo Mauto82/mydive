@@ -2937,6 +2937,63 @@ so that list stays empty.
 
 **Not measured.** A model at work with the rule, LibreOffice, a GTK 4 list of files, GNOME, KDE and Xfce.
 
+## 82. The question goes to somebody who is not there (2026-12-31)
+
+**Why.** An agent on a virtual machine works with nobody in front of its screen. A dialog there is answered by
+nobody. `mydive mcp --ask-via client` sends the question to the MCP client, and a bridge in front of it can
+take it to a phone.
+
+**Two versions of MCP.** Up to 2025-11-25 the server sends a request, `elicitation/create`, while the call
+waits. From 2026-07-28 it may not: the call is answered with `input_required`, and the client sends it again with
+the answer and a state. Both work with rmcp 3.16. Claude Code 2.1.334 speaks the newer one and says it can ask.
+
+**With `claude -p`.** Alone it answers `cancel` by itself, 0.1 s after the question: nothing is done, and the
+model is told that the question was closed without an answer. Behind a bridge, which keeps the client on
+2025-11-25, RESULT_BRIDGED
+
+**A yes that comes late.** The first version took it on trust. On the container's desktop, with a file selected in
+Thunar and shift+Delete asked about, somebody pressed Down before the yes: same app, same window, same
+shortcut, another file. Names cannot tell the two apart; the picture does. Now the app, the window, the
+target, the clipboard and the picture are compared, at full resolution, and nothing is done when they
+differ. A blinking caret is let pass: `ctrl+q` in Mousepad allowed after 0.3, 0.9, 1.7 and 14 s worked each time.
+A letter typed, the find bar, a second window or the end of the app stopped it.
+
+**The password.** The question may say what is about to be typed, unless it goes into a password field. The test
+for that failed at the first run: zenity 4 is made with GTK 4, which gives a password field the role of any
+other, with nothing else that says so, also with dots on the screen. The text would have been sent to the
+phone. Now it is shown only where the toolkit is known to name its password fields (GTK 3, Chromium and Firefox,
+tried here; Qt, by its source), and in fields of many lines.
+
+**The whole way.** A client, a bridge with a made-up Telegram, myDive in the container, a file to delete:
+
+| What the person does | What happens |
+|---|---|
+| yes after 10 s, then yes to Thunar's own dialog | the file is gone, the other one stays |
+| no | nothing; the next action asks whether to go on, and again no |
+| yes, with another file selected meanwhile | nothing: "the screen looks different" |
+| nothing, 3 s limit in the bridge | nothing: "closed without an answer" |
+| the bridge is killed | myDive ends with it, nothing is done |
+
+No port was open in the container that was not before, and no program there had the token.
+
+**Who else can say yes.** In the container a second program with myDive's own user wrote the answer into its pipe
+(`/proc/<pid>/fd/0`), and the action was done. The same user can also use the desktop without myDive. So the bridge
+stays outside, or has another user, whose files and environment that user could not read; and the model gets no shell
+there.
+
+**Do the tests notice?** 24 protections were taken away one at a time: 22 were noticed. The other two each
+have a second one behind them (the stop, and a cancelled call); with a test added and with both taken away,
+those were noticed too.
+
+It costs 1.5 s before a question, to see that the screen is still. Nothing where nothing is asked.
+
+**Limits.** A screen that never stays still (a video in front) is not asked about: the action is refused. A clock
+or a notification in the front window makes a late yes fail, and the person is asked again. On macOS and
+Windows a typed text is never shown, and the whole screen is compared.
+
+**Not measured.** A real phone, SSH between the two machines, macOS and Windows (their tests of the shared rules
+pass or are left to CI), a long task with several questions.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
