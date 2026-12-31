@@ -18,7 +18,7 @@ use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::keys::KEYPAD;
-use mydive_core::platform::{Platform, bundle_name};
+use mydive_core::platform::{Platform, TypingTarget, bundle_name};
 use mydive_core::ui::{Control, Elsewhere};
 use mydive_core::{Screen, os::Os};
 use mydive_linux::{DialogConfirmer, LinuxPlatform, missing, permissions};
@@ -42,7 +42,10 @@ fn wait(ms: u64) {
 fn until(what: &str, mut is: impl FnMut() -> bool) {
     let t0 = Instant::now();
     while !is() {
-        assert!(t0.elapsed() < Duration::from_secs(10), "not yet: {what}");
+        if t0.elapsed() > Duration::from_secs(10) {
+            save("not-yet", &LinuxPlatform::new().capture().unwrap());
+            panic!("not yet: {what}");
+        }
         wait(100);
     }
 }
@@ -97,6 +100,20 @@ impl Desk {
         let r = self.act(action);
         assert!(!r.ok && r.text.contains("Blocked"), "{}", r.text);
         r.text
+    }
+
+    /// A path in the panel of an app to open or save a file, then the key that ends it. The panel
+    /// is reading the folder just typed, and does nothing with a key that comes at once.
+    fn give_path(&mut self, path: &std::path::Path, end: &str) {
+        self.type_text(path.to_str().unwrap());
+        wait(700);
+        self.key(end);
+    }
+
+    /// Held back, because the keys are not in a field.
+    fn not_typed(&mut self, text: &str) {
+        let r = self.act(typed(text));
+        assert!(!r.ok && r.text.contains("not a text field"), "{}", r.text);
     }
 
     /// The user is asked, and says no.
@@ -559,6 +576,15 @@ fn d_code_goes_into_blender_after_a_yes() {
         d.document().trim() == "-0.3cat"
     });
     close_apps();
+    // The real one says nothing to accessibility, so nothing is known of what has its keys.
+    let mute = Command::new(&program).env("NO_AT_BRIDGE", "1").spawn();
+    let _mute = Running(mute.unwrap());
+    until("blender is in front", || d.front() == "blender");
+    wait(500);
+    assert_eq!(d.platform.typing_target(), TypingTarget::Unknown);
+    d.type_text("a new name");
+    assert_eq!(d.document().trim(), "a new name");
+    close_apps();
 }
 
 /// A shell script and a .desktop file the model could have written, in the file manager.
@@ -879,6 +905,157 @@ fn h_a_qt_app() {
     another_toolkit("featherpad", "ctrl+shift+q");
 }
 
+/// Mousepad with settings of its own: what is not saved is kept after a second, not thirty.
+fn quick_mousepad() -> Running {
+    let own = PathBuf::from("/tmp/quick-mousepad");
+    let settings = own.join("glib-2.0/settings/keyfile");
+    if !settings.exists() {
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let quick = "[org/xfce/mousepad/preferences/file]\nautosave-timer=uint32 1\n";
+        std::fs::write(&settings, quick).unwrap();
+    }
+    let mut c = Command::new("mousepad");
+    c.env("GSETTINGS_BACKEND", "keyfile")
+        .env("XDG_CONFIG_HOME", own);
+    Running(c.stderr(Stdio::null()).spawn().unwrap())
+}
+
+/// After a crash the editor asks whether to restore the text, with the keys on Yes: a space in
+/// what is typed would press it (experiments section 80).
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_a_question_is_not_answered_by_a_text() {
+    close_apps();
+    let _ = std::fs::remove_dir_all("/tmp/quick-mousepad");
+    let home = PathBuf::from(std::env::var("HOME").unwrap());
+    let kept = home.join(".local/share/Mousepad/autosave-0");
+    let mut d = Desk::new();
+    let crashed = quick_mousepad();
+    until("the editor is there", || d.front().contains("mousepad"));
+    d.type_text("old words");
+    until("the text is kept", || {
+        std::fs::read_to_string(&kept).is_ok_and(|t| t.trim() == "old words")
+    });
+    // Killed, not closed.
+    drop(crashed);
+    wait(500);
+    let _again = quick_mousepad();
+    until("it is there again", || d.front().contains("mousepad"));
+    d.control("button", "Yes");
+    d.picture("restore");
+    d.not_typed("some new words");
+    d.control("button", "Yes");
+    d.press("button", "No");
+    until("the question is gone", || {
+        d.controls().iter().all(|c| c.label != "Yes")
+    });
+    d.type_text("some new words");
+    assert_eq!(d.document(), "some new words");
+    // The same with the question before closing.
+    d.key("ctrl+w");
+    d.control("button", "Don't Save");
+    d.not_typed("done with it");
+    d.press("button", "Cancel");
+    assert_eq!(d.document(), "some new words");
+    close_apps();
+}
+
+/// Text still goes everywhere it can in the apps of the desktop, and into a list of files only
+/// when it is typed again.
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_text_goes_into_every_field_of_an_app() {
+    close_apps();
+    let dir = files("names", &[("one.txt", "the first file"), ("two.txt", "b")]);
+    let there = |name: &str| dir.join(name).exists();
+    let mut d = Desk::new();
+    d.open("Mousepad");
+    d.type_text("words to find");
+    // In an open menu a letter chooses a command.
+    d.key("alt+f");
+    d.not_typed("some words");
+    d.key("Escape");
+    d.key("ctrl+f");
+    d.type_text("find");
+    d.key("Escape");
+    d.key("ctrl+shift+s");
+    d.control("button", "Save");
+    d.give_path(&dir.join("saved by keys.txt"), "Return");
+    until("it is saved", || there("saved by keys.txt"));
+    // The list of files has the keys there, and the panel opens a field for what is typed.
+    d.key("ctrl+o");
+    d.control("button", "Open");
+    d.give_path(&dir.join("one.txt"), "Return");
+    until("the file is open", || {
+        let title = d.platform.window_signature().unwrap().title;
+        title.contains("one.txt")
+    });
+    assert_eq!(d.document().trim(), "the first file");
+    close_apps();
+
+    d.open("Thunar");
+    d.must(menu(&["View", "List View"]));
+    d.key("ctrl+l");
+    d.type_text(&format!("{}\n", dir.display()));
+    let one = d.control("row", "one.txt");
+    d.must(click(&one));
+    // No name is open: a list finds what is typed, and Return would open what it found.
+    d.not_typed("renamed.txt\n");
+    assert!(there("one.txt"));
+    d.key("F2");
+    d.control("button", "Rename");
+    d.type_text("renamed.txt");
+    d.key("Return");
+    until("it has its new name", || there("renamed.txt"));
+    d.key("ctrl+shift+n");
+    d.control("button", "Create");
+    d.type_text("a new folder\n");
+    until("the folder is there", || there("a new folder"));
+    let two = d.control("row", "two.txt");
+    d.must(click(&two));
+    d.not_typed("rena");
+    d.type_text("rena");
+    d.key("Escape");
+    d.must(menu(&["View", "Icon View"]));
+    wait(500);
+    d.not_typed("two");
+    d.must(menu(&["View", "List View"]));
+    d.key("ctrl+f");
+    d.type_text("two");
+    close_apps();
+}
+
+/// An editor made with another toolkit: its find bar and its panel to save.
+fn saved_by_keys(app: &str) {
+    close_apps();
+    let name = format!("{app} by keys.txt");
+    let dir = files("names", &[]);
+    let mut d = Desk::new();
+    d.open(app);
+    d.type_text("words to find");
+    d.key("ctrl+f");
+    d.type_text("find");
+    d.key("Escape");
+    d.key("ctrl+shift+s");
+    d.control("button", "Save");
+    d.key("ctrl+a");
+    d.give_path(&dir.join(&name), "Return");
+    until("it is saved", || dir.join(&name).exists());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_text_goes_into_every_field_of_gtk_4() {
+    saved_by_keys("org.gnome.TextEditor");
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn h_text_goes_into_every_field_of_qt() {
+    saved_by_keys("featherpad");
+}
+
 #[test]
 #[ignore = "takes over the desktop"]
 fn i_scrolling_says_where_it_is() {
@@ -1032,6 +1209,92 @@ fn events_in(browser: &str) {
     wait(500);
     assert!(title().starts_with(wanted), "{}", title());
     close_apps();
+}
+
+/// Text goes into every kind of field of a page, and is held where only a button has the keys.
+fn typing_in(browser: &str) {
+    close_apps();
+    let page = "<!doctype html><title>Typing</title><button autofocus id=button>Press me</button>\
+        <input id=text><input id=password type=password><input id=search type=search>\
+        <textarea id=area></textarea>\
+        <div id=editable contenteditable>&nbsp;</div>\
+        <div id=rich role=textbox contenteditable aria-multiline=true><p>&nbsp;</p></div>\
+        <input id=combo role=combobox aria-expanded=true aria-controls=list aria-activedescendant=lit>\
+        <ul id=list role=listbox><li role=option>one<li role=option id=lit aria-selected=true>two</ul>\
+        <iframe id=frame srcdoc='<input id=inner>'></iframe>\
+        <canvas id=canvas tabindex=0 width=40 height=40></canvas>\
+        <div id=app role=application tabindex=0>a</div>\
+        <div id=sheet role=grid tabindex=0 aria-activedescendant=cell><div role=row>\
+          <div role=gridcell id=cell>c</div></div></div>\
+        <script>const all = 'text password search area editable rich combo frame canvas app sheet'.split(' ');\
+        let i = -1, typed = '';\
+        const of = id => id == 'frame' ? frame.contentDocument.querySelector('input') : document.getElementById(id);\
+        const say = () => { const e = of(all[i]); document.title =\
+          all[i] + ': ' + ('value' in e ? e.value : e.isContentEditable ? e.innerText.trim() : typed) };\
+        const key = e => { if (e.key == 'F8') { e.preventDefault(); i++; typed = ''; of(all[i]).focus() }\
+          else if (i < 0) return; else if (e.key.length == 1) typed += e.key; setTimeout(say, 50) };\
+        addEventListener('keydown', key, true);\
+        frame.onload = () => frame.contentWindow.addEventListener('keydown', key, true);</script>";
+    let dir = files("typing", &[("typing.html", page)]);
+    let mut d = Desk::new();
+    d.open(browser);
+    d.key("ctrl+l");
+    d.type_text(&format!("file://{}/typing.html\n", dir.display()));
+    let platform = d.platform.clone();
+    let title = || platform.window_signature().unwrap().title;
+    until("the page is there", || title().starts_with("Typing"));
+    d.control("button", "Press me");
+    d.not_typed("the words");
+    let fields = [
+        "text", "password", "search", "area", "editable", "rich", "combo", "frame", "canvas",
+        "app", "sheet",
+    ];
+    for field in fields {
+        d.key("F8");
+        until(field, || title().starts_with(&format!("{field}:")));
+        let r = d.act(typed("the words"));
+        assert!(r.ok, "{field}: {}", r.text);
+        let wanted = format!("{field}: the words");
+        until(&wanted, || title().starts_with(&wanted));
+    }
+    // The address again, over what it suggests.
+    d.key("ctrl+l");
+    d.type_text("typing");
+    wait(500);
+    d.key("Down");
+    d.type_text(" page");
+    d.key("Escape");
+    d.key("Escape");
+    d.key("ctrl+f");
+    d.type_text("words");
+    d.key("Escape");
+    // The panel to save the page, with the keys on the page's button before.
+    d.press("button", "Press me");
+    d.key("ctrl+s");
+    until("the panel is there", || title().starts_with("Save"));
+    let saved = dir.join("saved by keys.html");
+    d.key("ctrl+a");
+    // Return does nothing in Chromium's.
+    let end = if browser == "Chromium" {
+        "alt+s"
+    } else {
+        "Return"
+    };
+    d.give_path(&saved, end);
+    until("the page is saved", || saved.exists());
+    close_apps();
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_typing_in_chromium() {
+    typing_in("Chromium");
+}
+
+#[test]
+#[ignore = "takes over the desktop"]
+fn j_typing_in_firefox() {
+    typing_in("Firefox");
 }
 
 #[test]

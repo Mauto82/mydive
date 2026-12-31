@@ -54,6 +54,8 @@ pub mod role {
     pub const DIALOG: u32 = 16;
     pub const DIRECTORY_PANE: u32 = 17;
     pub const DRAWING_AREA: u32 = 18;
+    /// The panel to open or save a file, in GTK 3.
+    pub const FILE_CHOOSER: u32 = 19;
     pub const FRAME: u32 = 23;
     pub const ICON: u32 = 26;
     pub const LABEL: u32 = 29;
@@ -94,7 +96,12 @@ pub mod role {
     pub const LINK: u32 = 88;
     pub const TABLE_ROW: u32 = 90;
     pub const TREE_ITEM: u32 = 91;
+    pub const DOCUMENT_SPREADSHEET: u32 = 92;
+    pub const DOCUMENT_PRESENTATION: u32 = 93;
+    pub const DOCUMENT_TEXT: u32 = 94;
     pub const DOCUMENT_WEB: u32 = 95;
+    pub const DOCUMENT_EMAIL: u32 = 96;
+    pub const LIST_BOX: u32 = 98;
     pub const STATIC: u32 = 116;
     pub const PUSH_BUTTON_MENU: u32 = 129;
     pub const SWITCH: u32 = 130;
@@ -798,6 +805,8 @@ struct Shape {
     window: Rect,
     /// With the window manager's border and title bar.
     frame: Rect,
+    /// The titles of the same app's other windows.
+    others: Vec<String>,
 }
 
 impl Shape {
@@ -807,6 +816,10 @@ impl Shape {
             title: window_list::title(w),
             window,
             frame: window_list::frame_rect(w).unwrap_or(window),
+            others: window_list::beside(w)
+                .into_iter()
+                .map(window_list::title)
+                .collect(),
         })
     }
 }
@@ -829,6 +842,8 @@ fn same_size(a: &Rect, b: &Rect) -> bool {
 }
 
 fn match_window(tops: &[Node], w: &Shape, from: Shift) -> Option<Top> {
+    // Chromium's own Save panel is not on the bus, and the window under it is in the same place.
+    let theirs = |n: &Node| !n.name.is_empty() && n.name != w.title && w.others.contains(&n.name);
     let placed = |n: &Node| {
         !from.in_window
             && n.rect
@@ -840,7 +855,7 @@ fn match_window(tops: &[Node], w: &Shape, from: Shift) -> Option<Top> {
         kinds.contains(&n.role) || n.is(state::ACTIVE)
     };
     let sized = |n: &Node| n.rect.is_some_and(|r| same_size(&r, &w.window));
-    let find = |test: &dyn Fn(&Node) -> bool| tops.iter().find(|n| test(n));
+    let find = |test: &dyn Fn(&Node) -> bool| tops.iter().find(|n| !theirs(n) && test(n));
     let node = find(&|n| titled(n) && placed(n))
         .or_else(|| find(&placed))
         .or_else(|| find(&|n| titled(n) && sized(n)))
@@ -898,6 +913,7 @@ mod tests {
             title: title.into(),
             window,
             frame,
+            others: Vec::new(),
         }
     }
 
@@ -915,6 +931,23 @@ mod tests {
         assert!(
             match_window(&tops, &shape("other", (900, 0, 950, 40)), Shift::default()).is_none()
         );
+    }
+
+    #[test]
+    fn a_window_without_an_element_does_not_get_the_one_under_it() {
+        let tops = [node("Page - Chromium", role::FRAME, (10, 10, 1060, 790))];
+        let mut panel = shape("Save File", (1, 20, 1125, 795));
+        panel.others = vec!["Page - Chromium".into()];
+        assert!(match_window(&tops, &panel, Shift::default()).is_none());
+        // A dialog can have another name on the bus: GTK 3 says Question.
+        let tops = [
+            node("notes", role::FRAME, (320, 160, 960, 650)),
+            node("Question", role::ALERT, (366, 344, 914, 475)),
+        ];
+        let mut dialog = shape("Save Changes", (366, 344, 914, 475));
+        dialog.others = vec!["notes".into()];
+        let found = match_window(&tops, &dialog, Shift::default()).unwrap();
+        assert_eq!(found.node.at, tops[1].at);
     }
 
     #[test]

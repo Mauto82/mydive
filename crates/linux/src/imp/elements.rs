@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use mydive_core::platform::{UNREADABLE, UiTarget};
+use mydive_core::platform::{TypingTarget, UNREADABLE, UiTarget};
 use mydive_core::ui::risky_label;
 use x11rb::protocol::xproto::Window;
 
@@ -43,16 +43,17 @@ fn presses(n: &Node) -> bool {
     buttons.contains(&n.role)
 }
 
+const ITEMS: [u32; 5] = [
+    role::ICON,
+    role::TABLE_CELL,
+    role::TABLE_ROW,
+    role::LIST_ITEM,
+    role::TREE_ITEM,
+];
+
 /// A file or a line in a list.
 fn is_item(n: &Node) -> bool {
-    [
-        role::ICON,
-        role::TABLE_CELL,
-        role::TABLE_ROW,
-        role::LIST_ITEM,
-        role::TREE_ITEM,
-    ]
-    .contains(&n.role)
+    ITEMS.contains(&n.role)
 }
 
 /// The dialog an element is in: a window of its own, or what a web page draws inside itself.
@@ -235,6 +236,64 @@ fn focused(r: &mut Reader) -> Option<Found> {
         }
     }
     None
+}
+
+/// What has the keys, for a text about to be typed: an open menu, else the focused element.
+pub fn typing_target() -> TypingTarget {
+    let said = ask(|r| {
+        if chosen_item(r, window_list::foreground()?).is_some() {
+            return Some(TypingTarget::Other);
+        }
+        let chain = focused(r)?.chain;
+        let around: Vec<u32> = chain[1..].iter().map(|n| n.role).collect();
+        Some(takes_text(
+            chain[0].role,
+            chain[0].is(state::EDITABLE),
+            &around,
+        ))
+    });
+    said.flatten().unwrap_or(TypingTarget::Unknown)
+}
+
+/// Controls that no text goes into, though a list that drops down finds what is typed.
+const NO_TEXT: [u32; 10] = [
+    role::BUTTON,
+    role::PUSH_BUTTON_MENU,
+    role::TOGGLE_BUTTON,
+    role::SWITCH,
+    role::CHECK_BOX,
+    role::RADIO_BUTTON,
+    role::COMBO_BOX,
+    role::SLIDER,
+    role::LINK,
+    role::TAB,
+];
+
+/// Where the keys can go to a field, or to a cell, while a line is said to have them: the
+/// suggestions of an address bar or of a field in a page, a sheet, GTK 3's panel to open a file.
+const TYPES_ELSEWHERE: [u32; 8] = [
+    role::LIST_BOX,
+    role::FILE_CHOOSER,
+    role::DOCUMENT_FRAME,
+    role::DOCUMENT_SPREADSHEET,
+    role::DOCUMENT_PRESENTATION,
+    role::DOCUMENT_TEXT,
+    role::DOCUMENT_WEB,
+    role::DOCUMENT_EMAIL,
+];
+
+/// Whether text goes into an element with this role, inside these from the nearest. Something else
+/// only where the app names it: a window, a page, a panel or a drawing may take the keys itself.
+fn takes_text(what: u32, editable: bool, around: &[u32]) -> TypingTarget {
+    let files = around.first() == Some(&role::DIRECTORY_PANE);
+    let line = ITEMS.contains(&what) && !around.iter().any(|r| TYPES_ELSEWHERE.contains(r));
+    if editable {
+        TypingTarget::Text
+    } else if NO_TEXT.contains(&what) || files || line {
+        TypingTarget::Other
+    } else {
+        TypingTarget::Unknown
+    }
 }
 
 /// Whether the keys go into a terminal inside an app that is none: the panel of an editor, of a
@@ -655,4 +714,42 @@ pub fn selection_opens() -> Vec<String> {
 /// Waits for what an action changed to be readable.
 pub fn settle() {
     std::thread::sleep(Duration::from_millis(150));
+}
+
+#[cfg(test)]
+mod tests {
+    use mydive_core::platform::TypingTarget::{Other, Text, Unknown};
+
+    use super::role::*;
+    use super::takes_text;
+
+    /// As the apps said it on a real desktop (experiments section 81).
+    #[test]
+    fn only_what_is_named_as_no_text_is_something_else() {
+        let said = |what, around: &[u32]| takes_text(what, false, around);
+        // A question, a file, the icons of a folder, a choice, a button of a page.
+        assert_eq!(said(BUTTON, &[PANEL, ALERT]), Other);
+        assert_eq!(
+            said(TABLE_CELL, &[TABLE_CELL, TREE_TABLE, DIRECTORY_PANE]),
+            Other
+        );
+        assert_eq!(said(PANEL, &[DIRECTORY_PANE, TAB, FRAME]), Other);
+        assert_eq!(said(COMBO_BOX, &[DOCUMENT_WEB]), Other);
+        assert_eq!(said(LINK, &[DOCUMENT_WEB]), Other);
+        // Editable in any role: an address bar is a combo box, a rich text a section.
+        for what in [TEXT, ENTRY, PASSWORD, COMBO_BOX, SPIN_BUTTON, TABLE_CELL] {
+            assert_eq!(takes_text(what, true, &[DOCUMENT_WEB]), Text);
+        }
+        // The suggestion lit under Firefox's address, and under a field of a page.
+        assert_eq!(said(LIST_ITEM, &[LIST_BOX, PANEL, FRAME]), Unknown);
+        assert_eq!(said(LIST_ITEM, &[LIST_BOX, DOCUMENT_WEB]), Unknown);
+        // A sheet's cell is written into; GTK 3's panel opens a field for what is typed.
+        assert_eq!(said(TABLE_CELL, &[TABLE, DOCUMENT_SPREADSHEET]), Unknown);
+        assert_eq!(said(TABLE, &[SCROLL_PANE, FILE_CHOOSER]), Unknown);
+        assert_eq!(said(TABLE_CELL, &[TREE_TABLE, FILE_CHOOSER]), Unknown);
+        // A page, a drawing, a part of the window: Qt's document is one.
+        for what in [DOCUMENT_WEB, CANVAS, DRAWING_AREA, PANEL, FRAME, UNKNOWN] {
+            assert_eq!(said(what, &[PANEL, FRAME]), Unknown);
+        }
+    }
 }

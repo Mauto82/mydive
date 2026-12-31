@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use image::RgbaImage;
 use mydive_core::Os;
 use mydive_core::action::Button;
-use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
+use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
 use mydive_core::region::Rect;
 use mydive_core::ui::{MenuItem, OtherWindow, UiView};
 
@@ -247,6 +247,10 @@ impl Platform for LinuxPlatform {
 
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         elements::focused_text()
+    }
+
+    fn typing_target(&self) -> TypingTarget {
+        elements::typing_target()
     }
 
     fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
