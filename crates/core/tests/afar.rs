@@ -39,7 +39,7 @@ struct World {
     /// Where the front window is; the whole screen when it is not known.
     window_area: Option<Area>,
     /// Happens when the screen is first looked at for a question.
-    at_first_look: Option<Box<dyn FnOnce(&mut World) + Send>>,
+    at_first_look: Option<Once>,
     /// A script arrives whole, or has to be typed in pieces.
     pastes: bool,
     locked: bool,
@@ -240,6 +240,7 @@ impl Platform for Fake {
     }
 }
 
+type Once = Box<dyn FnOnce(&mut World) + Send>;
 type Meanwhile = Box<dyn Fn(&mut World) + Send + Sync>;
 
 /// Keeps what it was asked; while it is asked, something happens on that computer.

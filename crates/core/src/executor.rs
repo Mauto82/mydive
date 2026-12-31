@@ -672,6 +672,8 @@ impl Executor {
             if parse_combo(combo).is_ok_and(|k| has(&k, "enter")));
         let more = self.code_of(a).or(enter.then(|| " ".into()));
         let Some(more) = more else { return };
+        // A long clipboard pasted many times: once is enough to show its end.
+        let times = times.min(1 + 10_000 / more.len().max(1));
         for c in more.repeat(times).chars() {
             let blank = c.is_whitespace() || invisible(c);
             if !blank {
@@ -761,7 +763,7 @@ impl Executor {
         if self.opts.confirm == ConfirmMode::None || matches!(a, Action::Invalid { .. }) {
             return Ok(Afar::Go(Yes::default()));
         }
-        let Some(first) = self.to_ask(a) else {
+        let Some(first) = self.asks_about(a) else {
             return Ok(Afar::Go(Yes::default()));
         };
         if let Some(why) = self.more_than_once(a) {
@@ -777,7 +779,7 @@ impl Executor {
             return not(RESTLESS.into());
         };
         // That took seconds, and an app that was opening can be there now.
-        if self.to_ask(a).as_ref() != Some(&first) {
+        if self.asks_about(a).as_ref() != Some(&first) {
             return not(UNSETTLED.into());
         }
         let ToAsk { script, button } = first;
@@ -843,7 +845,7 @@ impl Executor {
     }
 
     /// What must be asked about before this action, if anything must.
-    fn to_ask(&mut self, a: &Action) -> Option<ToAsk> {
+    fn asks_about(&mut self, a: &Action) -> Option<ToAsk> {
         let script = self.puts_code_in(a);
         let button = self.risky_button(a);
         let asks = script.is_some() || self.needs_confirmation(a, button.as_ref());
