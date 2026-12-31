@@ -9,7 +9,7 @@ use anyhow::Result;
 use image::{Rgba, RgbaImage};
 use mydive_core::action::{Action, ActionResult, Button, PlannedAction, Point};
 use mydive_core::executor::{Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions};
-use mydive_core::platform::{Platform, TypingTarget, UiTarget, WindowSig};
+use mydive_core::platform::{PASSWORD_FIELD, Platform, TypingTarget, UiTarget, WindowSig};
 use mydive_core::{Notice, Os, Screen};
 
 const MAIL: &str = "/Applications/Mail.app";
@@ -162,8 +162,11 @@ impl Platform for Fake {
     fn typing_target(&self) -> TypingTarget {
         TypingTarget::Text
     }
-    fn password_field(&self) -> Option<bool> {
-        self.world(|w| w.password)
+    fn password_field(&self, element: Option<u32>) -> Option<bool> {
+        match element {
+            Some(id) => Some(self.ui_target(id)?.role == PASSWORD_FIELD),
+            None => self.world(|w| w.password),
+        }
     }
     fn locked(&self) -> bool {
         self.world(|w| w.locked)
@@ -389,9 +392,11 @@ fn whoever_moves_the_mouse_meanwhile_has_taken_over() {
 
 #[test]
 fn a_run_stopped_while_the_question_waits_does_nothing_whatever_the_answer() {
-    let mut s = setup_stop(World::default(), ConfirmMode::Risky, true, nothing(), true);
-    assert_eq!(s.act(click()).unwrap_err(), Abort::Stopped);
-    assert!(s.calls().is_empty());
+    for yes in [true, false] {
+        let mut s = setup_stop(World::default(), ConfirmMode::Risky, yes, nothing(), true);
+        assert_eq!(s.act(click()).unwrap_err(), Abort::Stopped, "{yes}");
+        assert!(s.calls().is_empty());
+    }
 }
 
 #[test]

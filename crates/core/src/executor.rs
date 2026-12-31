@@ -755,7 +755,10 @@ impl Executor {
             front: self.platform.front_app(),
             window: self.platform.window_signature(),
             app,
-            password: self.platform.password_field(),
+            password: self.platform.password_field(match a {
+                Action::SetValue { element, .. } => Some(*element),
+                _ => None,
+            }),
             clipboard: self.platform.clipboard_change_count(),
             keys,
             risky,
@@ -777,10 +780,7 @@ impl Executor {
             control: control.map(|t| (t.role.clone(), t.label.clone())),
             risky: scene.risky.is_some(),
             dialog: control.and_then(|t| t.question.clone()),
-            readable: match a {
-                Action::SetValue { .. } => control.is_some_and(|t| t.role != PASSWORD_FIELD),
-                _ => scene.password == Some(false),
-            },
+            readable: scene.password == Some(false),
             script: script.map(|app| (app.name, self.code_of(a))),
         }
     }
@@ -2013,9 +2013,6 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// The longest part of a dialog's text shown when asking about its Yes.
 const QUESTION_MAX: usize = 200;
-
-/// The role of a password field, as every platform names it in the controls list.
-const PASSWORD_FIELD: &str = "password field";
 
 /// The same button before and after a question. Not by position: a window may have moved.
 fn same_button(a: &UiTarget, b: &UiTarget) -> bool {

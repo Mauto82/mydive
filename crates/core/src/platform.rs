@@ -32,6 +32,9 @@ pub struct WindowSig {
 /// What [`Platform::opens_at`] gives for a file shown without telling its name: it may be a program.
 pub const UNREADABLE: &str = "/unreadable";
 
+/// The role of a password field, as every platform names it in the controls list.
+pub const PASSWORD_FIELD: &str = "password field";
+
 pub trait Platform: Send + Sync {
     /// The system's shortcuts, apps, settings panes and words.
     fn os(&self) -> &'static Os;
@@ -155,10 +158,11 @@ pub trait Platform: Send + Sync {
     fn typing_target(&self) -> TypingTarget {
         TypingTarget::Unknown
     }
-    /// Whether what has the keys is a password field. `None` when the platform cannot tell: then a
-    /// typed text is not shown in a question that leaves this computer.
-    fn password_field(&self) -> Option<bool> {
-        None
+    /// Whether the control with this number, or without one what has the keys, is a password field.
+    /// `None` when the platform cannot tell: then a text that goes there is not shown in a question
+    /// that leaves this computer.
+    fn password_field(&self, element: Option<u32>) -> Option<bool> {
+        Some(self.ui_target(element?)?.role == PASSWORD_FIELD)
     }
     /// Where the front window is, its frame included: left, top, width and height in global
     /// logical points. `None` when the platform cannot tell, and then the whole screen counts.

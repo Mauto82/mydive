@@ -174,6 +174,8 @@ fn switches_desktop(keys: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mydive_core::action::Action;
+    use mydive_core::far::{About, Question};
     use mydive_core::keys::parse_combo;
     use mydive_core::provider::json_protocol::system_prompt;
     use mydive_core::scripts::script_app;
@@ -236,6 +238,16 @@ mod tests {
             known("/usr/share/applications/org.xfce.mousepad.desktop"),
             None
         );
+    }
+
+    #[test]
+    fn a_question_from_afar_says_what_each_risky_shortcut_does() {
+        for keys in LINUX.keys.risky {
+            let combo = keys.join("+");
+            let a = Action::Key { combo, repeat: 1 };
+            let q = Question::new(&a, &About::default()).text;
+            assert!(!q.contains("nothing risky"), "{q}");
+        }
     }
 
     #[test]

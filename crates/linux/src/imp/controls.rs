@@ -14,7 +14,7 @@ use super::bus::{
     ACCESSIBLE, ACTION, COMPONENT, EDITABLE, Limits, Node, Reader, Ref, SELECTION, Shift, Tree,
     VALUE, ask, role, state,
 };
-use super::elements::{is_at, question, settle};
+use super::elements::{is_at, is_password, question, settle};
 use super::{apps, keyboard, menus, mouse, window_list};
 
 /// The whole list stops here: a step must not wait for an app with thousands of elements.
@@ -383,6 +383,14 @@ pub fn target(id: u32) -> Option<UiTarget> {
             label: label_now(r, h, now.as_ref()),
             question: question(r, &chain.unwrap_or_default(), h.window, h.shift),
         })
+    })?
+}
+
+/// Whether the control with this number is a password field: [`is_password`].
+pub fn password_field(id: u32) -> Option<bool> {
+    ask(move |r| {
+        let h = r.held.get(&id)?;
+        is_password(r, &r.read(&h.at, h.shift)?)
     })?
 }
 

@@ -255,10 +255,26 @@ pub fn typing_target() -> TypingTarget {
     said.flatten().unwrap_or(TypingTarget::Unknown)
 }
 
-/// Whether what has the keys is a password field. A web page's says so too; an app that says
-/// nothing of itself gives no answer.
+/// What gives a password field a role of its own. GTK 4 does not: there it is a field like any
+/// other, also with its dots.
+const NAMES_PASSWORDS: [&str; 4] = ["gtk", "Qt", "Chromium", "Gecko"];
+
+/// Whether what has the keys is a password field: [`is_password`].
 pub fn password_field() -> Option<bool> {
-    ask(|r| Some(focused(r)?.chain.first()?.role == role::PASSWORD))?
+    ask(|r| {
+        let n = focused(r)?.chain.into_iter().next()?;
+        is_password(r, &n)
+    })?
+}
+
+/// `None` when it does not say it is one and what its app is made with would not say so.
+pub fn is_password(r: &Reader, n: &Node) -> Option<bool> {
+    if n.role == role::PASSWORD {
+        return Some(true);
+    }
+    let told = n.is(state::MULTI_LINE)
+        || NAMES_PASSWORDS.contains(&r.toolkit(&n.at).as_deref().unwrap_or_default());
+    told.then_some(false)
 }
 
 /// Controls that no text goes into, though a list that drops down finds what is typed.

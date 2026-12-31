@@ -253,8 +253,11 @@ impl Platform for LinuxPlatform {
         elements::typing_target()
     }
 
-    fn password_field(&self) -> Option<bool> {
-        elements::password_field()
+    fn password_field(&self, element: Option<u32>) -> Option<bool> {
+        match element {
+            Some(id) => controls::password_field(id),
+            None => elements::password_field(),
+        }
     }
 
     fn front_area(&self) -> Option<(f64, f64, f64, f64)> {
