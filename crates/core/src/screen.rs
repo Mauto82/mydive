@@ -269,11 +269,15 @@ impl Screen {
     }
 
     fn frame(&self) -> Result<(Geometry, RgbImage)> {
-        let geo = geometry(&*self.platform, self.max_long_edge, self.mode)
-            .unwrap_or_else(|_| self.geo.lock().unwrap().clone());
+        let geo = self.geometry();
         let img = DynamicImage::ImageRgba8(self.grab(&geo)?).to_rgb8();
         let img = image::imageops::resize(&img, geo.model.0, geo.model.1, FilterType::Triangle);
         Ok((geo, img))
+    }
+
+    fn geometry(&self) -> Geometry {
+        geometry(&*self.platform, self.max_long_edge, self.mode)
+            .unwrap_or_else(|_| self.geo.lock().unwrap().clone())
     }
 
     fn finish(&self, geo: Geometry, img: RgbImage, t0: Instant) -> Result<Shot> {
@@ -344,6 +348,39 @@ impl Screen {
             self.platform.os().top_strip,
             frame,
         )))
+    }
+
+    /// The screen once it no longer moves by itself, for an answer that comes minutes later:
+    /// looked at every `gap` until twice the same. `None` if it never is (a video, an advert), or
+    /// if it cannot be captured.
+    pub fn at_rest(&self, gap: Duration) -> Option<Rest> {
+        let mut last = self.rest()?;
+        for _ in 0..REST_LOOKS {
+            sleep(gap);
+            let next = self.rest()?;
+            if next.changed(&last).is_none() {
+                return Some(next);
+            }
+            last = next;
+        }
+        None
+    }
+
+    /// The screen now, to compare with one [`Screen::at_rest`]. In all its pixels: made smaller for
+    /// the model, a digit of a large display is as thin as a caret.
+    pub fn rest(&self) -> Option<Rest> {
+        let mut geo = self.geometry();
+        let img = DynamicImage::ImageRgba8(self.grab(&geo).ok()?).to_rgb8();
+        geo.model = img.dimensions();
+        let window = self.platform.front_area().map(|(x, y, w, h)| {
+            let (a, b) = (to_model(&geo, x, y), to_model(&geo, x + w, y + h));
+            [a.x, a.y, b.x, b.y]
+        });
+        Some(Rest {
+            scale: geo.model.0 as f64 / geo.logical.0,
+            picture: Picture(without_top_strips(self.platform.os().top_strip, (geo, img))),
+            window,
+        })
     }
 
     /// The screen around a logical point, to tell whether a scroll there moved anything. `None`
@@ -635,6 +672,65 @@ impl Picture {
     }
 }
 
+/// How many times a moving screen is looked at before giving up.
+const REST_LOOKS: usize = 4;
+/// A caret, in logical points: at most this wide, and between these heights.
+const CARET_WIDTH: f64 = 3.0;
+const CARET_HEIGHT: std::ops::RangeInclusive<f64> = 8.0..=48.0;
+
+/// The screen and the front window on it, compared more strictly than a [`Picture`]: "Pay 10" and
+/// "Pay 90" differ by some fifty pixels.
+pub struct Rest {
+    picture: Picture,
+    /// Left, top, right, bottom of the front window in the picture; `None` counts all of it.
+    window: Option<[i32; 4]>,
+    /// Pixels to a logical point.
+    scale: f64,
+}
+
+impl Rest {
+    /// What is no longer the same, if anything is but a blinking caret. A clock in a panel is
+    /// outside the window in front.
+    pub fn changed(&self, before: &Rest) -> Option<&'static str> {
+        if self.window != before.window {
+            return Some("the window in front is not where it was");
+        }
+        if !self.picture.same(&before.picture) {
+            return Some("the screen looks different");
+        }
+        let (w, h) = self.picture.0.dimensions();
+        let [left, top, right, bottom] = self.window.unwrap_or([0, 0, w as i32, h as i32]);
+        let inside = |x: u32, y: u32| {
+            let (x, y) = (x as i32, y as i32);
+            (left..right).contains(&x) && (top..bottom).contains(&y)
+        };
+        let mut n = 0;
+        // Left, top, right, bottom of all that changed, the last two outside.
+        let mut at = [u32::MAX, u32::MAX, 0, 0];
+        let pixels = self.picture.0.enumerate_pixels();
+        for ((x, y, p), q) in pixels.zip(before.picture.0.pixels()) {
+            if moved(p, q) && inside(x, y) {
+                n += 1;
+                at = [
+                    at[0].min(x),
+                    at[1].min(y),
+                    at[2].max(x + 1),
+                    at[3].max(y + 1),
+                ];
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let (w, h) = (f64::from(at[2] - at[0]), f64::from(at[3] - at[1]));
+        // A full bar: the strokes of a letter leave gaps.
+        let caret = w <= CARET_WIDTH * self.scale
+            && CARET_HEIGHT.contains(&(h / self.scale))
+            && f64::from(n) >= 0.8 * w * h;
+        (!caret).then_some("something in the window in front looks different")
+    }
+}
+
 pub struct Patch(RgbImage);
 
 impl Patch {
@@ -644,14 +740,18 @@ impl Patch {
     }
 }
 
-/// The share of pixels whose colour moved by more than a little (24 on any channel, above JPEG
-/// noise) between two images of the same size.
+/// Whether a pixel's colour moved by more than a little: 24 on any channel, above JPEG noise.
+fn moved(p: &image::Rgb<u8>, q: &image::Rgb<u8>) -> bool {
+    p.0.iter().zip(q.0.iter()).any(|(x, y)| x.abs_diff(*y) > 24)
+}
+
+/// The share of pixels that [`moved`] between two images of the same size.
 fn changed_share(a: &RgbImage, b: &RgbImage) -> f64 {
     let n = a.pixels().len().max(1);
     let changed = a
         .pixels()
         .zip(b.pixels())
-        .filter(|(p, q)| p.0.iter().zip(q.0.iter()).any(|(x, y)| x.abs_diff(*y) > 24))
+        .filter(|(p, q)| moved(p, q))
         .count();
     changed as f64 / n as f64
 }
@@ -704,6 +804,50 @@ mod tests {
             }
         }
         assert!(changed_share(&base, &icon) > STILL_SHARE);
+    }
+
+    #[test]
+    fn at_rest_a_caret_may_blink_and_nothing_else_may_change() {
+        const INK: image::Rgb<u8> = image::Rgb([0, 0, 0]);
+        let rest = |window, scale, marks: &[[u32; 4]]| {
+            let mut img = RgbImage::from_pixel(1280, 800, image::Rgb([240, 240, 240]));
+            for [x, y, w, h] in marks {
+                for (x, y) in (*y..y + h).flat_map(|y| (*x..x + w).map(move |x| (x, y))) {
+                    img.put_pixel(x, y, INK);
+                }
+            }
+            Rest {
+                picture: Picture(img),
+                window,
+                scale,
+            }
+        };
+        let front = Some([100, 100, 900, 700]);
+        let changed = |scale, marks: &[[u32; 4]]| {
+            rest(front, scale, marks)
+                .changed(&rest(front, scale, &[]))
+                .is_some()
+        };
+        assert!(!changed(1.0, &[]));
+        assert!(!changed(1.0, &[[400, 300, 1, 17]]));
+        assert!(!changed(2.0, &[[400, 300, 4, 34]]));
+        // A 1 that becomes a 7 on a display twice as dense, a full stop, two carets apart.
+        assert!(changed(1.0, &[[400, 300, 6, 2], [403, 302, 2, 8]]));
+        assert!(changed(2.0, &[[400, 300, 5, 1], [403, 301, 1, 17]]));
+        assert!(changed(1.0, &[[400, 300, 2, 2]]));
+        assert!(changed(1.0, &[[400, 300, 1, 17], [500, 300, 1, 17]]));
+        // The clock of a panel, outside the window; the same without knowing where the window is.
+        let clock = [[1200, 780, 30, 10]];
+        assert!(!changed(1.0, &clock));
+        assert!(
+            rest(None, 1.0, &clock)
+                .changed(&rest(None, 1.0, &[]))
+                .is_some()
+        );
+        // A notification that covers more than a clock, and a window that moved.
+        assert!(changed(1.0, &[[950, 20, 300, 60]]));
+        let moved = rest(Some([101, 100, 901, 700]), 1.0, &[]);
+        assert!(moved.changed(&rest(front, 1.0, &[])).is_some());
     }
 
     #[test]

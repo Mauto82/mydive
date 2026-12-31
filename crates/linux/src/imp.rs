@@ -253,6 +253,17 @@ impl Platform for LinuxPlatform {
         elements::typing_target()
     }
 
+    fn password_field(&self) -> Option<bool> {
+        elements::password_field()
+    }
+
+    fn front_area(&self) -> Option<(f64, f64, f64, f64)> {
+        let r = window_list::frame_rect(window_list::front_window()?)?;
+        let (left, top) = here((r.left.into(), r.top.into()));
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        Some((left, top, w.into(), h.into()))
+    }
+
     fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
         let (x, y) = there(x, y);
         elements::scroll_position(x, y, horizontal)

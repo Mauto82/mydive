@@ -2800,6 +2800,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "getrandom 0.4.4",
  "image",
  "mydive-core",
  "mydive-macos",

@@ -155,6 +155,16 @@ pub trait Platform: Send + Sync {
     fn typing_target(&self) -> TypingTarget {
         TypingTarget::Unknown
     }
+    /// Whether what has the keys is a password field. `None` when the platform cannot tell: then a
+    /// typed text is not shown in a question that leaves this computer.
+    fn password_field(&self) -> Option<bool> {
+        None
+    }
+    /// Where the front window is, its frame included: left, top, width and height in global
+    /// logical points. `None` when the platform cannot tell, and then the whole screen counts.
+    fn front_area(&self) -> Option<(f64, f64, f64, f64)> {
+        None
+    }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),
     /// when there is one and the platform can tell.
     fn focused_text(&self) -> Option<(String, (usize, usize))> {

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -49,7 +49,7 @@ const DEFAULT_MODEL: &str = "glm-5.4:cloud";
 use desktop::{DialogConfirmer, NativePlatform, PERMISSIONS_HELP, missing, permissions};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{Event, Platform, Provider, RunOptions, RunStatus, Screen, run_task};
-use mydive_mcp::{Config, Delegate, MydiveServer};
+use mydive_mcp::{ClientConfirmer, Config, Delegate, MydiveServer};
 use mydive_store::{Keychain, ProviderKind as StoreKind, Settings, Store, app_db_path};
 
 #[derive(Parser)]
@@ -101,6 +101,12 @@ enum Confirm {
     None,
     Risky,
     All,
+}
+
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum AskVia {
+    Dialog,
+    Client,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -192,6 +198,14 @@ struct McpArgs {
     /// `none` only in a disposable VM.
     #[arg(long, value_enum, default_value = "risky")]
     confirm: Confirm,
+    /// Where to ask: a dialog on this machine, or the MCP client (elicitation), which must put
+    /// the question to a person: for a machine with nobody in front. No answer is a no.
+    #[arg(long, value_enum, default_value = "dialog")]
+    ask_via: AskVia,
+    /// With --ask-via client: after this many minutes without an answer it is a no. The desktop
+    /// waits until then.
+    #[arg(long, value_name = "MINUTES", default_value_t = 20, value_parser = clap::value_parser!(u64).range(1..=1440))]
+    ask_wait: u64,
     /// `off`: never stop when the mouse moves (strict and batch are the same here).
     #[arg(long, value_enum, default_value = "batch")]
     takeover: Takeover,
@@ -507,6 +521,10 @@ fn model_label(s: &Settings) -> String {
 }
 
 fn mcp(a: McpArgs) -> Result<()> {
+    let from_afar = a.ask_via == AskVia::Client;
+    if from_afar && matches!(a.confirm, Confirm::None) {
+        bail!("--ask-via client asks, --confirm none does not: choose one of them");
+    }
     // stdout carries the protocol: every message of ours goes to stderr.
     warn_early();
     let perms = permissions();
@@ -536,10 +554,6 @@ fn mcp(a: McpArgs) -> Result<()> {
         Confirm::Risky => ConfirmMode::Risky,
         Confirm::All => ConfirmMode::All,
     };
-    let confirmer: Arc<dyn Confirmer> = match confirm {
-        ConfirmMode::None => Arc::new(DenyAll),
-        _ => Arc::new(DialogConfirmer::default()),
-    };
     let cfg = Config {
         max_edge: a.max_edge,
         image_format: settings.image_format,
@@ -566,15 +580,27 @@ fn mcp(a: McpArgs) -> Result<()> {
         delegate,
     };
     let platform: Arc<dyn Platform> = Arc::new(NativePlatform::new().hiding(&settings.hidden_apps));
-    let server = MydiveServer::new(platform, confirmer, cfg)?;
+    let server = match confirm {
+        _ if from_afar => {
+            let wait = Duration::from_secs(a.ask_wait * 60);
+            MydiveServer::asking_client(platform, ClientConfirmer::new(wait), cfg)?
+        }
+        ConfirmMode::None => MydiveServer::new(platform, Arc::new(DenyAll), cfg)?,
+        _ => MydiveServer::new(platform, Arc::new(DialogConfirmer::default()), cfg)?,
+    };
     eprintln!(
-        "mydive mcp on stdio (do_task: {}, confirm: {:?})",
+        "mydive mcp on stdio (do_task: {}, confirm: {:?}{})",
         if a.no_delegate {
             "off".to_string()
         } else {
             model_label(&settings)
         },
-        confirm
+        confirm,
+        if from_afar {
+            ", asked through the client"
+        } else {
+            ""
+        }
     );
     // The server runs on its own thread; the main thread keeps the run loop turning, so the
     // active app the guards read stays current (NSWorkspace updates it only through that loop).

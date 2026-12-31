@@ -255,6 +255,12 @@ pub fn typing_target() -> TypingTarget {
     said.flatten().unwrap_or(TypingTarget::Unknown)
 }
 
+/// Whether what has the keys is a password field. A web page's says so too; an app that says
+/// nothing of itself gives no answer.
+pub fn password_field() -> Option<bool> {
+    ask(|r| Some(focused(r)?.chain.first()?.role == role::PASSWORD))?
+}
+
 /// Controls that no text goes into, though a list that drops down finds what is typed.
 const NO_TEXT: [u32; 10] = [
     role::BUTTON,

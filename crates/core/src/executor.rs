@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, truncate};
+use crate::far::{About, Question};
 use crate::keys::{MODIFIERS, as_typed, has, parse_combo};
 use crate::names::meant_for;
 use crate::notice::{self, Notice};
@@ -145,6 +146,13 @@ pub trait Confirmer: Send + Sync {
     fn resume(&self) -> bool {
         self.ask(&notice::RESUME.plain())
     }
+
+    /// Whoever answers is elsewhere: they do not see this screen, answer after minutes and use
+    /// no mouse here. They get a [`Question`], and their yes holds for one action and only while
+    /// nothing changed.
+    fn remote(&self) -> bool {
+        false
+    }
 }
 
 /// Refuses everything: for callers that run with `ConfirmMode::None`.
@@ -166,6 +174,9 @@ pub struct ExecutorOptions {
     /// A yes that comes later than this holds only for the same screen: the user may have used the
     /// computer before answering.
     pub late: Duration,
+    /// Before somebody elsewhere is asked, the screen must look the same twice this far apart: a
+    /// scroll bar takes a second to fade.
+    pub rest: Duration,
 }
 
 impl Default for ExecutorOptions {
@@ -176,6 +187,7 @@ impl Default for ExecutorOptions {
             allow_terminal: false,
             settle: Duration::from_millis(400),
             late: Duration::from_secs(90),
+            rest: Duration::from_millis(1500),
         }
     }
 }
@@ -194,6 +206,51 @@ const NO_FIELD: &str = "Not typed: no text field has the keys, and in this app l
 const MAYBE_NO_FIELD: &str = "Not typed: what has the keys is not a text field, so letters could \
     run commands. Click or open the field first. If letters are meant to go there (a list that \
     finds what you type), send the same action again.";
+
+/// Somebody elsewhere would allow something that cannot be checked when they answer.
+const RESTLESS: &str = "Not done, and the user was not asked: the window in front keeps changing by \
+    itself (a video, an advert, something that loads), so when they answer from elsewhere nobody \
+    could tell whether it is still what they were asked about. Wait for it or stop it, or bring \
+    a window forward that stays still, and try again.";
+
+/// What somebody elsewhere is asked about, as the platform tells it. All of it must be the same
+/// when they answer.
+#[derive(PartialEq)]
+struct Scene {
+    keys: Option<String>,
+    front: Option<String>,
+    window: Option<WindowSig>,
+    /// The app the action goes to.
+    app: Option<String>,
+    /// The risky button it presses, else the control it names or clicks.
+    risky: Option<UiTarget>,
+    control: Option<UiTarget>,
+    password: Option<bool>,
+    clipboard: Option<i64>,
+}
+
+impl Scene {
+    fn changed(&self, before: &Scene) -> Option<&'static str> {
+        if self == before {
+            None
+        } else if self.front != before.front || self.keys != before.keys {
+            Some("another app came to the front")
+        } else if self.window != before.window {
+            Some("another window or dialog came to the front")
+        } else if self.clipboard != before.clipboard {
+            Some("something else was copied")
+        } else {
+            Some("its target is gone or is another one")
+        }
+    }
+}
+
+/// What came of asking somebody elsewhere.
+enum Afar {
+    /// Nothing to ask, or a yes: for this button, if it presses a risky one.
+    Go(Option<UiTarget>),
+    Not(ActionResult),
+}
 
 /// Ends the whole run, as opposed to a failed action, which the model gets to see.
 #[derive(Debug, Clone, PartialEq)]
@@ -432,13 +489,19 @@ impl Executor {
             self.held_back = true;
             return Ok(ActionResult::error(&pa.id, MOVED));
         }
-        if let Some(app) = self.unasked_code(&pa.action)
+        let mut asked = None;
+        if self.confirmer.remote() {
+            match self.ask_from_afar(pa)? {
+                Afar::Go(button) => asked = button,
+                Afar::Not(res) => return Ok(res),
+            }
+        } else if let Some(app) = self.unasked_code(&pa.action)
             && let Some(not_done) = self.ask_for_scripts(pa, app)?
         {
             return Ok(not_done);
         }
         self.keep_track_of_code(&pa.action);
-        let mut res = self.execute_allowed(pa)?;
+        let mut res = self.execute_allowed(pa, asked)?;
         if res.ok
             && !self.scripts_told
             && let Some(note) = self.script_app_in_front().and_then(|a| a.note)
@@ -607,10 +670,165 @@ impl Executor {
         }))
     }
 
-    /// The rest of [`Executor::execute`], once scripts are settled.
-    fn execute_allowed(&mut self, pa: &PlannedAction) -> Result<ActionResult, Abort> {
+    /// Asks somebody who does not see this screen, once for all that this action needs a yes for.
+    /// They answer after minutes, and meanwhile nobody looked: the yes holds only if the apps, the
+    /// window, the target and the picture are those they were asked about. Unlike with a dialog
+    /// here there is no hand to wait for and no focus to give back, so any move is a takeover, and
+    /// no yes is kept for later.
+    fn ask_from_afar(&mut self, pa: &PlannedAction) -> Result<Afar, Abort> {
+        let a = &pa.action;
+        let not = |why: String| Ok(Afar::Not(ActionResult::error(&pa.id, why)));
+        if self.opts.confirm == ConfirmMode::None {
+            return Ok(Afar::Go(None));
+        }
+        let script = self.puts_code_in(a);
+        let button = self.risky_button(a);
+        if script.is_none() && !self.needs_confirmation(a, button.as_ref()) {
+            return Ok(Afar::Go(None));
+        }
+        let Some(picture) = self.screen.at_rest(self.opts.rest) else {
+            return not(RESTLESS.into());
+        };
+        let scene = self.scene(a);
+        let question = Question::new(a, &self.about(a, &scene, script));
+        let (allowed, took) = self.asking(|c| c.ask(&Notice::raw(question.text)));
+        if self.stopped() {
+            return Err(Abort::Stopped);
+        }
+        if !allowed {
+            return Err(Abort::Denied(question.action));
+        }
+        if self.platform.locked() {
+            return not(LOCKED.into());
+        }
+        self.check_takeover()?;
+        if let Err(blocked) = self.guard_host(a) {
+            return not(blocked);
+        }
+        let changed = self.scene(a).changed(&scene);
+        // Last, since what follows it is the action.
+        let changed = changed.or_else(|| match self.screen.rest() {
+            Some(now) => now.changed(&picture),
+            None => Some("the screen can no longer be seen"),
+        });
+        if let Some(what) = changed {
+            return not(format!(
+                "Not done: the user allowed this ({}) after {} min, from elsewhere, but since they \
+                 were asked {what}. Take a new look and, if this is still right, do it again: \
+                 they are asked about what is there now.",
+                question.action,
+                took.as_secs().div_ceil(60)
+            ));
+        }
+        match self.stopped() {
+            true => Err(Abort::Stopped),
+            false => Ok(Afar::Go(scene.risky)),
+        }
+    }
+
+    fn scene(&self, a: &Action) -> Scene {
+        let point = match a {
+            Action::Click { at, .. } | Action::Scroll { at, .. } => match at {
+                Some(p) => Some(self.screen.to_logical(*p)),
+                None => self.platform.mouse_position().ok(),
+            },
+            Action::Drag { from: p, .. } | Action::MouseMove { to: p } => {
+                Some(self.screen.to_logical(*p))
+            }
+            _ => None,
+        };
+        let keys = self.keys_owner();
+        let risky = self.risky_button(a);
+        let control = match a {
+            Action::Press { element } | Action::SetValue { element, .. } => {
+                self.platform.ui_target(*element)
+            }
+            Action::Click { .. } => point.and_then(|(x, y)| self.platform.button_at(x, y)),
+            _ => None,
+        };
+        let named = risky.as_ref().or(control.as_ref());
+        let app = named
+            .and_then(|t| t.app.clone())
+            .or_else(|| point.and_then(|(x, y)| self.platform.app_at(x, y)))
+            .or_else(|| keys.clone());
+        Scene {
+            front: self.platform.front_app(),
+            window: self.platform.window_signature(),
+            app,
+            password: self.platform.password_field(),
+            clipboard: self.platform.clipboard_change_count(),
+            keys,
+            risky,
+            control,
+        }
+    }
+
+    fn about(&self, a: &Action, scene: &Scene, script: Option<&'static ScriptApp>) -> About {
+        let name = |p: &String| self.os().apps.name(p).to_string();
+        let control = scene.risky.as_ref().or(scene.control.as_ref());
+        About {
+            app: scene.app.as_ref().map(name),
+            front: scene
+                .front
+                .as_ref()
+                .filter(|f| Some(*f) != scene.app.as_ref())
+                .map(name),
+            window: scene.window.as_ref().map(|w| w.title.clone()),
+            control: control.map(|t| (t.role.clone(), t.label.clone())),
+            risky: scene.risky.is_some(),
+            dialog: control.and_then(|t| t.question.clone()),
+            readable: match a {
+                Action::SetValue { .. } => control.is_some_and(|t| t.role != PASSWORD_FIELD),
+                _ => scene.password == Some(false),
+            },
+            script: script.map(|app| (app.name, self.code_of(a))),
+        }
+    }
+
+    /// The code an action puts in, when it is in the action or on the clipboard.
+    fn code_of(&self, a: &Action) -> Option<String> {
+        let with_the_rest = |text: &str| match is_code(text) {
+            true => text.to_string(),
+            false => format!("{}{text}", self.typed_there),
+        };
+        let code = match a {
+            Action::Type { text } => with_the_rest(text),
+            Action::SetValue { text, .. } => text.clone(),
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                let keys = as_typed(&parse_combo(combo).ok()?);
+                match typed_by(&keys) {
+                    Some(k) => with_the_rest(k),
+                    None if pastes(&keys) => self.platform.clipboard_text().ok()?,
+                    None => return None,
+                }
+            }
+            Action::Click {
+                button: Button::Middle,
+                ..
+            } => self.platform.middle_click_pastes()?,
+            _ => return None,
+        };
+        is_code(&code).then_some(code)
+    }
+
+    /// The rest of [`Executor::execute`], once scripts are settled. `asked`: the risky button
+    /// that somebody elsewhere allowed.
+    fn execute_allowed(
+        &mut self,
+        pa: &PlannedAction,
+        asked: Option<UiTarget>,
+    ) -> Result<ActionResult, Abort> {
         let button = self.risky_button(&pa.action);
-        if self.needs_confirmation(&pa.action, button.as_ref()) {
+        if self.confirmer.remote() {
+            let allowed = |b| asked.as_ref().is_some_and(|a| same_button(a, b));
+            if button.as_ref().is_some_and(|b| !allowed(b)) {
+                return Ok(ActionResult::error(
+                    &pa.id,
+                    "Not done: a button that needs the user's yes came up just now. Take a new \
+                     look and, if this is still right, do it again.",
+                ));
+            }
+        } else if self.needs_confirmation(&pa.action, button.as_ref()) {
             let what = match &button {
                 Some(b) => describe_press(self.os(), &pa.action, b),
                 None => pa.action.describe(),
@@ -720,6 +938,10 @@ impl Executor {
     fn after_answer(&mut self, before: Option<String>) {
         if let Ok(pos) = self.platform.mouse_position() {
             self.expected = pos;
+        }
+        // They did not touch this computer to answer.
+        if self.confirmer.remote() {
+            return;
         }
         self.grace_until = Some(Instant::now() + ANSWER_GRACE);
         if let Some(app) = before
@@ -1791,6 +2013,9 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// The longest part of a dialog's text shown when asking about its Yes.
 const QUESTION_MAX: usize = 200;
+
+/// The role of a password field, as every platform names it in the controls list.
+const PASSWORD_FIELD: &str = "password field";
 
 /// The same button before and after a question. Not by position: a window may have moved.
 fn same_button(a: &UiTarget, b: &UiTarget) -> bool {
