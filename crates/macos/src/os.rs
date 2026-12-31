@@ -77,6 +77,14 @@ a click. Typing a whole date into one part does not work.",
         ],
         mydive: "mydive.app",
         calculator: "calculator.app",
+        // Apple's music apps share their key commands. Final Cut and Photoshop have such letters too,
+        // but in an app that does not name its text fields nothing could be typed any more.
+        letter_commands: &[
+            "logic pro.app",
+            "logic pro x.app",
+            "mainstage.app",
+            "garageband.app",
+        ],
         scripts: &[ScriptApp {
             name: "Blender",
             starts: "blender",

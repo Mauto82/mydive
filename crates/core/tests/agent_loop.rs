@@ -12,7 +12,7 @@ use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::os::{Apps, Settings, Shortcuts};
-use mydive_core::platform::{Display, Platform, UiTarget, WindowSig};
+use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Progress, Provider, State, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
@@ -65,6 +65,8 @@ struct Fake {
     hidden_extension: Option<&'static str>,
     /// The file being renamed and the others in its folder.
     renaming: Option<(&'static str, &'static [&'static str])>,
+    /// What has the keys, one answer per text typed so far; the last one stays. Text when empty.
+    typing: Vec<TypingTarget>,
     /// The text on the clipboard, and how many times something was copied.
     clipboard: Mutex<(Option<&'static str>, i64)>,
     /// Another system than macOS.
@@ -143,6 +145,15 @@ impl Platform for Fake {
     fn drag(&self, from: (f64, f64), to: (f64, f64), _: &[String]) -> Result<()> {
         self.log(format!("drag {from:?} {to:?}"));
         Ok(())
+    }
+    fn typing_target(&self) -> TypingTarget {
+        let typed = self
+            .calls()
+            .iter()
+            .filter(|c| *c == "key enter" || c.starts_with("type "))
+            .count();
+        let last = self.typing.last().copied().unwrap_or(TypingTarget::Text);
+        self.typing.get(typed).copied().unwrap_or(last)
     }
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         self.renaming.map(|(name, _)| (name.into(), (0, 0)))
@@ -2304,6 +2315,7 @@ static PC: Os = Os {
         terminals: &["cmd.exe"],
         mydive: "mydive.exe",
         calculator: "calc.exe",
+        letter_commands: &[],
         scripts: &[],
     },
     settings: Settings {
@@ -2479,6 +2491,70 @@ fn a_name_meant_for_another_file_is_not_typed() {
     let r = act(&mut ex, set).unwrap();
     assert!(r.text.contains("Not typed"), "{}", r.text);
     assert!(f.calls().iter().all(|c| !c.contains("Iride")));
+}
+
+/// The front app and what has its keys, one answer per text typed so far.
+fn typing_in(app: &str, typing: &[TypingTarget]) -> (Arc<Fake>, Executor) {
+    let fake = Fake {
+        typing: typing.to_vec(),
+        ..Fake::default()
+    };
+    let (f, ex, _) = asking(fake, ConfirmMode::Risky, true);
+    *f.front.lock().unwrap() = Some(app.into());
+    (f, ex)
+}
+
+#[test]
+fn no_text_where_letters_are_commands() {
+    use TypingTarget::*;
+    const LOGIC: &str = "/Applications/Logic Pro.app";
+    let write =
+        |ex: &mut Executor, text: &str| act(ex, Action::Type { text: text.into() }).unwrap();
+    // No field open, or the app does not say: nothing is typed, however often it is sent.
+    for target in [Other, Unknown] {
+        let (f, mut ex) = typing_in(LOGIC, &[target]);
+        for text in ["Bass", "Bass", "1"] {
+            let r = write(&mut ex, text);
+            assert!(!r.ok && r.text.contains("commands"), "{r:?}");
+        }
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+    }
+    // A Return closes the field: the names after it would be commands.
+    let (f, mut ex) = typing_in(LOGIC, &[Text, Text, Unknown]);
+    let r = write(&mut ex, "Bass\nPiano\n");
+    assert!(!r.ok && r.text.contains("after 5 of 11"), "{r:?}");
+    assert_eq!(f.calls(), ["type Bass", "type \n"]);
+    // Return alone is a key like any other.
+    assert!(write(&mut ex, "\n").ok);
+}
+
+#[test]
+fn text_outside_a_field_is_held_back_once() {
+    use TypingTarget::*;
+    let write =
+        |ex: &mut Executor, text: &str| act(ex, Action::Type { text: text.into() }).unwrap();
+    let (f, mut ex) = typing_in("/System/Applications/Photos.app", &[Other]);
+    let r = write(&mut ex, "beach");
+    assert!(!r.ok && r.text.contains("same action again"), "{r:?}");
+    // A click in between: it may have missed the field again.
+    let click = Action::Click {
+        at: Some(Point { x: 10, y: 10 }),
+        button: Button::Left,
+        count: 1,
+        hold: None,
+    };
+    act(&mut ex, click).unwrap();
+    assert!(!write(&mut ex, "beach").ok);
+    assert!(write(&mut ex, "beach").ok);
+    assert_eq!(
+        f.calls().iter().filter(|c| c.starts_with("type")).count(),
+        1
+    );
+    // Calculator has no field, and digits are no commands; Blender does not say.
+    let (_, mut ex) = typing_in("/System/Applications/Calculator.app", &[Other]);
+    assert!(write(&mut ex, "12*12=").ok);
+    let (_, mut ex) = typing_in(BLENDER, &[Unknown]);
+    assert!(write(&mut ex, "Cube").ok);
 }
 
 const BLENDER: &str = "/Applications/Blender 5.3.app";

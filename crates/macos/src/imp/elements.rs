@@ -11,7 +11,7 @@ use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_foundation::url::{CFURL, CFURLRef};
-use mydive_core::platform::{UiTarget, WindowSig};
+use mydive_core::platform::{TypingTarget, UiTarget, WindowSig};
 
 use super::apps::{app_path_of_pid, frontmost_application};
 use super::ax;
@@ -285,6 +285,19 @@ pub fn window_signature() -> Option<WindowSig> {
         .filter(|c| role(c.as_CFTypeRef()).as_deref() == Some("AXSheet"))
         .count() as u32;
     Some(WindowSig { pid, title, sheets })
+}
+
+/// By the role of the focused element: Finder's list has a text selection too, with no field open.
+pub fn typing_target() -> TypingTarget {
+    let focused = system_wide(0.3).and_then(|sys| attr(sys.as_CFTypeRef(), "AXFocusedUIElement"));
+    match focused.and_then(|el| role(el.as_CFTypeRef())).as_deref() {
+        Some("AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField") => TypingTarget::Text,
+        // The whole window, or a page that may take the keys itself.
+        None | Some("AXWindow" | "AXSheet" | "AXApplication" | "AXWebArea" | "AXUnknown") => {
+            TypingTarget::Unknown
+        }
+        Some(_) => TypingTarget::Other,
+    }
 }
 
 pub fn focused_text() -> Option<(String, (usize, usize))> {

@@ -115,6 +115,9 @@ pub struct Apps {
     pub mydive: &'static str,
     /// Its Delete and Cancella keys clear a digit: nothing to lose, and one question per key press.
     pub calculator: &'static str,
+    /// Apps where a letter outside a text field is a command (in Logic Pro R records): text goes
+    /// into them only while the system says a text field has the keys.
+    pub letter_commands: &'static [&'static str],
     /// Apps that run code from inside: code goes into them only after the user's yes.
     pub scripts: &'static [ScriptApp],
 }
@@ -177,6 +180,7 @@ pub(crate) static TEST_OS: Os = Os {
         terminals: &["cmd.exe"],
         mydive: "mydive.exe",
         calculator: "calc.exe",
+        letter_commands: &["studio.xyz"],
         scripts: &[],
     },
     settings: Settings {
