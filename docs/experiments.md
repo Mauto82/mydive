@@ -2982,8 +2982,8 @@ stays outside, or has another user, whose files and environment that user could 
 there.
 
 **What a red team found.** Another agent read the code to break its promises. It found no way to act without a yes,
-nor twice with one, but thirteen ways in which the yes was for something else than the person had read, or in
-which their phone would not stop. The worst, all fixed with a test each:
+but thirteen ways in which the yes was for something else than the person had read, or in which their phone
+would not stop. The worst, all fixed with a test each:
 
 - With two windows of an app side by side, the question named the one in front and the button was in the other.
 - A menu item was asked about in the model's words. The menu may call it "Delete all…".
