@@ -1,0 +1,9 @@
+purpose: "Linux as the core sees it (LINUX): shortcuts, programs to keep out of and the prompt's lines"
+
+tensions:
+  - "The words are a first draft, not measured: on the Mac each line came from a failure (docs/experiments.md)"
+  - "Launchers that take a command line (rofi, krunner, xfce4-appfinder) count as terminals, like Spotlight on the Mac: what is typed there runs"
+  - "No settings panes: each desktop has a settings app of its own, or none, so open_settings answers that myDive knows none, and mydive run does not offer it"
+  - "Delete alone is not in the risky keys: every text field uses it. In a file manager, with an item focused, it asks as a button would (key_button in imp/elements.rs); shift+delete asks anywhere"
+  - "AT-SPI does not say which command a menu item runs, so risky_commands is empty: a menu item asks by its label or its shortcut only"
+  - "Blender has no note and no paste_script here, as on Windows: it asks before code goes in, but a script typed key by key gets Blender's own indents on top and does not run"

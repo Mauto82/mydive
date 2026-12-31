@@ -16,7 +16,7 @@ use crate::names::meant_for;
 use crate::notice::{self, Notice};
 use crate::os::Os;
 use crate::platform::{
-    Platform, TypingTarget, UiTarget, WindowSig, bundle_name, without_extension,
+    Platform, TypingTarget, UNREADABLE, UiTarget, WindowSig, bundle_name, without_extension,
 };
 use crate::screen::Screen;
 use crate::scripts::{
@@ -482,7 +482,10 @@ impl Executor {
                     || has(&keys, "enter") && around();
                 code.then_some(app)
             }
-            Action::Click { at, .. } => self.script_app_at(*at).filter(|_| around()),
+            Action::Click { at, button, .. } => self.script_app_at(*at).filter(|_| {
+                let pastes = || self.platform.middle_click_pastes();
+                around() || *button == Button::Middle && pastes().is_some_and(|t| is_code(&t))
+            }),
             Action::Drag { from, to } => self
                 .script_app_at(Some(*from))
                 .or_else(|| self.script_app_at(Some(*to)))
@@ -852,7 +855,7 @@ impl Executor {
                     return Ok(ActionResult::error(
                         id,
                         format!(
-                            "Stopped after {typed} of {total} characters: Return would now press \
+                            "Stopped after {typed} of {total} characters: the next key would press \
                              {:?}. Take a screenshot, and press it on its own if the task needs it.",
                             b.label
                         ),
@@ -880,6 +883,10 @@ impl Executor {
             }
             if piece == "\n" {
                 allowed = None;
+            }
+            if piece.ends_with('\t') {
+                // The app has to move the focus before it can say where the next key goes.
+                std::thread::sleep(FOCUS_SETTLE);
             }
             typed += piece.chars().count();
         }
@@ -994,7 +1001,16 @@ impl Executor {
         let protected = |p: &str| self.is_terminal(Some(p)) || self.hosts.contains(&bundle_name(p));
         // An item that opens in a terminal (Terminal's Dock icon, a .command in Finder): a click
         // launches or selects it, and a file dropped on it opens there.
-        if let Some(app) = self.platform.opens_at(lx, ly).filter(|a| protected(a)) {
+        let opens = self.platform.opens_at(lx, ly);
+        if opens.as_deref() == Some(UNREADABLE) && !self.opts.allow_terminal {
+            return Err(
+                "Blocked: this file manager does not say which file is at that point, and it may \
+                 be a program. Switch it to its list view first (in its View menu), then take a \
+                 screenshot."
+                    .into(),
+            );
+        }
+        if let Some(app) = opens.filter(|a| protected(a)) {
             return Err(format!(
                 "Blocked: the item at that point opens in {}, the app running myDive or a terminal. \
                  Leave it alone and do the task with other apps.",
@@ -1053,7 +1069,7 @@ impl Executor {
         {
             Some(app) => Err(format!(
                 "Blocked: the selection holds an item that opens in {}, a terminal. Click an empty \
-                 spot or another item first, then take a screenshot.",
+                 spot or another item, or press an arrow key, then take a screenshot.",
                 bundle_name(&app)
             )),
             None => Ok(()),
@@ -1096,16 +1112,22 @@ impl Executor {
                 .platform
                 .key_button(&as_typed(&parse_combo(combo).ok()?)),
             Action::Type { text } if text.contains('\n') => self.platform.default_button(),
-            // The first character: what the others would meet is not there yet.
+            // The first character, and a space wherever it is: the others do nothing on a focused
+            // button. What they would meet after a tab is not there yet (type_pieces).
             Action::Type { text } => {
-                let key = match text.chars().next()? {
-                    ' ' => "space".to_string(),
-                    c => c.to_lowercase().to_string(),
-                };
-                self.platform.key_button(&[key])
+                let first = text.chars().next()?.to_lowercase().to_string();
+                let first = (first != " ").then_some(first);
+                let space = text.contains(' ').then(|| "space".to_string());
+                let mut keys = first.into_iter().chain(space);
+                return keys
+                    .find_map(|k| self.platform.key_button(&[k]).filter(|b| self.is_risky(b)));
             }
             _ => None,
-        }?;
+        };
+        button.filter(|b| self.is_risky(b))
+    }
+
+    fn is_risky(&self, button: &UiTarget) -> bool {
         let calculator = button
             .app
             .as_deref()
@@ -1115,7 +1137,7 @@ impl Executor {
                 .question
                 .as_deref()
                 .is_some_and(|q| ui::risky_answer(&button.label, q));
-        (!calculator && risky).then_some(button)
+        !calculator && risky
     }
 
     /// Whether to ask the user first. `button` is the risky button the action would press.
@@ -1148,11 +1170,11 @@ impl Executor {
     }
 
     /// A menu item that quits, closes, deletes or moves to the Trash, told by the command behind
-    /// it (the same in every language), by its shortcut, or by its title (Message > Send). An item that cannot be resolved is not
-    /// asked about: choosing it fails anyway.
+    /// it (the same in every language), by its shortcut, or by its title (Message > Send). One that
+    /// cannot be found is judged by the title asked for: it may be there a moment later.
     fn risky_menu(&self, path: &[String]) -> bool {
         let Ok(item) = self.platform.ui_menu_item(path) else {
-            return false;
+            return path.last().is_some_and(|t| ui::risky_label(t));
         };
         item.command
             .as_deref()
@@ -1257,6 +1279,7 @@ impl Executor {
                 // Terminal" launches Terminal, so every .app in it is checked. A path with no
                 // .app in it is a file or a URL, which `open` would hand to its default app.
                 let ext = self.os().apps.extension;
+                let meant = self.platform.app_path(app);
                 if app.contains(std::path::is_separator) {
                     let bundles: Vec<&str> = app
                         .split(std::path::is_separator)
@@ -1268,7 +1291,10 @@ impl Executor {
                              not a file or a URL. Open files from the app's own Open panel."
                         ));
                     }
-                    return if bundles.iter().any(|b| self.is_terminal(Some(b))) {
+                    // And by what it is, where a file with any name can start a terminal (Linux).
+                    return if bundles.iter().any(|b| self.is_terminal(Some(b)))
+                        || self.is_terminal(meant.as_deref())
+                    {
                         Err(TERMINAL_BLOCKED.into())
                     } else {
                         Ok(())
@@ -1281,7 +1307,6 @@ impl Executor {
                 } else {
                     format!("{app}{ext}")
                 };
-                let meant = self.platform.app_path(app);
                 return if self.is_terminal(Some(&named)) || self.is_terminal(meant.as_deref()) {
                     Err(TERMINAL_BLOCKED.into())
                 } else {
@@ -1668,6 +1693,12 @@ impl Executor {
     fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
         let pane = pane.trim().to_lowercase().replace([' ', '-'], "_");
         let settings = &self.os().settings;
+        if settings.panes.is_empty() {
+            bail!(
+                "myDive knows no settings panes on {}: open the desktop's settings app with open_app",
+                self.os().name
+            );
+        }
         if !settings.panes.contains(&pane.as_str()) {
             bail!(
                 "unknown settings pane {pane:?}; open_settings takes one of: {}",
@@ -1784,12 +1815,17 @@ fn describe_press(os: &Os, a: &Action, b: &UiTarget) -> String {
     }
 }
 
+/// How long an app takes to move the focus after a tab.
+const FOCUS_SETTLE: Duration = Duration::from_millis(100);
+
 /// Text split for typing: every newline is a piece of its own, the rest in pieces of at most
 /// `TYPE_CHUNK` characters.
 fn type_pieces(text: &str) -> Vec<String> {
     let mut pieces = Vec::new();
     let mut cur = String::new();
-    for c in text.chars() {
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
         if c == '\n' {
             if !cur.is_empty() {
                 pieces.push(std::mem::take(&mut cur));
@@ -1798,7 +1834,11 @@ fn type_pieces(text: &str) -> Vec<String> {
             continue;
         }
         cur.push(c);
-        if cur.chars().count() >= TYPE_CHUNK {
+        // A tab can leave the keys on a button, which a space presses: what follows is checked as a
+        // text of its own. Not for a table without spaces, where each check would cost time.
+        let next = rest.split(['\t', '\n']).next().unwrap_or("");
+        let checked = c == '\t' && next.contains(' ');
+        if checked || cur.chars().count() >= TYPE_CHUNK {
             pieces.push(std::mem::take(&mut cur));
         }
     }
@@ -1811,6 +1851,13 @@ fn type_pieces(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod scroll_tests {
     use super::*;
+
+    #[test]
+    fn a_tab_ends_a_piece_when_a_space_follows() {
+        assert_eq!(type_pieces("a b\tc d\n"), ["a b\t", "c d", "\n"]);
+        assert_eq!(type_pieces("a\t \tb\tc"), ["a\t", " \tb\tc"]);
+        assert_eq!(type_pieces("1\t2\n3\t4"), ["1\t2", "\n", "3\t4"]);
+    }
 
     #[test]
     fn a_scroll_says_where_it_ended() {

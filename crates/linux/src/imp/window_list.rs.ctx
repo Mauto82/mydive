@@ -1,0 +1,6 @@
+purpose: "The windows on the desktop, top to bottom, and the program each belongs to"
+
+tensions:
+  - "The window manager's own lists (EWMH) say which windows are apps' and which one is active; the server says which is on top at a point, with menus and tooltips the window manager does not look after. Without an EWMH window manager no app is in front and the executor refuses to type"
+  - "A window's process is asked to the server (XRes) before the window: _NET_WM_PID is what the program says of itself, and in a sandbox a number of another space"
+  - "What takes no clicks is not at a point: overlays with an empty input shape are looked through"

@@ -12,7 +12,7 @@ use mydive_core::executor::{
     Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::os::{Apps, Settings, Shortcuts};
-use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
+use mydive_core::platform::{Display, Platform, TypingTarget, UNREADABLE, UiTarget, WindowSig};
 use mydive_core::provider::{Decision, Progress, Provider, State, Stop, Usage};
 use mydive_core::screen::DisplayMode;
 use mydive_core::ui::{Control, Elsewhere, MenuItem, OtherWindow, UiView};
@@ -69,6 +69,8 @@ struct Fake {
     typing: Vec<TypingTarget>,
     /// The text on the clipboard, and how many times something was copied.
     clipboard: Mutex<(Option<&'static str>, i64)>,
+    /// What a click with the middle button pastes.
+    selected: Option<&'static str>,
     /// Another system than macOS.
     os: Option<&'static Os>,
     /// How many more times the screen is found locked, from the first call that runs on.
@@ -261,13 +263,20 @@ impl Platform for Fake {
         let (text, _) = *self.clipboard.lock().unwrap();
         text.map(String::from).ok_or(vec![])
     }
+    fn middle_click_pastes(&self) -> Option<String> {
+        self.selected.map(String::from)
+    }
     fn paste_script(&self, text: &str) -> Result<bool> {
         self.log(format!("paste {text}"));
         Ok(true)
     }
     fn opens_at(&self, x: f64, _: f64) -> Option<String> {
-        // A Finder row of a .command, at x 900.
-        (x == 900.0).then(|| "/System/Applications/Utilities/Terminal.app".into())
+        // A Finder row of a .command, at x 900; a file whose name is not told, at x 905.
+        match x {
+            900.0 => Some("/System/Applications/Utilities/Terminal.app".into()),
+            905.0 => Some(UNREADABLE.into()),
+            _ => None,
+        }
     }
     fn button_at(&self, _: f64, _: f64) -> Option<UiTarget> {
         self.button.lock().unwrap().map(textedit_button)
@@ -315,7 +324,7 @@ impl Platform for Fake {
     }
     fn scroll_position(&self, _: f64, _: f64, horizontal: bool) -> Option<f64> {
         let (at, max) = (*self.list.lock().unwrap())?;
-        (self.list_bar && !horizontal).then(|| at as f64 / max as f64)
+        (self.list_bar && !horizontal).then_some(at as f64 / max as f64)
     }
     fn ui_target(&self, id: u32) -> Option<UiTarget> {
         let (_, app, label, center) = self.controls.iter().find(|c| c.0 == id)?;
@@ -1855,6 +1864,18 @@ fn every_screenshot_lists_the_controls_and_the_model_acts_on_them_by_number() {
 }
 
 #[test]
+fn a_file_the_file_manager_does_not_name_is_not_clicked() {
+    let (fake, mut ex, _) = setup(Fake::default(), ConfirmMode::None, false);
+    let clicked = ex.execute(&PlannedAction {
+        id: "a".into(),
+        action: click_at(724, 400),
+    });
+    let said = clicked.unwrap();
+    assert!(!said.ok && said.text.contains("list view"), "{}", said.text);
+    assert!(!fake.calls().iter().any(|c| c.starts_with("click")));
+}
+
+#[test]
 fn controls_of_the_host_a_terminal_or_a_terminal_launcher_are_blocked() {
     let fake = Fake {
         controls: vec![
@@ -2391,6 +2412,7 @@ fn a_yes_to_a_deleting_question_needs_a_yes_by_key_and_by_letter() {
         ("space", key_action("space")),
         ("y", key_action("y")),
         ("y", Action::Type { text: "yes".into() }),
+        ("space", Action::Type { text: "a b".into() }),
     ] {
         let fake = Fake {
             key_button: Some((key, yes.clone())),
@@ -2664,6 +2686,33 @@ fn code_elsewhere_and_the_users_own_clipboard_ask_nothing() {
     *f.active.lock().unwrap() = Some(BLENDER.into());
     assert!(act(&mut ex, left_click()).unwrap().ok);
     assert!(asked.what.lock().unwrap().is_empty() && asked2.what.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_middle_click_pastes_what_is_selected() {
+    let click = |button| Action::Click {
+        button,
+        count: 1,
+        at: Some(Point::new(100, 100)),
+        hold: None,
+    };
+    for (selected, button, asks) in [
+        (Some("import os"), Button::Middle, true),
+        (Some("import os"), Button::Left, false),
+        (Some("Orange cat"), Button::Middle, false),
+        (None, Button::Middle, false),
+    ] {
+        let fake = Fake {
+            selected,
+            ..Fake::default()
+        };
+        let (f, mut ex, asked) = asking(fake, ConfirmMode::Risky, false);
+        *f.front.lock().unwrap() = Some(BLENDER.into());
+        *f.active.lock().unwrap() = Some(BLENDER.into());
+        let done = act(&mut ex, click(button)).is_ok();
+        assert_eq!(done, !asks, "{selected:?} {button:?}");
+        assert_eq!(asked.what.lock().unwrap().len(), usize::from(asks));
+    }
 }
 
 #[test]

@@ -2295,7 +2295,7 @@ each system):
   | **Own keys, 15 ms, Shift held as long (now)** | 0 of 74 (2 of 24 while a terminal window was stealing the keys) | 0 |
 
   It costs 1.8 s for 107 characters instead of 0.6. One "@" was still lost in about 8,000
-  characters.
+  characters. A second loss, on the ARM runner: "a ote from the orb" (2026-12-29, the app's test).
 - An app opened with the Start menu open stayed behind it, on Windows Server too.
 - In the new Notepad the items of an open menu were not listed, and alt+n chose "Don't save"
   without a question. Both fixed: 7 ways of choosing it, 7 questions.
@@ -2586,6 +2586,126 @@ the guards that look out for Return see it. The prompts are unchanged.
   number went into a Safari number field; Blender moved by -0.3 on both.
 - One try each. On Windows text is typed with the characters' own keys already, so only the names of
   the keypad are new there; CI compiles them, nobody pressed them.
+
+## 75. The command line on a Linux desktop, X11 (2026-12-28)
+
+**Question.** Can an agent on a Linux machine we control use what has no API, web pages above all, with
+the same rules as on the Mac?
+
+**What was built.** `crates/linux`, about 7,600 lines with its tests: the screen, the mouse, the
+keyboard, windows and apps through X11; controls and menus through AT-SPI, the accessibility bus.
+`mydive mcp`, `run` and `doctor` work with it. X11 alone, on purpose: on Wayland no program may see the
+whole screen or press keys in another one, and on a virtual machine the session is ours to choose. A
+Wayland session is refused with a message.
+
+**Where.** A container (`spike/linux`): Debian 13, a virtual X display of 1280x800, Openbox, Mousepad,
+Thunar, Chromium 156, Firefox ESR 153, GNOME Text Editor (GTK 4) and FeatherPad (Qt 6), on an Apple
+silicon Mac under OrbStack. No real screen, no graphics card, no desktop such as GNOME or KDE.
+
+**The hands and the eyes:**
+
+| Check | Result |
+|---|---|
+| Accents, €, ＠ # { }, Cyrillic, Japanese, an emoji, typed in an editor and copied back | identical with the us, it, us+it and de layouts, and with caps lock on |
+| The fifteen keys of the numeric keypad by name (section 74), and its Enter | each types its sign, with Num Lock on and off |
+| A long text (3,648 characters, 4 times 912) | no character wrong, 6.7 ms each; 8.3 to 9.1 ms with many signs |
+| Stop pressed after 1.0 s of a long text | stopped at 1.16 to 1.30 s |
+| App in front after `open_app` | Mousepad 0.9 to 1.0 s, Chromium 1.1 to 2.3 s, Firefox 1.5 to 3.1 s |
+| Capture, resize and PNG or JPEG (`mydive doctor`, release build) | median 7 to 8 ms, 12 to 15 ms |
+
+**Controls**, median of 9 `controls` calls over MCP from the Mac, release build:
+
+| App | Controls | Time |
+|---|---|---|
+| Mousepad (GTK 3) | 1 | 7 ms |
+| FeatherPad (Qt 6) | 19 | 17 ms |
+| Firefox | 19 | 22 ms |
+| GNOME Text Editor (GTK 4) | 8 | 22 ms |
+| Thunar (GTK 3) | 10 | 28 ms |
+| Chromium | 21 | 35 ms |
+
+**What each browser needs to show its pages:**
+
+| | What makes the page readable |
+|---|---|
+| Firefox | `org.a11y.Status.IsEnabled` on the session bus, also with Firefox already open, or `GNOME_ACCESSIBILITY=1` when it starts |
+| Chromium | the same **and** `--force-renderer-accessibility` when it starts. With one of the two alone it shows its own buttons: 4 elements, against 240 with both |
+
+myDive turns the first on by itself and `open_app` adds the switch.
+
+**A form over MCP, from the Mac** (`linux-desktop.sh mcp`): open the browser, read the controls, fill a
+name, an email, a list, a radio button, a number, a checkbox and a text area by number, press the
+button. The server received every value: 11.0, 11.6 and 12.0 s in Chromium, 12.3 s in Firefox.
+
+**Tasks with a model.** glm-5.4 through Ollama cloud, `mydive run`, a new container for each, the result
+checked in the files and in what the server received, not on the screen:
+
+| Task | Succeeded | Steps | Seconds |
+|---|---|---|---|
+| Two lines in Mousepad, saved with a name | 3/3 | 5 to 7 | 9, 11, 13 |
+| Sign-up form in Chromium: 7 values, sent | 3/3 | 7 to 10 | 15, 18, 20 |
+| The same in Firefox | 3/3 | 6 to 11 | 16, 22, 25 |
+| A new folder and a file moved into it, Thunar with its icons | 3/3 | 13 to 14 | 30, 31, 35 |
+| The same, Thunar set to its list | 3/3 | 9 to 10 | 18, 18, 24 |
+
+The icons cost four steps and 12 seconds: Thunar does not say which file is under a click there, the
+click is refused, and the model has to find the list view first. The list as the default is one setting
+(README).
+
+Easy tasks, chosen by us and never compared with other systems: they say that it works, not how often.
+The held-out suite has not been run on Linux.
+
+**What only a real desktop showed:**
+
+- **A field can show a value that its page never heard.** A number set through the bus in Chromium, a
+  choice in Firefox: the field changed, no event was sent, and a page that computes a total kept the old
+  one. Numbers are now typed and choices pressed in the open list, and the test reads what the page's
+  events said.
+- **A GTK 3 app goes deaf** when a button that opens a dialog is pressed through the bus: until the
+  dialog closes nothing in it can be read, so the question before Delete could not be asked. Those
+  buttons are clicked instead.
+- **A Qt 6 editor crashed**, with the text in it, when asked for all the properties of its window in one
+  call. They are asked one by one.
+- **GTK 4 puts everything at 0, 0.** Its places are now asked inside the window. A button's text there is
+  seven levels inside the button, and our limit of five meant that Discard was pressed without asking.
+- **Firefox says for a moment that a radio button cannot be pressed**, after a list above it closes.
+
+The last run: 24 of 24 desktop tests in the container on the Mac; GitHub's x86 machine passed the 23
+before the one on Blender.
+
+**What a red team pass found** (an agent that read the code and tried it in the container; all fixed
+and tested unless it says otherwise). Three were critical, all ways to start a program:
+
+- A `.desktop` file written with a text editor in the user's own folder could give the file manager's
+  windows another name, and the rules for a file manager no longer applied to them.
+- The address bar of the file manager refused the path of a program and not its name alone.
+- A file manager that did not say which file was selected was taken to have none. It is now taken to
+  have a program selected.
+
+Then: a program without an ending, or a launcher named after its app, was not told from a document (the
+list says its kind, now read); a value with a line break pressed Return; a tab and a space in a typed
+text pressed the button after the field, on every system; a page could turn Continue into Place order
+after the list was read; shift+space and alt+letter pressed buttons that space alone asked about; the
+desktops' run dialogs took commands.
+
+One more came from checking the rules of the Mac one by one: the question to the user could not be
+clicked or typed into, but a second client on the same desktop saw it in the picture and its OK in the
+list of controls. It is now kept out of both. The prompts and the reply schema of the Mac and of Windows
+are the same byte for byte as before this work (16,658 and 16,755 bytes).
+
+**Scripts in Blender** (section 77) ask on Linux as well, tried with an editor under Blender's name, not
+with Blender. One way in exists only on X11: a click with the middle button pastes the text selected
+last, in any window, without a copy. With code selected that click asks too. There is no paste in one go
+yet, so a script of several lines would not run.
+
+**What Linux cannot tell** (not refused, written in the README too): which app a panel's button starts;
+a terminal drawn by an app itself; the buttons of an app without accessibility or that has stopped
+answering; files that something else runs later (autostart, the shell's profile, Thunar's custom
+actions); the terminal's window when myDive starts inside tmux or from a service; lock screens with
+names we do not know.
+
+**Not measured:** a full desktop (GNOME, KDE, Xfce), a real virtual machine, other file
+managers, pages made mostly of a canvas, real company portals, hours of work.
 
 ## 76. Thirty files to rename: the wrong name, the long wait, the late Stop (2026-12-28)
 

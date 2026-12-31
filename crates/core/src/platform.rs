@@ -29,6 +29,9 @@ pub struct WindowSig {
     pub sheets: u32,
 }
 
+/// What [`Platform::opens_at`] gives for a file shown without telling its name: it may be a program.
+pub const UNREADABLE: &str = "/unreadable";
+
 pub trait Platform: Send + Sync {
     /// The system's shortcuts, apps, settings panes and words.
     fn os(&self) -> &'static Os;
@@ -182,6 +185,11 @@ pub trait Platform: Send + Sync {
     fn clipboard_change_count(&self) -> Option<i64>;
     /// Text on the clipboard, or `Err(kinds)` naming the non-text data it holds.
     fn clipboard_text(&self) -> std::result::Result<String, Vec<String>>;
+    /// What a click with the middle button pastes: on X11 the text selected last, in any window,
+    /// without a copy.
+    fn middle_click_pastes(&self) -> Option<String> {
+        None
+    }
 
     /// The front app's controls through the accessibility API, numbered from
     /// [`crate::ui::FIRST_ID`]; the numbers hold until the next call. `None` when the platform

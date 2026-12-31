@@ -3,6 +3,7 @@ purpose: "What the core must know of the system it drives, as data (Os): shortcu
 tensions:
   - "Data, not methods with rules in them: a platform crate says which keys quit and which apps are terminals, and the executor alone decides what to do with that. A second system then gets the same guards by filling in a list, and cannot forget one"
   - "Every field is required and there is no default: a new platform that left its terminals or its risky keys to a default would run with the Mac's, which on Windows guard nothing (cmd+q is no shortcut there)"
+  - "Settings with no panes means there is no open_settings on that system, not that the list is missing: the action is left out of the prompt and of the reply schema"
   - "Words are whole lines of the prompt, not single terms swapped into Mac sentences: the rules about shortcuts and date fields are different rules on another system. They are measured like any prompt change (project.ctx), and on the Mac they are the measured ones, unchanged to the byte"
   - "In a terminal the Mac's cmd shortcuts pass, but where the main key is ctrl only the app switch does: ctrl+m is Return in a terminal, ctrl+r runs the history"
   - "letter_commands is a hard rule: in an app that does not name its text fields to the system, typing becomes impossible. Taken on purpose for Apple's music apps, where a wrong letter records over a song, before their own fields could be checked (tried on a stand-in app, experiments section 79). Check an app before adding it"

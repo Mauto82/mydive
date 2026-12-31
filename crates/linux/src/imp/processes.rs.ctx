@@ -1,0 +1,5 @@
+purpose: "The program behind a process, and the programs myDive runs inside"
+
+tensions:
+  - "The session's own programs (the desktop, the panel, the file manager that started something) are left out of the chain: with them among the hosts nothing could be clicked"
+  - "What cannot be seen from the chain: a shell inside tmux or screen, whose parent is a server and not the terminal it shows in, a client that starts myDive through a daemon, and docker exec. The terminal is still out of reach as a terminal; another kind of client is not told, and could be clicked"

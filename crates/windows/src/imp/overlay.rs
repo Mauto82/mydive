@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{mouse, screen, window_list};
 use crate::orb::{Monitor, Way, holds};
-use crate::region::Rect;
+use mydive_core::region::Rect;
 
 /// What a display is drawn at when its scale is 100%.
 const DPI: f64 = 96.0;
