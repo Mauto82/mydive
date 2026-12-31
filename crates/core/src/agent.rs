@@ -267,6 +267,10 @@ pub fn run_task(
             End::Abort(Abort::Denied(what)) => {
                 (RunStatus::Denied, notice::DENIED.with(&[("what", &what)]))
             }
+            End::Abort(Abort::DeniedScripts(app)) => (
+                RunStatus::Denied,
+                notice::DENIED_SCRIPTS.with(&[("app", &app)]),
+            ),
             End::Abort(Abort::Stopped) => (RunStatus::Stopped, notice::STOPPED.plain()),
             End::Error(e) => (RunStatus::Error, Notice::of(&e)),
         };

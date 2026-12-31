@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-app"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "mydive-core",
@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-cli"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-core"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2765,7 +2765,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-linux"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -2778,7 +2778,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-macos"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -2796,7 +2796,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-mcp"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-store"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "keyring",
@@ -2826,7 +2826,7 @@ dependencies = [
 
 [[package]]
 name = "mydive-windows"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

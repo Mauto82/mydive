@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use mydive_core::agent::STILL_MAX;
 use mydive_core::executor::{Abort, TAKEOVER_PX};
-use mydive_core::notice::{DENIED, DESKTOP_BUSY};
+use mydive_core::notice::{DENIED, DENIED_SCRIPTS, DESKTOP_BUSY};
 use mydive_core::screen::{DisplayMode, ImageFormat};
 use mydive_core::{
     Action, Button, ConfirmMode, Confirmer, Direction, Event, Executor, ExecutorOptions, Notice,
@@ -262,6 +262,15 @@ fn error_result(text: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
+/// A no to one action pauses everything: the client's model must not look for another way (a menu
+/// item instead of the shortcut) without the user.
+fn refused(d: &mut Desktop, why: Notice, question: Notice) -> CallToolResult {
+    d.paused = Some(Pause::denied(&why, question));
+    error_result(format!(
+        "Refused: {why}. Do not try it another way; ask the user. Further actions wait for the user's permission."
+    ))
+}
+
 fn image_block(shot: &Shot) -> ContentBlock {
     ContentBlock::image(
         base64::engine::general_purpose::STANDARD.encode(shot.data.as_slice()),
@@ -292,11 +301,10 @@ impl Pause {
         }
     }
 
-    fn denied(what: &str) -> Self {
-        let why = DENIED.with(&[("what", &what)]);
+    fn denied(why: &Notice, question: Notice) -> Self {
         Pause {
             reason: format!("the user refused an action ({why})"),
-            question: notices::RESUME_DENIED.with(&[("what", &what)]),
+            question,
         }
     }
 }
@@ -856,15 +864,16 @@ impl MydiveServer {
                     "Stopped: {why}. Do not continue on this desktop; ask the user."
                 ))
             }
-            Abort::Denied(what) => {
-                // A no to one action pauses everything: the client's model must not look for
-                // another way (a menu item instead of the shortcut) without the user.
-                d.paused = Some(Pause::denied(&what));
-                let why = DENIED.with(&[("what", &what)]);
-                error_result(format!(
-                    "Refused: {why}. Do not try it another way; ask the user. Further actions wait for the user's permission."
-                ))
-            }
+            Abort::Denied(what) => refused(
+                d,
+                DENIED.with(&[("what", &what)]),
+                notices::RESUME_DENIED.with(&[("what", &what)]),
+            ),
+            Abort::DeniedScripts(app) => refused(
+                d,
+                DENIED_SCRIPTS.with(&[("app", &app)]),
+                notices::RESUME_DENIED_SCRIPTS.with(&[("app", &app)]),
+            ),
             Abort::Stopped if self.interrupted.swap(false, Ordering::SeqCst) => {
                 let keys = self.platform.os().words.stop_keys;
                 d.paused = Some(Pause::killed(keys));
