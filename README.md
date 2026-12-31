@@ -48,7 +48,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 **Safety rules.** myDive's own code enforces these, not the prompt:
 
 - **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
-- **No text where letters are commands.** In Logic Pro, MainStage and GarageBand it types only while macOS says a text field is open: outside one, R records and P opens the Piano Roll. In other apps it is told once when no field seems open.
+- **No text where letters are commands.** In Logic Pro, MainStage and GarageBand it types only while macOS says a text field is open: outside one, R records and P opens the Piano Roll. In other apps it is told once when no field seems open, on Linux too.
 - **Confirmation for risky actions.** It asks before quit, force quit or move to Trash, and before a button that deletes, sends or pays (by its name, in English and Italian).
 - **Scripts only with your yes.** In Blender myDive draws by writing and running Python scripts. A script can do whatever you can on the Mac, and myDive does not check what it does, so it asks first, once per task. It recognises code before it goes into Blender, but it cannot tell when a script that was already in the file you opened is run.
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.
@@ -199,6 +199,9 @@ than on a Mac. None of this is refused:
 - A terminal drawn by an app itself (in Electron editors) does not say it is one.
 - A click or a key is not asked about in an app without accessibility, or in one that has stopped
   answering.
+- Text is held back once when an app says that a button, a menu or a file has the keys. Nothing is said by
+  an app without accessibility, by Chromium's panels to open and save, or by what a page draws itself:
+  text goes in there unchecked. Digits alone are never held back.
 - Files that run later by themselves are ordinary files for a text editor: `~/.config/autostart`, the
   shell's profile, Thunar's custom actions. Make them read-only on a machine for an agent.
 - Which program started myDive is found from its parent processes. Inside `tmux`, or started by a

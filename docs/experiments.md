@@ -2886,6 +2886,57 @@ rule in turn:
   checked. If it does not, myDive will refuse to type there instead of running commands. A letter
   the model presses on purpose as a shortcut still goes through (once in these runs).
 
+## 81. A question answered by a space, on Linux (2026-12-31)
+
+**Question.** After a crash the editor Mousepad asks whether to restore the last text, with the keys on
+Yes. A script that typed without looking said yes with the first space of its line. The rule of section 79
+would hold that text, but on Linux nothing told it what has the keys. Can AT-SPI say it, without holding
+back text that has a place to go?
+
+**What Linux says has the keys** (Debian 13 in the container: 25 elements of a page in each of two
+browsers, and 53 states of the apps):
+
+| Where the keys are | What the app says | Answer |
+|---|---|---|
+| a field, a document: GTK 3, GTK 4, both browsers | editable | text |
+| the document of a Qt 6 editor | a part of the window | not known |
+| a button of a question or of a page, a link, a checkbox, a choice | its role | something else |
+| an open menu, GTK 3 and Qt | the item lit | something else |
+| the files of Thunar, as a list and as icons | a cell; a panel in the folder's pane | something else |
+| an address bar or a field of a page, with a suggestion lit | the suggestion, not the field | not known |
+| the files in GTK 3's panel to open one | a table | not known: it opens a field for what is typed |
+| a page, a drawing, a grid, an app inside a page | that | not known |
+| Chromium's panels to open and save | nothing: they are not on the bus | not known |
+| an app without accessibility (as Blender) | nothing | not known |
+
+Text is held only for "something else", once: sent again, it goes through, since a list finds what is typed.
+
+**Two traps, both met.** A lit suggestion has the focus for the app while the keys go on into the field.
+And with Chromium's Save panel in front, the page under it was taken for the panel: with the page's
+button in focus the name of the file was held back. The same mistake put the page's buttons in the list of
+controls while the panel covered them. A window no longer gets the element of another one.
+
+**Test.** Six new tests on the desktop, 30 in all, each pass.
+- The question stays and nothing is chosen; after No the same text is typed. Same for the question before
+  closing.
+- Typed as before: Mousepad, GNOME Text Editor and FeatherPad with their find bars and Save panels; in
+  Chromium and Firefox eight kinds of field, a canvas, an app and a grid inside the page, the address over
+  a suggestion, the find bar and the Save panel; in Thunar a new name, a new folder and the search.
+- Held once: a file selected in Thunar with no name open, an open menu, a button of a page.
+- A copy of an editor under Blender's name and without accessibility: typed.
+- With the platform silent, the test of the question and the one of the desktop's apps fail; without the
+  correction for Chromium's panel, the one of Chromium does.
+
+It costs 3 ms before a text in GTK 3, 5 to 9 in the browsers with a page of 800 buttons and links, 14 in Qt,
+30 to 57 in GTK 4 (medians of nine; the slowest single one 98).
+
+**Where it cannot act.** Chromium's panels, apps that say nothing to accessibility, whatever a page or an app
+draws by itself, and a list inside a page. Digits alone are never held, and a space among them presses a
+button too: "12 50" on a question still answers it. No app known on Linux runs commands with letters alone,
+so that list stays empty.
+
+**Not measured.** A model at work with the rule, LibreOffice, a GTK 4 list of files, GNOME, KDE and Xfce.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

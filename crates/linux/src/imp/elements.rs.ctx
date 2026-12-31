@@ -1,6 +1,7 @@
 purpose: "The element at a point and the focused one, and what they stand for: the button a click or a key would press, the text in a field, how far a list is scrolled"
 
 tensions:
+  - "typing_target says Other only where the app names something that takes no text: a button, an open menu, a file, a line. A line is Unknown in a page, in a sheet, in a list box and in GTK 3's panel to open a file: Firefox and Chromium say that the suggestion lit has the focus while the keys go on into the field, a sheet's cell is written into, and that panel opens a field by itself (experiments section 81). A refusal there would hold back text that has a place to go"
   - "In a dialog the buttons say Yes and No and the text says what they do, so the target carries the dialog's texts as its question (mydive-core ui::risky_answer)"
   - "The app is asked first what is at a point, then what is in that: GTK 3 stops at a row of tabs"
   - "From what is hit to the button around it there is no limit of levels: in GTK 4 a button's text is seven levels inside, and with a limit of five the question before Discard was never asked"

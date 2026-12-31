@@ -332,6 +332,13 @@ pub fn signature() -> Option<WindowSig> {
     })
 }
 
+/// The other windows of the same app, shown or not.
+pub fn beside(w: Window) -> Vec<Window> {
+    let pid = pid_of(w);
+    let same = |c: &Window| *c != w && pid.is_some() && pid_of(*c) == pid;
+    managed().into_iter().filter(same).collect()
+}
+
 /// A window and those of the same app over it, topmost first: an open menu, a list that dropped
 /// down, a dialog.
 pub fn with_popups(w: Window) -> Vec<Window> {
