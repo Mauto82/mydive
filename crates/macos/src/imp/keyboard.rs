@@ -178,9 +178,24 @@ pub fn mods_up(hold: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// With cmd held, "delete" is the key a Mac calls delete, backspace to everyone else: cmd+delete
+/// moves to the Trash and cmd+shift+delete empties it, while the forward delete does nothing there.
+/// Without cmd it stays the forward one, as with fn, which on a Mac's keyboard makes it that.
+fn as_a_mac_calls_them(keys: &[String]) -> Vec<String> {
+    let held = |name| keys.iter().any(|k| k == name);
+    let backwards = held("command") && !held("fn");
+    keys.iter()
+        .map(|k| match k.as_str() {
+            "delete" if backwards => "backspace".into(),
+            _ => k.clone(),
+        })
+        .collect()
+}
+
 /// Every modifier flag set on every event. Posting modifiers as separate key events and
 /// relying on the system to merge them lost the shift in shift+Down and typed cmd+v as v.
 pub fn combo(keys: &[String]) -> Result<()> {
+    let keys = as_a_mac_calls_them(keys);
     let mut mods: Vec<&String> = keys.iter().filter(|k| modifier(k).is_some()).collect();
     let mut mains: Vec<&String> = keys.iter().filter(|k| modifier(k).is_none()).collect();
     if mains.is_empty() {
@@ -214,6 +229,7 @@ pub fn combo(keys: &[String]) -> Result<()> {
 }
 
 pub fn hold(keys: &[String], secs: f64) -> Result<()> {
+    let keys = as_a_mac_calls_them(keys);
     let codes: Vec<(CGKeyCode, CGEventFlags)> = keys
         .iter()
         .map(|k| {
@@ -222,7 +238,7 @@ pub fn hold(keys: &[String], secs: f64) -> Result<()> {
                 .ok_or_else(|| anyhow!("unknown key: {k:?}"))
         })
         .collect::<Result<_>>()?;
-    let flags = hold_flags(keys);
+    let flags = hold_flags(&keys);
     for (code, f) in &codes {
         key_event(*code, true, flags | *f)?;
     }
@@ -315,6 +331,35 @@ mod tests {
             (key_code("backspace"), key_code("delete")),
             (Some(51), Some(117))
         );
+    }
+
+    #[test]
+    fn delete_with_cmd_is_the_key_a_mac_calls_delete() {
+        let sent = |combo: &str| {
+            let keys = mydive_core::keys::parse_combo(combo).unwrap();
+            let main = as_a_mac_calls_them(&keys).pop().unwrap();
+            (key_code(&main), key_flags(&main))
+        };
+        let (none, f) = (
+            CGEventFlags::CGEventFlagNull,
+            CGEventFlags::CGEventFlagSecondaryFn,
+        );
+        for combo in [
+            "cmd+delete",
+            "cmd+Del",
+            "cmd+shift+delete",
+            "cmd+option+delete",
+            "cmd+option+shift+delete",
+            "cmd+backspace",
+            "backspace",
+        ] {
+            assert_eq!(sent(combo), (Some(51), none), "{combo}");
+        }
+        for combo in ["delete", "shift+delete", "fn+delete", "cmd+fn+delete"] {
+            assert_eq!(sent(combo), (Some(117), f), "{combo}");
+        }
+        let others = names(&["command", "shift", "s"]);
+        assert_eq!(as_a_mac_calls_them(&others), others);
     }
 
     #[test]

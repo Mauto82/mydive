@@ -221,6 +221,11 @@ mod tests {
         // Variants with more modifiers: empty the Trash without asking, log out at once.
         assert!(is_risky(&p("cmd+option+shift+backspace")));
         assert!(is_risky(&p("cmd+option+shift+q")));
+        // The same key by the name it has on a Mac.
+        for s in ["cmd+delete", "cmd+shift+delete", "cmd+option+shift+delete"] {
+            assert!(is_risky(&p(s)), "{s}");
+        }
+        assert!(!is_risky(&p("delete")) && !is_risky(&p("fn+delete")));
         assert!(!is_risky(&p("cmd+s")));
         assert!(!is_risky(&p("cmd+option+s")));
         assert!(opens_window(&p("cmd+s")));

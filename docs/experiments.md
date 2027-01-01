@@ -3266,6 +3266,65 @@ counts down and runs.
 **Limits.** Real microphone: only these four tries, and none with AirPods. Other talk in the room during the
 countdown can end up in the command.
 
+## 86. The key a Mac calls delete (2027-01-01)
+
+**Question.** The model selects a file in Finder, presses cmd+delete, and the file is still there. Why, and what
+should the other uses of `delete` do?
+
+**Why.** A Mac calls backspace "delete". myDive sent `delete` as the forward one (key code 117), which with cmd
+does nothing in Finder; the shortcut wants key code 51.
+
+**In the logs** (glm-5.4:cloud, 119 eval folders since 2026-12-18), read from the model's words at the next step:
+
+| Keys | Presses | What they did |
+|---|---|---|
+| cmd+delete | 48 | nothing, 48 times |
+| cmd+backspace | 13 | worked 13 times, once with a question of Finder's first |
+| delete, with no text selected | 22 steps in text | the model meant backward in 13, forward in 9 |
+| fn+delete | 5 | meant forward, went forward |
+
+This corrects the rougher count in section 85 (46 of 48 and 12 of 12): in two of the 48 the model said that it had
+failed in words that count missed.
+
+**What was changed.** On the Mac, with cmd held, `delete` goes as backspace. Everything else is as it was:
+
+- **delete alone stays the forward one.** The models mean either. "cmd+left, delete" takes away the first letter
+  of a line and works today; "End, delete" wants the last one and joins two lines instead. Turning the key around
+  would mend the second and break the first.
+- **fn with cmd stays forward too**, as on a Mac's keyboard. Linux and Windows are untouched, and so are the prompts.
+
+**Keys alone, in a disposable VM** (sent over MCP, one try each):
+
+| Keys | Where | Result |
+|---|---|---|
+| cmd+delete, before the change | a file in Finder | still there |
+| cmd+delete, cmd+backspace | a file in Finder | in the Trash |
+| cmd+fn+delete, delete | a file in Finder | still there |
+| cmd+shift+delete | Finder | nothing until Return, then the Trash was empty |
+| cmd+option+shift+delete | Finder | the Trash was empty at once |
+| cmd+delete | the end of a line in TextEdit | all the text before the cursor gone |
+| cmd+delete | TextEdit's sheet about saving | closed without saving |
+
+**The questions.** All of these already asked, by either name, and already said "Move to the Trash" or "Empty the
+Trash". The last two rows were not in the question for somebody far away: now it adds that in a text the keys
+delete what is before the cursor, and that in a question about saving they can mean not to save.
+
+**With the model** (glm-5.4:cloud, disposable VMs, with choices, no questions asked):
+
+| Suite | Result | Steps | Input tokens | Time |
+|---|---|---|---|---|
+| `spike/tasks-trash.toml`, 3 tasks, 3 times | **9/9** | 30 | 92,017 | 229 s |
+| Held-out, twice | **30/30** | 132 | 427,890 | 1,255 s |
+
+- cmd+delete was pressed 11 times and worked 11 times; cmd+backspace 3 of 3.
+- One file or one folder took 3 steps. The held-out suite's Trash task took 3 and 5; in the 13 suites before with
+  that task, from 2026-12-22, it took 4 to 14.
+- Two files took 4 steps, each time for the same mistake: the model clicked one and then the other without cmd, so
+  only the second was selected. The shortcut did what it should with it.
+- **Not shown.** One model. The 66 steps a pass against 83 in section 83 are not all this change: only one task of
+  the 15 uses the shortcut. The held-out time is longer because the provider was slow (7 s a step). The real app and
+  its second permission were not tried.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

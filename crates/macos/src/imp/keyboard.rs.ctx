@@ -5,6 +5,7 @@ tensions:
   - "Typing sends key events carrying the Unicode string, one character at a time: US key codes typed ' for - on an Italian layout, and paste-and-restore of the clipboard raced with the app reading it. Scripts in Blender are the exception (clipboard.rs)"
   - "A typed minus is the keypad's minus key (78, the same on every layout) with the text -, and without the keypad flag: Blender takes digits from the text but the sign from the key code, so -0.3 came in as 0.3 (experiments section 74). Other characters keep code 0"
   - "Key codes follow US positions, like the spike's pyautogui; 'delete' is forward delete (117), 'backspace' is 51"
+  - "With cmd held 'delete' goes as backspace, here and not in the core: a Mac calls that key delete, and cmd+delete as the forward one did nothing in Finder (0 of 48 in the logs, experiments section 86). On Linux and Windows delete is one key. Without cmd it stays the forward one: in text the models mean either (13 steps backward, 9 forward), and fn+delete is the forward one on a Mac's own keyboard"
 
 conceptualTests:
   - name: "Typing is layout independent"
@@ -15,6 +16,14 @@ conceptualTests:
     steps:
       - action: "in the 3D view press g, press y, type '-0.3', press Return"
         expect: "the object's Y goes down by 0.3"
+  - name: "The key a Mac calls delete"
+    steps:
+      - action: "a file is selected in Finder; key cmd+delete"
+        expect: "it is in the Trash, as with cmd+backspace"
+      - action: "then key cmd+shift+delete, and cmd+option+shift+delete with another file in the Trash"
+        expect: "Finder asks before it empties the Trash; with option it empties it at once"
+      - action: "cmd+left at the end of a line of text, then key delete"
+        expect: "the first character of the line is gone: the forward delete"
   - name: "Selection with shift+arrow"
     steps:
       - action: "key shift+Down twice in TextEdit"
