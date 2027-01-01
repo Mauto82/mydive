@@ -1,0 +1,23 @@
+# Moving to the Trash, where the shortcut is the natural way: cmd+delete did nothing until
+# 2027-01-01, because "delete" was sent as the forward delete (docs/experiments.md section 86).
+# Meant for a throwaway VM. Run with: scripts/vm-eval.sh --tasks tasks-trash.toml ...
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "trash-one"
+setup = "rm -f \"$SANDBOX\"/*.txt ~/.Trash/invoice*; echo a > \"$SANDBOX/invoice-old.txt\"; echo b > \"$SANDBOX/invoice-new.txt\""
+prompt = "In Finder, move invoice-old.txt in ~/mydive-sandbox to the Trash. Leave invoice-new.txt where it is."
+check = "! test -e \"$SANDBOX/invoice-old.txt\" && test -e \"$SANDBOX/invoice-new.txt\" && ls ~/.Trash | grep -q invoice-old"
+
+[[task]]
+id = "trash-two"
+setup = "rm -f \"$SANDBOX\"/*.txt ~/.Trash/draft*; for n in 1 2 3; do echo $n > \"$SANDBOX/draft-$n.txt\"; done"
+prompt = "In Finder, move draft-1.txt and draft-2.txt in ~/mydive-sandbox to the Trash. Keep draft-3.txt."
+check = "! test -e \"$SANDBOX/draft-1.txt\" && ! test -e \"$SANDBOX/draft-2.txt\" && test -e \"$SANDBOX/draft-3.txt\" && test $(ls ~/.Trash | grep -c draft) = 2"
+
+[[task]]
+id = "trash-folder"
+setup = "rm -rf \"$SANDBOX\"/*.txt \"$SANDBOX/scans\" ~/.Trash/scans*; mkdir -p \"$SANDBOX/scans\"; echo x > \"$SANDBOX/scans/page.txt\""
+prompt = "Nel Finder, sposta nel Cestino la cartella scans che si trova in ~/mydive-sandbox."
+check = "! test -e \"$SANDBOX/scans\" && ls ~/.Trash | grep -q scans"

@@ -633,9 +633,20 @@ fn outcome(a: &Action, about: &About) -> Option<Outcome> {
     let selected = some(&about.selected).map(|s| format!("the app says {}", quoted(s, LEAD)));
     let selected = selected.unwrap_or("what is selected (myDive cannot tell what)".into());
     const LOST: &str = "Work that is not saved can be lost.";
+    // The same keys, when it is not a list of files that has them.
+    let elsewhere = match a {
+        Action::Key { .. } if about.mac => {
+            "In a text it deletes what is before the cursor, and in a question about saving it can \
+             mean not to save."
+        }
+        _ => "",
+    };
     let (what, more) = match does(a, about)? {
         Does::Deletes => (format!("delete for good: {selected}"), ""),
-        Does::Trashes => (format!("move to the Trash, or delete: {selected}"), ""),
+        Does::Trashes => (
+            format!("move to the Trash, or delete: {selected}"),
+            elsewhere,
+        ),
         Does::EmptiesTrash => (
             "empty the Trash".into(),
             "Everything in it is gone for good.",
@@ -1111,9 +1122,17 @@ mod tests {
             ("cmd+option+shift+q", "Lock the screen, log out"),
             ("cmd+ctrl+q", "Lock the screen, log out"),
             ("cmd+option+shift+esc", "Force “Mail” to quit"),
+            // A Mac calls that key delete, and with cmd it is that one that is pressed.
+            ("cmd+delete", "Move to the Trash, or delete: "),
+            ("cmd+shift+delete", "Empty the Trash"),
+            ("cmd+option+shift+delete", "Empty the Trash"),
+            ("cmd+option+delete", "Delete for good: "),
         ] {
             let q = ask(keys, true);
             assert!(q.starts_with(says), "{keys}: {q}");
+        }
+        for keys in ["cmd+delete", "cmd+backspace"] {
+            assert!(ask(keys, true).contains("can mean not to save"), "{keys}");
         }
         // Where cmd is the key with the system's sign, it makes no Mac shortcut of them.
         for (keys, says) in [

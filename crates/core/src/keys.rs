@@ -5,7 +5,8 @@ use anyhow::{Result, bail};
 
 /// Canonical names: modifiers `command shift option ctrl fn`, special keys `enter esc tab space
 /// backspace delete up down left right home end pageup pagedown capslock f1..f20`, the numeric
-/// keypad's ([`KEYPAD`]), and single characters (lowercase).
+/// keypad's ([`KEYPAD`]), and single characters (lowercase). `delete` is the one that deletes
+/// forward; a Mac calls backspace delete, and its platform takes care of that where it matters.
 pub const MODIFIERS: [&str; 5] = ["command", "shift", "option", "ctrl", "fn"];
 
 /// The numeric keypad's own keys and what each types: Blender's views are on them, not on the

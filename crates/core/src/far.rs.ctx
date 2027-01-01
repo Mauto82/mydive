@@ -10,6 +10,7 @@ tensions:
   - "Code is cut at 1400 characters, what was put there before it at its last 300, and the question says how much is missing. A bridge may refuse a question that is too long to be shown whole: with every part at its longest it stays under 3800, so each part has a limit, the role of a control too, which an app can write itself"
   - "What is selected is said whenever it may be what gets deleted, by a key, a menu item or a button: with it only in the question about the key, the model could take the way that hides the file"
   - "Each risky shortcut has its own words for what it does, checked against every system's list by that system's tests: a shortcut added there without words fails them. Any combo with the keys of a risky one in it is asked about, and one key more can do far worse: cmd+shift+backspace empties the Trash where cmd+backspace fills it, cmd+shift+q logs out. The graver ones are looked for first"
+  - "On a Mac cmd+delete and cmd+backspace are one key (the platform sends the same, macos keyboard.rs), and the question cannot tell what has it: in TextEdit it deleted the text before the cursor, and in the sheet about saving it threw the document away (VM, 2027-01-01). So both are said after the first line"
   - "What is not known is said (\"myDive cannot tell whether this is in it\"), never left out: whoever reads would take silence for all clear"
 
 conceptualTests:
