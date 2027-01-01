@@ -509,7 +509,8 @@ def cmd_eval(args) -> int:
                 # A task's profile (the user's instructions), unless the run measures without them.
                 name = t.get("profile") or args.profile
                 profile = ROOT / name if name and not args.no_profiles else None
-                res = run_external(args, prompt, out_dir / f"{t['id']}-{rep + 1}", profile)
+                res = run_external(args, prompt, out_dir / f"{t['id']}-{rep + 1}", profile,
+                                   t.get("choice", ""))
                 print(f"-> {res.status}: {res.message[:200]}")
                 store = None
                 learned = 0
@@ -654,6 +655,9 @@ def main() -> None:
     e.add_argument("--repeat", type=int, default=1)
     e.add_argument("--alone", type=int, metavar="MINUTES",
                    help="Rust agent only: at the step limit it takes stock and goes on, up to MINUTES per task")
+    e.add_argument("--choices", action="store_true",
+                   help="Rust agent only: the model may offer ways to go on; a task's `choice` is the answer, "
+                        "without one nothing is picked and the run ends as not_chosen")
     e.add_argument("--profile", help="a profile (path from spike/) for tasks that name none")
     e.add_argument("--no-profiles", action="store_true",
                    help="run tasks without their profile (the baseline for a profile suite)")

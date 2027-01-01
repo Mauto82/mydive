@@ -222,6 +222,14 @@ impl Provider for AnthropicProvider {
         self.agent.step(results, shot)
     }
 
+    fn offer_choices(&mut self) {
+        self.agent.choices = true;
+    }
+
+    fn chosen(&mut self, picked: &str, shot: &Shot) -> Result<Decision> {
+        self.agent.chosen(picked, shot)
+    }
+
     fn verify(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
         self.agent.verify(task, shot)
     }

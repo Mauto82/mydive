@@ -144,6 +144,19 @@ fn scroll_note(d: Direction, moved: Option<bool>, from: Option<f64>, to: Option<
     }
 }
 
+/// The user's answer when the model offers ways to go on. It says which way, and allows nothing: what
+/// is risky on that way is asked about as always.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Choice {
+    /// One of the options, by its place.
+    Option(usize),
+    /// Another way, in the user's own words.
+    Words(String),
+    /// No answer, or the user leaves it.
+    #[default]
+    Nothing,
+}
+
 /// Asks the user to allow an action. The CLI shows a native dialog, the app its own.
 pub trait Confirmer: Send + Sync {
     /// `what` names one action ("key cmd+q"); the dialog frames it as something myDive wants to run.
@@ -157,6 +170,12 @@ pub trait Confirmer: Send + Sync {
     /// After the user took the mouse, whether myDive may go on.
     fn resume(&self) -> bool {
         self.ask(&notice::RESUME.plain())
+    }
+
+    /// Which of these ways to go on (RunOptions choices); with none, a question only words
+    /// answer. Nobody to ask: nothing is picked.
+    fn choose(&self, _question: &str, _options: &[String]) -> Choice {
+        Choice::Nothing
     }
 
     /// Whoever answers is elsewhere: they do not see this screen, answer after minutes and use
@@ -423,15 +442,15 @@ impl Executor {
 
     /// Asks through the confirmer, unless the run was stopped meanwhile, and keeps count of the
     /// time it takes. The time returned goes on while the computer sleeps, which Instant does not.
-    fn asking(&mut self, ask: impl FnOnce(&dyn Confirmer) -> bool) -> (bool, Duration) {
+    fn asking<R: Default>(&mut self, ask: impl FnOnce(&dyn Confirmer) -> R) -> (R, Duration) {
         if self.stopped() {
-            return (false, Duration::ZERO);
+            return (R::default(), Duration::ZERO);
         }
         let (t0, asked) = (Instant::now(), SystemTime::now());
-        let yes = ask(&*self.confirmer);
+        let answer = ask(&*self.confirmer);
         let took = t0.elapsed();
         self.waited += took;
-        (yes, asked.elapsed().unwrap_or_default().max(took))
+        (answer, asked.elapsed().unwrap_or_default().max(took))
     }
 
     /// While the screen is locked there is nothing to see, and a key would land in the password
@@ -1246,6 +1265,23 @@ impl Executor {
         }
         self.after_answer(before);
         !self.stopped()
+    }
+
+    /// The way the user picks, in the words the model gets: an option, or their own. None when
+    /// nothing was picked.
+    pub fn choose(&mut self, question: &str, options: &[String]) -> Option<String> {
+        let before = self.keys_owner();
+        let (choice, _) = self.asking(|c| c.choose(question, options));
+        let picked = match choice {
+            Choice::Option(i) => options.get(i).cloned(),
+            Choice::Words(w) => Some(w.trim().to_string()).filter(|w| !w.is_empty()),
+            Choice::Nothing => None,
+        }?;
+        if self.stopped() {
+            return None;
+        }
+        self.after_answer(before);
+        (!self.stopped()).then_some(picked)
     }
 
     /// Type in pieces, each Return on its own, and repeat the stop, takeover and host checks

@@ -3078,6 +3078,61 @@ Windows a typed text is never shown, and the whole screen is compared.
 **Not measured.** SSH between the two machines, macOS and Windows (their tests of the shared rules
 pass or are left to CI), a long task with several questions.
 
+## 83. Two ways, two buttons (2027-01-01)
+
+**Question.** Asked whether it could change the tags of a folder of songs, myDive ended the task as done
+with a question in its answer: two ways to go on, one of them through a terminal it does not open. The
+user had to type a new task to answer. Can the model stop, offer the ways as buttons and go on from the
+answer, without asking when there is nothing to ask?
+
+**Test.** Two suites, glm-5.4:cloud, disposable VMs. `spike/tasks-choices.toml` has tasks a person would ask
+back about: two files that are both "the report", a file of the same name already there, an artist nobody
+named and, from the fourth round, two pictures that are both "the cat". Each runs twice. The answer is
+given in words, not as one of the options. The held-out suite is the other side: there every question is
+one too many, and with nobody to answer it would end the run.
+
+| Round | Ambiguous tasks | Asked | Steps | Input tokens | Time |
+|---|---|---|---|---|---|
+| 1. The rule in words | 1/6 | 0 with buttons | 77 | 309,681 | 376 s |
+| 2. An example of the whole reply | 6/6 | 6 | 42 | 142,133 | 141 s |
+| 3. What the bubble already has is not an option | 5/6 | 5 | 31 | 100,971 | 167 s |
+| 4. Before changing anything, in the task's language | 6/8 | 6 | 42 | 133,341 | 122 s |
+| 5. A question with no options is asked too | **8/8** | 8 | 41 | 129,687 | 134 s |
+
+| Held-out suite | Result | Questions | Steps | Input tokens | Time |
+|---|---|---|---|---|---|
+| Without choices, 2026-12-29 | 15/15 | | 72 | 227,322 | 262 s |
+| Without choices, 2026-12-31 | 14/15 | | 95 | 290,716 | 284 s |
+| With choices, round 3 | 14/15 | 0 | 97 | 332,018 | 365 s |
+| With choices, round 4 | 15/15 | 0 | 98 | 327,630 | 316 s |
+| With choices, round 5 | **15/15** | 0 | 83 | 274,952 | 304 s |
+
+The miss in round 3 is the check's: its script hung for two minutes in Notes, and the last screenshot shows
+the right note.
+
+- **The shape matters more than the rule.** Told to put the ways in `options`, the model wrote them into its
+  sentence ("Options: (1)...") in 5 runs of 6, and waited for an answer nobody could give it, up to the
+  step limit. Ollama's cloud does not hold it to the schema. With an example of the whole reply, its
+  questions came with buttons.
+- **Some questions have no options.** "Which artist?" has no two ways. In round 4 such a question ended the
+  run as done, unseen, and another came beside actions and was lost under them. Now a reply that only asks
+  opens a field to write in, and a question beside actions is answered with "I did not see it". In round 5
+  every question had options; the field was seen working in the app, asked for a client's name.
+- **Before, not after.** In the app it once moved one of the two reports to the Trash, with a yes, and then
+  asked which one was meant. Once it asked in English for a task in Italian. Both are now in the rule.
+- **Leave it means stop.** With nothing picked the run ends there, without the final check: a check can act,
+  and it would act on a guess.
+- **A choice is not a yes.** After a pick, and after an answer in words, the move to the Trash still asked.
+- **In the app** (VM, seen in screenshots): buttons, the field for other words, Stop on the orb while it asks,
+  the keys back to Finder after typing in the bubble, the answer copied and enlarged.
+- **Not solved.** Options the bubble already has still come up ("Stop, do nothing", "I will type it"): in 4
+  questions of 8 in round 5. They do no harm, they waste a button. Asked for the client's name, the model
+  first looked for it in Reminders, and only then asked.
+- **Not shown.** One model, few runs: 5/6 and 8/8 are not far apart. The pictures of the cat are blue
+  rectangles, so there the model has one more reason to ask. Always-listening mode with an enlarged answer
+  and several displays were not tried; the larger text sizes only in the browser preview. Nobody knows yet
+  how often it asks in real work.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

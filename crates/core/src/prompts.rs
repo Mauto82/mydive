@@ -126,6 +126,68 @@ pub fn alone_task(task: &str) -> String {
     format!("{task}\n\n{ALONE_TEXT}")
 }
 
+/// Ways to choose from (RunOptions choices): the app only. Goes after the task.
+const CHOICES_TEXT: &str = "If you cannot do this as I asked, or there are clearly different ways \
+and the one I want changes the result, do not put a question in words: I answer only with buttons. \
+Reply once in this form: {\"observation\": \"...\", \"actions\": [], \"done\": true, \"message\": \
+\"one short question\", \"options\": [\"first way\", \"second way\"]}. Each of the two or three options \
+becomes a button, so the ways go there and not in message: at most six words each. Write the \
+question and the options in the language I wrote the task in, not in the one of these rules. \
+Offer only what you can do yourself with your actions: never a terminal, a script or something I \
+would have to do. Under the buttons I already have a field to answer in my own words, such as a \
+name you need, and a button to leave it: offer neither. Ask before you change anything, not after, \
+at most once, and never about what my request, the screen or common sense settles: then just do \
+it. In every other reply leave options out.";
+
+/// The task as the model gets it when it may offer ways to choose from.
+pub fn choices_task(task: &str) -> String {
+    format!("{task}\n\n{CHOICES_TEXT}")
+}
+
+/// The longest option, in characters: what the user reads is what the model gets back.
+pub const OPTION_MAX: usize = 80;
+/// The most options of a question.
+pub const OPTIONS_MAX: usize = 3;
+
+static TERMINAL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\btermina(?:l|le)\b").expect("valid regex"));
+
+/// The options worth showing: on one line, cut to length, each once. One that goes through a
+/// terminal is left out: myDive does not open one, so its button would lead nowhere.
+pub fn usable_options(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for o in raw {
+        let line = o.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line: String = line
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(OPTION_MAX)
+            .collect();
+        let again = out.iter().any(|x| x.to_lowercase() == line.to_lowercase());
+        if !line.is_empty() && !again && !TERMINAL_RE.is_match(&line) {
+            out.push(line);
+        }
+    }
+    out.truncate(OPTIONS_MAX);
+    out
+}
+
+/// What the model gets once the user has picked.
+pub fn chosen_text(picked: &str) -> String {
+    format!(
+        "My choice: \"{picked}\". It says which way to go and allows nothing else. Go on with the \
+         task that way, and do not ask me to choose again."
+    )
+}
+
+/// The task with the choice made on the way, for the checks that come after it.
+pub fn task_with_choice(task: &str, question: &str, picked: &str) -> String {
+    format!(
+        "{task}\n\nYou asked me: \"{}\" I chose: \"{picked}\".",
+        question.trim()
+    )
+}
+
 const PROGRESS_TEXT: &str = "\
 Stop and take stock; your last planned actions were not run.
 Task: {task}
@@ -298,6 +360,26 @@ mod tests {
             OUTCOME_MAX
         );
         assert_eq!(follow_up_task("t", &[]), "t");
+    }
+
+    #[test]
+    fn options_are_short_different_and_possible() {
+        let raw = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(
+            usable_options(&raw(&[
+                " With\nMusic ",
+                "with music",
+                "",
+                "Con uno script nel Terminale",
+                "Use the terminal",
+                "Names only",
+                "Terminate the lease",
+                "A fourth way",
+            ])),
+            ["With Music", "Names only", "Terminate the lease"]
+        );
+        let long = usable_options(&raw(&[&"è".repeat(200)]));
+        assert_eq!(long[0].chars().count(), OPTION_MAX);
     }
 
     #[test]

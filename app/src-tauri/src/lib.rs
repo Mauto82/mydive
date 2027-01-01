@@ -193,6 +193,7 @@ pub fn run() {
             tasks::set_guide_mode,
             tasks::guide_next,
             questions::confirm_response,
+            questions::choice_response,
             hud::hud_shows,
             hud::hud_drag,
             hud::hud_side,

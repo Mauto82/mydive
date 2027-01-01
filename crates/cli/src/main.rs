@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use mydive_core::executor::{
-    ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
+    Choice, ConfirmMode, Confirmer, DenyAll, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::provider::anthropic::{self, AnthropicConfig, AnthropicProvider};
 use mydive_core::provider::ollama::{DEFAULT_HOST, OllamaConfig, OllamaProvider};
@@ -140,6 +140,10 @@ struct RunArgs {
     /// goes on from its notes, until it is done, stuck or out of time.
     #[arg(long, value_name = "MINUTES", value_parser = clap::value_parser!(u64).range(1..=1440))]
     alone: Option<u64>,
+    /// Let the model stop once and offer ways to go on: the answer, a number or other words, is
+    /// read from standard input. An empty line or its end picks nothing and ends the run.
+    #[arg(long, conflicts_with = "alone")]
+    choices: bool,
     #[arg(long, value_enum, default_value = "risky")]
     confirm: Confirm,
     #[arg(long, value_enum, default_value = "batch")]
@@ -314,6 +318,47 @@ fn warn_early() {
     }
 }
 
+/// Choices on standard input; every other question where it was asked before.
+struct ChoosesHere(Arc<dyn Confirmer>);
+
+impl Confirmer for ChoosesHere {
+    fn confirm(&self, what: &str) -> bool {
+        self.0.confirm(what)
+    }
+
+    fn ask(&self, question: &mydive_core::Notice) -> bool {
+        self.0.ask(question)
+    }
+
+    fn resume(&self) -> bool {
+        self.0.resume()
+    }
+
+    fn choose(&self, question: &str, options: &[String]) -> Choice {
+        eprintln!("\n{question}");
+        for (i, o) in options.iter().enumerate() {
+            eprintln!("  {}. {o}", i + 1);
+        }
+        let pick = if options.is_empty() {
+            "Your answer"
+        } else {
+            "A number, or what to do instead"
+        };
+        eprintln!("{pick} (empty: leave it):");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+        choice(&line, options.len())
+    }
+}
+
+fn choice(line: &str, options: usize) -> Choice {
+    match (line.trim(), line.trim().parse::<usize>()) {
+        ("", _) => Choice::Nothing,
+        (_, Ok(n)) if (1..=options).contains(&n) => Choice::Option(n - 1),
+        (words, _) => Choice::Words(words.to_string()),
+    }
+}
+
 fn run(a: RunArgs) -> Result<bool> {
     warn_early();
     let perms = permissions();
@@ -349,6 +394,7 @@ fn run(a: RunArgs) -> Result<bool> {
             until_back: a.alone.is_some(),
         }),
     };
+    let confirmer = Arc::new(ChoosesHere(confirmer));
     let opts = ExecutorOptions {
         confirm,
         takeover: match a.takeover {
@@ -383,6 +429,7 @@ fn run(a: RunArgs) -> Result<bool> {
             }
             None => None,
         },
+        choices: a.choices,
         ..RunOptions::default()
     };
     let mut on_event = |e: Event| match e {
@@ -715,4 +762,23 @@ fn http_get(url: &str) -> Result<String> {
         bail!("curl exit {}", out.status);
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_a_number_other_words_or_nothing() {
+        assert_eq!(choice("2\n", 2), Choice::Option(1));
+        for (line, words) in [
+            ("3", "3"),
+            ("0", "0"),
+            (" only the title\n", "only the title"),
+        ] {
+            assert_eq!(choice(line, 2), Choice::Words(words.into()));
+        }
+        assert_eq!(choice("", 2), Choice::Nothing);
+        assert_eq!(choice(" \n", 2), Choice::Nothing);
+    }
 }

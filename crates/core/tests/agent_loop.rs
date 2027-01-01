@@ -9,7 +9,7 @@ use anyhow::Result;
 use image::RgbaImage;
 use mydive_core::action::{Action, ActionResult, Button, Direction, PlannedAction, Point};
 use mydive_core::executor::{
-    Abort, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
+    Abort, Choice, ConfirmMode, Confirmer, Executor, ExecutorOptions, TakeoverMode,
 };
 use mydive_core::os::{Apps, Settings, Shortcuts};
 use mydive_core::platform::{Display, Platform, TypingTarget, UNREADABLE, UiTarget, WindowSig};
@@ -379,6 +379,7 @@ fn decide(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
             .collect(),
         done,
         message: msg.into(),
+        options: Vec::new(),
         notice: None,
         model_ms: 10.0,
         usage: Usage {
@@ -429,8 +430,20 @@ impl Provider for Script {
         ));
         Ok(self.decisions.remove(0))
     }
-    fn verify(&mut self, _: &str, _: &Shot) -> Result<Decision> {
-        self.seen.lock().unwrap().push("verify".into());
+    fn offer_choices(&mut self) {
+        self.seen.lock().unwrap().push("offers".into());
+    }
+    fn chosen(&mut self, picked: &str, _: &Shot) -> Result<Decision> {
+        self.seen.lock().unwrap().push(format!("chosen {picked}"));
+        Ok(self.decisions.remove(0))
+    }
+    fn verify(&mut self, task: &str, _: &Shot) -> Result<Decision> {
+        let chose = if task.contains("I chose:") {
+            " with the choice"
+        } else {
+            ""
+        };
+        self.seen.lock().unwrap().push(format!("verify{chose}"));
         Ok(self.decisions.remove(0))
     }
     fn at_limit(&mut self, _: &str, _: &Shot) -> Result<Decision> {
@@ -2820,4 +2833,189 @@ fn a_clients_yes_says_when_it_ends_and_what_it_wrote_still_counts() {
     act(&mut other, left_click()).unwrap();
     assert_eq!(asked.what.lock().unwrap().len(), 1);
     drop(f);
+}
+
+/// Picks what it is told to, and keeps what it was asked. Says yes to no action.
+struct Picks(Choice, Mutex<Vec<String>>);
+impl Confirmer for Picks {
+    fn confirm(&self, what: &str) -> bool {
+        self.1.lock().unwrap().push(format!("confirm {what}"));
+        false
+    }
+    fn choose(&self, question: &str, options: &[String]) -> Choice {
+        let asked = format!("{question} [{}]", options.join("|"));
+        self.1.lock().unwrap().push(asked);
+        self.0.clone()
+    }
+}
+
+fn offer(question: &str, options: &[&str]) -> Decision {
+    Decision {
+        options: options.iter().map(|o| o.to_string()).collect(),
+        ..decide(vec![], true, question)
+    }
+}
+
+fn choosing(
+    decisions: Vec<Decision>,
+    picks: Choice,
+    opts: RunOptions,
+) -> (mydive_core::RunResult, Vec<String>, Vec<String>, Arc<Fake>) {
+    let confirmer = Arc::new(Picks(picks, Mutex::new(vec![])));
+    let (fake, mut ex, _) = setup_with(Fake::default(), ConfirmMode::Risky, confirmer.clone());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let p = Script {
+        decisions,
+        stock: vec![],
+        seen: seen.clone(),
+    };
+    let (res, seen) = run_opts(p, &mut ex, opts, seen);
+    let asked = confirmer.1.lock().unwrap().clone();
+    (res, seen, asked, fake)
+}
+
+fn with_choices() -> RunOptions {
+    RunOptions {
+        max_steps: 10,
+        verify: 1,
+        choices: true,
+        ..RunOptions::default()
+    }
+}
+
+#[test]
+fn a_choice_goes_back_to_the_model_and_the_run_goes_on() {
+    for (picks, words) in [
+        (Choice::Option(1), "Names only"),
+        (Choice::Words("  only the title ".into()), "only the title"),
+    ] {
+        let (res, seen, asked, _) = choosing(
+            vec![
+                offer("How?", &["With Music", "Names only"]),
+                wait("on it"),
+                decide(vec![], true, "done that way"),
+                decide(vec![], true, "checked"),
+            ],
+            picks,
+            with_choices(),
+        );
+        assert_eq!(res.status, RunStatus::Done);
+        assert_eq!(asked, ["How? [With Music|Names only]"]);
+        // Asked before any check, and the check knows what was chosen.
+        assert_eq!(seen[0], "offers");
+        assert!(seen[1].contains("becomes a button"), "{}", seen[1]);
+        assert_eq!(seen[2], format!("chosen {words}"));
+        assert_eq!(seen[4], "verify with the choice");
+    }
+}
+
+#[test]
+fn nothing_picked_ends_the_run_as_not_chosen() {
+    for picks in [
+        Choice::Nothing,
+        Choice::Option(7),
+        Choice::Words("  ".into()),
+    ] {
+        let (res, seen, _, _) = choosing(
+            vec![offer("How?", &["A way", "B way"])],
+            picks,
+            with_choices(),
+        );
+        assert_eq!(res.status, RunStatus::NotChosen);
+        assert_eq!(res.message, "How?\n- A way\n- B way");
+        assert_eq!(seen.len(), 2, "{seen:?}");
+    }
+}
+
+#[test]
+fn a_choice_allows_nothing() {
+    // "Quit the app" is picked; the shortcut that quits still asks, and the no stands.
+    let (res, _, asked, fake) = choosing(
+        vec![offer("How?", &["Quit the app", "Keep it"]), key("cmd+q", 1)],
+        Choice::Option(0),
+        with_choices(),
+    );
+    assert_eq!(res.status, RunStatus::Denied);
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[1].contains("cmd+q"), "{asked:?}");
+    let calls = fake.calls();
+    assert!(!calls.iter().any(|l| l.contains("key")), "{calls:?}");
+}
+
+#[test]
+fn one_question_a_run_and_only_when_on() {
+    // A second question is the last word of the run.
+    let twice = vec![
+        offer("How?", &["A way", "B way"]),
+        offer("And now?", &["C way", "D way"]),
+        decide(vec![], true, "checked"),
+    ];
+    let (res, _, asked, _) = choosing(twice, Choice::Option(0), with_choices());
+    assert_eq!((res.status, asked.len()), (RunStatus::Done, 1));
+
+    // Off, and with one way only: a done like any other.
+    let (res, seen, asked, _) = choosing(
+        vec![offer("Done.", &["Only way"]), decide(vec![], true, "ok")],
+        Choice::Option(0),
+        with_choices(),
+    );
+    assert_eq!((res.status, asked.len()), (RunStatus::Done, 0));
+    assert_eq!(seen[2], "verify");
+    let off = RunOptions {
+        choices: false,
+        ..with_choices()
+    };
+    let asks = || {
+        vec![
+            offer("Which one?", &["A way", "B way"]),
+            decide(vec![], true, "ok"),
+        ]
+    };
+    let (res, _, asked, _) = choosing(asks(), Choice::Option(0), off.clone());
+    assert_eq!((res.status, asked.len()), (RunStatus::Done, 0));
+    let (_, seen, _, _) = choosing(
+        vec![
+            wait(""),
+            decide(vec![], true, "ok"),
+            decide(vec![], true, "ok"),
+        ],
+        Choice::Nothing,
+        off,
+    );
+    assert!(seen[0].starts_with("start the task 1"), "{}", seen[0]);
+}
+
+#[test]
+fn a_question_only_words_answer_is_asked_too() {
+    let asks = || {
+        vec![
+            decide(vec![], true, "Which name?"),
+            decide(vec![], true, "written"),
+            decide(vec![], true, "checked"),
+        ]
+    };
+    let (res, seen, asked, _) = choosing(asks(), Choice::Words("Mario".into()), with_choices());
+    assert_eq!(res.status, RunStatus::Done);
+    assert_eq!(asked, ["Which name? []"]);
+    assert_eq!(seen[2], "chosen Mario");
+    // Left alone: nothing more is done, not even a check that could act on a guess.
+    let (res, seen, _, _) = choosing(asks(), Choice::Nothing, with_choices());
+    assert_eq!(
+        (res.status, res.message.as_str()),
+        (RunStatus::NotChosen, "Which name?")
+    );
+    assert_eq!(seen.len(), 2, "{seen:?}");
+}
+
+#[test]
+fn a_courtesy_after_a_checked_done_leaves_it_done() {
+    let replies = vec![
+        decide(vec![], true, "written"),
+        decide(vec![], true, "Written. Anything else?"),
+    ];
+    let (res, _, asked, _) = choosing(replies, Choice::Nothing, with_choices());
+    assert_eq!(
+        (res.status, asked.len(), res.message.as_str()),
+        (RunStatus::Done, 1, "Written. Anything else?")
+    );
 }

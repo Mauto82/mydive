@@ -215,6 +215,8 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
             Guide::new(language, state.tasks.guide_next.clone())
         }),
         previous: std::mem::take(&mut job.previous),
+        // Alone there is nobody to choose; in guide mode the user already decides every step.
+        choices: !alone && !job.guide,
     };
     let guide = job.guide;
     let mut on_event = |e: Event| {

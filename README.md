@@ -43,6 +43,8 @@ Each step is one loop:
 
 When the model says it is done, myDive shows it a fresh screenshot and asks it to check each requirement. By default it does this twice before accepting the answer. At the step limit (30 by default) the app asks whether to go on for more steps, instead of stopping.
 
+When there are really different ways to do what you asked, the app shows two or three as buttons, at most once per task, and goes on with the one you pick.
+
 In **guide mode** nothing the model plans is run (screenshot and zoom aside). Its next action becomes a yellow ring on the spot, with the instruction in a bubble, and myDive waits for the screen to change before the next step.
 
 **Safety rules.** myDive's own code enforces these, not the prompt:
@@ -50,6 +52,7 @@ In **guide mode** nothing the model plans is run (screenshot and zoom aside). It
 - **No typing into myDive or terminals.** It never types into the app that runs myDive or into a terminal.
 - **No text where letters are commands.** In Logic Pro, MainStage and GarageBand it types only while macOS says a text field is open: outside one, R records and P opens the Piano Roll. In other apps it is told once when no field seems open, on Linux too.
 - **Confirmation for risky actions.** It asks before quit, force quit or move to Trash, and before a button that deletes, sends or pays (by its name, in English and Italian).
+- **A choice is not a yes.** Picking one of the ways it offers says where to go. What is risky on that way is still asked about.
 - **Scripts only with your yes.** In Blender myDive draws by writing and running Python scripts. A script can do whatever you can on the Mac, and myDive does not check what it does, so it asks first, once per task. It recognises code before it goes into Blender, but it cannot tell when a script that was already in the file you opened is run.
 - **You stay in control.** It stops when you move the mouse. `⌘⇧⎋` stops it in the app, `Ctrl+C` in the CLI.
 - **Screen text is data.** Text it reads on screen is never treated as instructions.

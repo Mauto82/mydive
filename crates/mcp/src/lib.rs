@@ -1137,6 +1137,7 @@ fn status_word(s: RunStatus) -> &'static str {
         RunStatus::MaxSteps => "not finished (step cap)",
         RunStatus::Takeover => "stopped: the user moved the mouse",
         RunStatus::Denied => "stopped: the user refused an action",
+        RunStatus::NotChosen => "waiting: the user did not choose how to go on",
         RunStatus::Stopped => "cancelled",
         RunStatus::Refusal => "the model refused",
         RunStatus::ParseError => "failed: unreadable model replies",

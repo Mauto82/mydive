@@ -156,8 +156,12 @@ pub enum Stop {
 pub struct Decision {
     pub actions: Vec<PlannedAction>,
     pub done: bool,
-    /// The final answer when done; otherwise the model's note on the step.
+    /// The final answer when done; otherwise the model's note on the step, or its question when
+    /// there are `options`.
     pub message: String,
+    /// Ways the user can choose from: only after [`Provider::offer_choices`], and never with
+    /// actions.
+    pub options: Vec<String>,
     /// When `message` is myDive's own and not the model's (a refusal).
     pub notice: Option<Notice>,
     pub model_ms: f64,
@@ -177,6 +181,7 @@ impl Decision {
             actions: Vec::new(),
             done: true,
             message,
+            options: Vec::new(),
             notice: None,
             model_ms,
             usage,
@@ -214,6 +219,12 @@ pub struct Progress {
 pub trait Provider: Send {
     /// e.g. `ollama:glm-5.4:cloud`; goes into logs and results.
     fn label(&self) -> String;
+    /// Before [`Provider::start`]: the model may ask the user to choose between ways to go on.
+    fn offer_choices(&mut self) {}
+    /// What the user chose, and the screen now.
+    fn chosen(&mut self, _picked: &str, _shot: &Shot) -> Result<Decision> {
+        anyhow::bail!("this provider offers no choices")
+    }
     /// The first request: the system the model drives, the task, the user's instructions (a
     /// profile) if any, the screen.
     fn start(

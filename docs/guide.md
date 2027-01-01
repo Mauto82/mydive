@@ -70,6 +70,12 @@ show what it is doing.
   that deletes, sends or pays (in English or Italian), myDive asks in the orb's bubble. It goes by
   the button's name: a message sent with Return from a chat, or a button on a page the browser
   does not describe to macOS, is not asked about. Under **Settings › General › Ask before** you can make it ask before every action.
+- **When there is more than one way:** if what you asked can be done in different ways, or not as you
+  asked, myDive can stop once per task and offer two or three ways as buttons. Pick one,
+  **Something else…** to say it in your own words, or **Leave it** to end the task. It goes on from
+  there. Picking a way allows nothing: a risky action on it is still asked about. With no answer for
+  10 minutes the task ends, and the bubble keeps the question. If it needs something only you know,
+  such as a name, the bubble opens a field to write it in. When it works alone it decides by itself.
 - **Professional apps:** do not rely on it there yet. In Logic Pro, Blender and the like the same task
   can go well once and badly the next time. Work on a copy of the project, stay at the Mac, and if it
   goes wrong press `⌘⇧⎋` and close the copy without saving. In Logic Pro, MainStage and GarageBand
@@ -175,6 +181,9 @@ The orb stays on every desktop and over full-screen apps. To move it, point at t
 disc with arrows appears on its rim, top right, or top left when the orb is on the left of the
 screen. Drag the disc. A click on the orb itself still opens the task box. The orb remembers where
 you put it and on which display, and its bubbles open toward the middle of the screen.
+
+Under an answer, **Copy** puts it on the clipboard and **Enlarge** shows it wider, in larger type, until
+you close it. **Settings › General › Text in the bubbles** makes the text of every bubble larger.
 
 ## When something does not work
 

@@ -6,3 +6,4 @@ tensions:
   - "The run holds the turn shared with Claude's clients (socket.rs) for as long as it lasts, so the two never act at once"
   - "Guide mode never works alone, whatever the setting: the user does every step"
   - "The conversation keeps the latest FOLLOWS_MAX runs of any kind, a typed one too: 'the result' may be what was typed. Only a spoken command in a conversation reads them; one with the wake word starts afresh"
+  - "Choices are on for every task but one that works alone, where nobody is there to pick and the model decides, and guide mode, where the user does every step"

@@ -90,6 +90,16 @@ pub enum Language {
     En,
 }
 
+/// How large the orb's bubbles write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSize {
+    #[default]
+    Normal,
+    Large,
+    Larger,
+}
+
 /// How the app hears tasks besides the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -169,6 +179,7 @@ pub struct Settings {
     pub mic_gain: u32,
     pub wake_word: WakeWord,
     pub language: Language,
+    pub text_size: TextSize,
     /// The active profile's file in the profiles folder ([`profiles::Profiles`]); none: no
     /// instructions.
     pub profile: Option<String>,
@@ -204,6 +215,7 @@ impl Default for Settings {
             mic_gain: 100,
             wake_word: WakeWord::MyDive,
             language: Language::Auto,
+            text_size: TextSize::Normal,
             profile: None,
         }
     }

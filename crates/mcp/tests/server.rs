@@ -207,6 +207,7 @@ fn decision(actions: Vec<Action>, done: bool, msg: &str) -> Decision {
             .collect(),
         done,
         message: msg.into(),
+        options: Vec::new(),
         notice: None,
         model_ms: 1.0,
         usage: Usage::default(),
