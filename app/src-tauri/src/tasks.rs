@@ -20,8 +20,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::language::ui_lang;
 use crate::questions::HudConfirmer;
 use crate::system::Desktop;
-use crate::talk::listen_always;
-use crate::{AppState, CmdResult, err, guide, hud, notices};
+use crate::{AppState, CmdResult, aloud, err, guide, hud, notices, talk};
 
 #[derive(Default)]
 pub struct Tasks {
@@ -83,6 +82,8 @@ struct Job {
     task: String,
     guide: bool,
     previous: Vec<Previous>,
+    /// Said, not typed.
+    spoken: bool,
     settings: Settings,
     provider: Box<dyn Provider>,
     log_dir: Option<PathBuf>,
@@ -90,7 +91,13 @@ struct Job {
 
 /// Starts a task. Off the main thread: it reads the provider's key, and macOS may ask the user
 /// about the keychain.
-pub fn begin(app: &AppHandle, task: String, guide: bool, previous: Vec<Previous>) -> CmdResult<()> {
+pub fn begin(
+    app: &AppHandle,
+    task: String,
+    guide: bool,
+    previous: Vec<Previous>,
+    spoken: bool,
+) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let task = task.trim().to_string();
     if task.is_empty() {
@@ -103,10 +110,10 @@ pub fn begin(app: &AppHandle, task: String, guide: bool, previous: Vec<Previous>
     state.tasks.stop.store(false, Ordering::SeqCst);
     state.talk.close();
     let job = match prepare(&state, task, guide, previous) {
-        Ok(job) => job,
+        Ok(job) => Job { spoken, ..job },
         Err(e) => {
             state.tasks.running.store(false, Ordering::SeqCst);
-            listen_always(app);
+            talk::listen_always(app);
             return Err(e);
         }
     };
@@ -137,6 +144,7 @@ fn prepare(state: &AppState, task: String, guide: bool, previous: Vec<Previous>)
         task,
         guide,
         previous,
+        spoken: false,
         settings,
         provider,
         log_dir,
@@ -147,7 +155,7 @@ fn run(app: &AppHandle, mut job: Job) {
     let state = app.state::<AppState>();
     // Claude's calls through the socket wait while the app's own run acts.
     let turn = state.clients.turn();
-    let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
+    let turn = turn.lock().unwrap_or_else(|p| p.into_inner());
     let finished = match execute(app, &mut job) {
         Ok(res) => {
             if let Err(e) = state.store.lock().unwrap().record_run(&res) {
@@ -164,13 +172,23 @@ fn run(app: &AppHandle, mut job: Job) {
     state.tasks.remember(&job.task, &finished);
     drop(job.desktop);
     guide::mark(app, None, "", 0);
+    // Before the run counts as over: always mode must not open the microphone under the voice.
+    let words = aloud::reads(&job.settings, job.spoken)
+        .then(|| aloud::ending(&job.settings, &finished.status, &finished.message))
+        .flatten();
+    let speaking = words.and_then(|words| talk::say(app, &words));
     state.tasks.running.store(false, Ordering::SeqCst);
     // A run stopped mid-batch (takeover, the kill switch) sends no event after its actions:
     // its last bubble must take clicks.
     state.hud.acting(false);
     // The HUD stays, with how it ended in a bubble it sizes itself to.
     let _ = app.emit("agent-finished", finished);
-    listen_always(app);
+    // Claude's calls wait for this too: Escape is myDive's while it speaks, and theirs would be lost.
+    if let Some(speaking) = speaking {
+        talk::hear_out(app, speaking);
+    }
+    drop(turn);
+    talk::listen_always(app);
 }
 
 fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
@@ -192,7 +210,13 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
     // In guide mode the user does every step: there is nobody to go on without.
     let alone = !job.guide && settings.at_limit == mydive_store::AtLimit::Alone;
     let stop = state.tasks.stop.clone();
-    let confirmer = Arc::new(HudConfirmer::for_run(app, stop.clone(), alone));
+    let confirmer = Arc::new(HudConfirmer::for_run(
+        app,
+        stop.clone(),
+        alone,
+        job.spoken,
+        aloud::reads(settings, job.spoken),
+    ));
     let mut executor = Executor::new(platform, screen, opts, confirmer.clone(), stop)?;
     let run_opts = RunOptions {
         max_steps: settings.max_steps,
@@ -286,7 +310,7 @@ impl From<&RunResult> for Finished {
 #[tauri::command]
 pub async fn start_task(app: AppHandle, task: String, guide: Option<bool>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        begin(&app, task, guide.unwrap_or(false), Vec::new())
+        begin(&app, task, guide.unwrap_or(false), Vec::new(), false)
     })
     .await
     .map_err(err)?

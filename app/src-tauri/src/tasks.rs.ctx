@@ -7,3 +7,4 @@ tensions:
   - "Guide mode never works alone, whatever the setting: the user does every step"
   - "The conversation keeps the latest FOLLOWS_MAX runs of any kind, a typed one too: 'the result' may be what was typed. Only a spoken command in a conversation reads them; one with the wake word starts afresh"
   - "Choices are on for every task but one that works alone, where nobody is there to pick and the model decides, and guide mode, where the user does every step"
+  - "The reading of the answer starts before running turns false, and always mode's microphone opens only after it ends. The turn shared with Claude's clients is kept until then too: Escape is a global shortcut of myDive's while it speaks, and one pressed by Claude would be swallowed"

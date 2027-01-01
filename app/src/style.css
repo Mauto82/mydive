@@ -137,6 +137,9 @@ body.hud[data-text="larger"] { --text: 1.4; }
 .bubble.choice::after { border-color: #f7c948; }
 #choice-text { max-height: 150px; overflow-y: auto; overflow-wrap: anywhere; }
 #choice-none { margin-left: auto; }
+.bubble.choice p.sub { margin-top: 8px; font-size: 11.5px; color: #b9a9d0; user-select: none; overflow-wrap: anywhere; }
+.bubble.choice p.sub.live { color: #ff8fb0; }
+.bubble.choice p.sub:empty { display: none; }
 .ways { display: flex; flex-direction: column; gap: 8px; max-height: 270px; overflow-y: auto; }
 .ways[hidden] { display: none; }
 .ways .way {

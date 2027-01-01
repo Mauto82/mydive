@@ -21,6 +21,7 @@ mod hold;
 mod log;
 mod mic_test;
 mod mics;
+mod mouth;
 mod session;
 mod silence;
 mod wake;
@@ -33,6 +34,7 @@ pub use hold::{HOLD_DELAY, HoldKey};
 pub use log::Log;
 pub use mic_test::{MicTest, Tested};
 pub use mics::{Mic, list_mics};
+pub use mouth::{Mouth, Speaking};
 pub use session::Heard;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

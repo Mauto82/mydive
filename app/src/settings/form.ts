@@ -73,6 +73,7 @@ function readSettings(): Settings {
   s.image_format = str("image_format") as Settings["image_format"];
   s.displays = str("displays") as Settings["displays"];
   s.voice = str("voice") as Settings["voice"];
+  s.read_aloud = str("read_aloud") as Settings["read_aloud"];
   s.voice_locale = str("voice_locale");
   s.mic = around.mic();
   s.wake_word = str("wake_word") as Settings["wake_word"];

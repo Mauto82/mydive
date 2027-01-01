@@ -32,6 +32,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     displays: "all",
     hidden_apps: [],
     voice: "hold",
+    read_aloud: "never",
     voice_locale: "",
     mic: "",
     mic_gain: 100,

@@ -13,8 +13,8 @@ use mydive_core::notice::{SCRIPTS, SCRIPTS_CLIENT};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::AppState;
 use crate::system::KeepAwake;
+use crate::{AppState, aloud, talk};
 
 /// What comes back from the bubble. A choice is never a yes, nor a yes a choice.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +31,8 @@ pub struct Questions {
     /// The HUD has one bubble: questions take turns, so an answer always goes to the question
     /// shown.
     bubble: Mutex<()>,
+    /// The choice that is up, and its ways: what the user says answers it.
+    choice: Mutex<Option<(u64, Vec<String>)>>,
     /// A question is up: its bubble takes clicks even while actions run (hud.rs).
     up: AtomicBool,
 }
@@ -63,6 +65,20 @@ enum Bubble {
 impl Questions {
     pub fn up(&self) -> bool {
         self.up.load(Ordering::SeqCst)
+    }
+
+    pub fn choosing(&self) -> bool {
+        self.choice.lock().unwrap().is_some()
+    }
+
+    /// Answers the choice that is up, if one is, with what `of` makes of its ways. Only a choice:
+    /// a permission is never given by voice.
+    pub fn answer_choice(&self, of: impl FnOnce(&[String]) -> Choice) -> bool {
+        let Some((id, ways)) = self.choice.lock().unwrap().take() else {
+            return false;
+        };
+        self.answer(id, Reply::Chose(of(&ways)));
+        true
     }
 
     fn answer(&self, id: u64, reply: Reply) {
@@ -138,6 +154,9 @@ impl Questions {
         }
         // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
         self.up.store(true, Ordering::SeqCst);
+        if kind == "choice" {
+            *self.choice.lock().unwrap() = Some((id, options.clone()));
+        }
         bubble(Bubble::Shows(ConfirmRequest {
             id,
             kind,
@@ -146,6 +165,7 @@ impl Questions {
         }));
         let reply = rx.recv_timeout(wait).ok();
         self.waiting.lock().unwrap().remove(&id);
+        self.choice.lock().unwrap().take();
         self.up.store(false, Ordering::SeqCst);
         let (allow, chose) = match &reply {
             Some(Reply::Allow(yes)) => (*yes, false),
@@ -173,6 +193,10 @@ pub struct HudConfirmer {
     stop: Option<Arc<AtomicBool>>,
     /// The run works alone.
     alone: bool,
+    /// The task was said: a choice is a turn of the conversation.
+    spoken: bool,
+    /// Questions are read aloud.
+    reads: bool,
     /// Held while it works, not while it waits for an answer.
     awake: Mutex<Option<KeepAwake>>,
 }
@@ -183,15 +207,25 @@ impl HudConfirmer {
             app: app.clone(),
             stop: None,
             alone: false,
+            spoken: false,
+            reads: false,
             awake: Mutex::new(None),
         }
     }
 
     /// For the app's own run. When it works `alone` the display stays on while it does.
-    pub fn for_run(app: &AppHandle, stop: Arc<AtomicBool>, alone: bool) -> Self {
+    pub fn for_run(
+        app: &AppHandle,
+        stop: Arc<AtomicBool>,
+        alone: bool,
+        spoken: bool,
+        reads: bool,
+    ) -> Self {
         let confirmer = Self {
             stop: Some(stop),
             alone,
+            spoken,
+            reads,
             ..Self::new(app)
         };
         confirmer.working(true);
@@ -221,11 +255,26 @@ impl HudConfirmer {
         let wait = if self.alone { UNTIL_BACK } else { wait };
         let stopped = || self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
         self.working(false);
-        let yes = state
-            .questions
-            .ask(kind, what, wait, stopped, |b| self.bubble(b));
+        let yes = state.questions.ask(kind, what, wait, stopped, |b| {
+            let opens = matches!(b, Bubble::Shows(_));
+            self.bubble(b);
+            // A pause is the user's own doing: they are at the Mac.
+            if self.reads && opens && kind != "resume" {
+                self.say(&aloud::permission(&state.settings_or_default()));
+            }
+        });
+        if self.reads {
+            state.talk.hush();
+        }
         self.working(true);
         yes
+    }
+
+    fn say(&self, words: &aloud::Words) {
+        if let Some(speaking) = talk::say(&self.app, words) {
+            let app = self.app.clone();
+            std::thread::spawn(move || talk::hear_out(&app, speaking));
+        }
     }
 
     /// A question only if no other is up: None when the bubble is busy.
@@ -256,13 +305,25 @@ impl Confirmer for HudConfirmer {
     fn choose(&self, question: &str, options: &[String]) -> Choice {
         let state = self.app.state::<AppState>();
         let stopped = || self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
-        state.questions.choose(
+        let choice = state.questions.choose(
             Notice::raw(question),
             options.to_vec(),
             CHOICE_WAIT,
             stopped,
-            |b| self.bubble(b),
-        )
+            |b| {
+                let opens = matches!(b, Bubble::Shows(_));
+                self.bubble(b);
+                if opens {
+                    let words = self
+                        .reads
+                        .then(|| aloud::choice(&state.settings_or_default(), question, options));
+                    let speaking = words.and_then(|words| talk::say(&self.app, &words));
+                    talk::choice_up(&self.app, speaking, self.spoken);
+                }
+            },
+        );
+        talk::choice_over(&self.app, self.spoken && !stopped());
+        choice
     }
 
     fn resume(&self) -> bool {
@@ -427,5 +488,41 @@ mod tests {
         let (asked, saw) = asked(&q, "cmd+q", LONG);
         q.answer(shown(&saw).id, Reply::Chose(Choice::Option(0)));
         assert!(!asked.join().unwrap());
+    }
+
+    #[test]
+    fn what_is_said_answers_a_choice_and_never_a_permission() {
+        let q = Arc::new(Questions::default());
+        let pick = |ways: &[String]| {
+            assert_eq!(ways, ["April", "March"]);
+            Choice::Option(1)
+        };
+        // Nothing up, then an Allow up: the words are not its answer.
+        assert!(!q.answer_choice(|_| Choice::Option(0)));
+        let (asking, rx) = asked(&q, "Move to Trash", LONG);
+        let id = shown(&rx).id;
+        assert!(!q.choosing());
+        assert!(!q.answer_choice(|_| Choice::Words("yes, allow it".into())));
+        q.answer(id, Reply::Allow(false));
+        assert!(!asking.join().unwrap());
+        // A choice: once.
+        let (tx, rx) = mpsc::channel();
+        let asker = q.clone();
+        let choosing = std::thread::spawn(move || {
+            let ways = vec!["April".to_string(), "March".to_string()];
+            asker.choose(
+                Notice::raw("Which?"),
+                ways,
+                LONG,
+                || false,
+                |b| tx.send(b).unwrap(),
+            )
+        });
+        shown(&rx);
+        assert!(q.choosing());
+        assert!(q.answer_choice(pick));
+        assert_eq!(choosing.join().unwrap(), Choice::Option(1));
+        assert!(!q.choosing());
+        assert!(!q.answer_choice(|_| Choice::Option(0)));
     }
 }

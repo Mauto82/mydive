@@ -3133,6 +3133,30 @@ the right note.
   and several displays were not tried; the larger text sizes only in the browser preview. Nobody knows yet
   how often it asks in real work.
 
+## 84. Answers read aloud (2027-01-01)
+
+**Question.** Users asked for spoken answers. Can the app speak without hearing itself, with voices that
+cost nothing and send nothing out, and can a choice be answered by voice?
+
+**Test.** The voice is the Mac's own (AVSpeechSynthesizer), in the helper that already listens. Eight
+sentences synthesized to files; four of them given back to the recognizer, to see whether they can be
+understood. Then the real app in a disposable VM with no sound card in use: the spoken commands are
+synthesized clips, so nothing here says how it behaves with real speakers near a real microphone.
+
+| Check | Result |
+|---|---|
+| Language and voice, 8 sentences | 8/8, after two fixes: "en" gave an Australian voice, and a short Italian sentence with a file name was taken for English |
+| Given back to the recognizer | 4/4 understood, file names and "hexadecimal" split into words |
+| Always mode: command, question read, "la seconda", Allow with a click, answer read | the second report was moved; the microphone opened after the question was read, 0 characters of it heard |
+| Hold mode: right Option over the question being read | silent, then "la seconda" heard |
+| Right Option with a permission up | the microphone did not open, nothing allowed |
+| Esc, a click on the orb, a click on a way, while it reads | silent at once, 3/3 |
+
+A question with three ways (108 characters) takes 10 s to read, an answer of 96 characters 7 s.
+
+**Limits.** In always mode the voice cannot be interrupted by voice, since the microphone is closed.
+Real speakers and a real microphone, AirPods included, are still to be tried.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

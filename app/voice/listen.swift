@@ -24,6 +24,11 @@
 // part of the Rust app (experiments section 33).
 //
 //   mydive-listen [--locale it_IT] [--word myDive]... [--file clip.wav]
+//   mydive-listen --speak [--locale it_IT] [--file answer.caf]
+//
+// --speak is the other way round: it reads aloud the first line of stdin, with a voice of this Mac,
+// prints {"kind":"speaking","text":"<the voice>"} when the sound starts and {"kind":"done"} after
+// it, and stops when stdin closes. --file writes the sound there instead of playing it (tests).
 //                 [--device <CoreAudio UID>] [--gain 1.5] [--engine speech|dictation]
 //
 // --device picks an input instead of the system's (gone: the system's, said in a note);
@@ -33,6 +38,7 @@
 import AVFoundation
 import CoreAudio
 import Foundation
+import NaturalLanguage
 import Speech
 
 /// Lines come from the audio thread (levels) and from the recognizer's task: one at a time.
@@ -318,6 +324,7 @@ var deviceUID = ""
 var gain: Float = 1
 /// "speech", "dictation" or "" (speech where the Mac has it).
 var engine = ""
+var speaks = false
 var args = CommandLine.arguments.dropFirst().makeIterator()
 while let a = args.next() {
     switch a {
@@ -326,9 +333,85 @@ while let a = args.next() {
     case "--file": file = args.next()
     case "--device": deviceUID = args.next() ?? ""
     case "--engine": engine = args.next() ?? ""
+    case "--speak": speaks = true
     case "--gain": gain = min(max(Float(args.next() ?? "") ?? 1, 0.1), 8)
     default: fail("unknown argument \(a)")
     }
+}
+
+// --- speaking ----------------------------------------------------------------------------------
+
+/// The language of a sentence: the expected one unless it is surely English (an English task on an
+/// Italian Mac). Names of files and apps are English everywhere: they do not count.
+func language(of text: String, expected: String) -> String {
+    let likely = String(expected.prefix(2)).lowercased()
+    let plain = text.split(separator: " ").filter { word in
+        !word.contains { "._/\\0123456789".contains($0) } || word.last == "." && word.dropLast().allSatisfy(\.isLetter)
+    }
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(plain.joined(separator: " "))
+    let sure = recognizer.languageHypotheses(withMaximum: 1).first
+    guard plain.count >= 3, let sure, sure.value >= 0.8, sure.key == .english else { return likely }
+    return "en"
+}
+
+/// The best voice of this Mac for a language: the one macOS gives for it, unless a better one was
+/// downloaded (enhanced, premium). Never a joke one (Bells, Bad News).
+func voice(for language: String, expected: String) -> AVSpeechSynthesisVoice? {
+    // "it_IT" says which Italian, or which English, when it is that language.
+    let region = expected.replacingOccurrences(of: "_", with: "-")
+    let wanted = region.hasPrefix(language) && region.count > 2 ? region : language == "en" ? "en-US" : language
+    let usual = AVSpeechSynthesisVoice(language: wanted)
+        ?? AVSpeechSynthesisVoice.speechVoices().first { $0.language.hasPrefix(language) }
+    let better = AVSpeechSynthesisVoice.speechVoices()
+        .filter { $0.language.hasPrefix(language) && !$0.voiceTraits.contains(.isNoveltyVoice) }
+        .filter { $0.quality.rawValue > (usual?.quality.rawValue ?? 0) }
+        .max { ($0.quality.rawValue, $0.language == usual?.language ? 1 : 0)
+            < ($1.quality.rawValue, $1.language == usual?.language ? 1 : 0) }
+    return better ?? usual
+}
+
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    private let synthesizer = AVSpeechSynthesizer()
+    private var written: AVAudioFile?
+
+    func say(_ text: String, expected: String, to file: String?) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice(for: language(of: text, expected: expected), expected: expected)
+        synthesizer.delegate = self
+        emit("speaking", "\(utterance.voice?.name ?? "none") \(utterance.voice?.language ?? "")")
+        guard let file else { return synthesizer.speak(utterance) }
+        synthesizer.write(utterance) { buffer in
+            guard let pcm = buffer as? AVAudioPCMBuffer, pcm.frameLength > 0 else { return }
+            do {
+                if self.written == nil {
+                    self.written = try AVAudioFile(
+                        forWriting: URL(fileURLWithPath: file), settings: pcm.format.settings,
+                        commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
+                }
+                try self.written?.write(from: pcm)
+            } catch { fail(error.localizedDescription) }
+        }
+    }
+
+    static func end() -> Never {
+        emit("done")
+        exit(0)
+    }
+    func speechSynthesizer(_: AVSpeechSynthesizer, didFinish _: AVSpeechUtterance) { Self.end() }
+    func speechSynthesizer(_: AVSpeechSynthesizer, didCancel _: AVSpeechUtterance) { Self.end() }
+}
+
+if speaks {
+    guard let text = readLine(), !text.isEmpty else { Speaker.end() }
+    let speaker = Speaker()
+    speaker.say(text, expected: localeId.isEmpty ? Locale.preferredLanguages.first ?? "en" : localeId, to: file)
+    // The app went away, or wants silence: nobody is left talking.
+    Thread.detachNewThread {
+        while readLine() != nil {}
+        exit(0)
+    }
+    while true { try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
 }
 
 /// Commands on stdin, read from the start: "stop" (or stdin closing) ends listening, "flush"

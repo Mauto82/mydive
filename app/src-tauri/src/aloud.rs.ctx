@@ -1,0 +1,15 @@
+purpose: "What is read aloud and when: how a task ended, a choice with its ways, a call for a permission; and which way a spoken answer picks"
+
+tensions:
+  - "An answer is read by its first sentences, up to ENOUGH characters and never past AT_MOST: a long answer read whole was the reason to want it off. A sentence ends at a word that ends with a stop, so 'report-march.txt' is one word"
+  - "An ending the user caused (stop, mouse, no, leave it) is not read: they know"
+  - "A permission's text is fixed and names no action: what the model wants to do is written by the model, and a voice that read it would sound like myDive's own advice. The bubble shows it"
+  - "A number picks a way only when it is all that was said ('the first', 'option 2'): 'la prima settimana' is an answer in the user's words, and goes to the model as it is"
+
+conceptualTests:
+  - name: "Spoken answers to a choice"
+    steps:
+      - {action: "ways 'Tieni entrambi' and 'Sostituisci'; say 'la seconda'", expect: "Sostituisci"}
+      - {action: "say 'tieni entrambi'", expect: "the first way"}
+      - {action: "say 'lascia stare'", expect: "no way is picked and the task ends"}
+      - {action: "say 'la prima settimana'", expect: "the words go to the model as the answer"}

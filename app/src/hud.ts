@@ -6,6 +6,7 @@ import {
   onConfirmRequest,
   onFinished,
   onHeard,
+  type Heard,
   onHudSide,
   onKillSwitch,
   onSettingsSaved,
@@ -397,7 +398,9 @@ function stopCountdown() {
 }
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  if (counting !== undefined) api.voiceCancel();
+  // Usually taken before it gets here (talk.rs escape), unless another app holds the key.
+  if (aloud) api.voiceHush();
+  else if (counting !== undefined) api.voiceCancel();
   else if (!say.hidden && large()) idle();
   else if (orb.classList.contains("s-listen") && voice === "hold") dropTalking();
 });
@@ -434,12 +437,57 @@ function follow(on: boolean) {
   if (say.classList.contains("s-done") || say.classList.contains("s-listen")) idle();
 }
 
+/** An answer or a question is being read aloud: any click stops it, and does what it does. */
+let aloud = false;
+document.addEventListener("pointerdown", () => aloud && api.voiceHush(), true);
+
+/** While a choice waits, what is said answers it: the words show under its ways. */
+function heardForChoice(h: Heard) {
+  const line = $("choice-heard");
+  const tell = (text: string, live = false) => {
+    line.textContent = text;
+    line.classList.toggle("live", live);
+  };
+  switch (h.kind) {
+    case "words":
+      stopCountdown();
+      return tell(h.text || t("voice.listening"), true);
+    case "countdown": {
+      const end = Date.now() + h.ms;
+      const tick = () => tell(`${h.text} · ${t("voice.countdown", { s: Math.max(1, Math.ceil((end - Date.now()) / 1000)) })}`, true);
+      stopCountdown();
+      tick();
+      counting = window.setInterval(tick, 250);
+      return;
+    }
+    case "listening":
+      if (h.purpose === "hold") return tell(t("voice.listening"), true);
+      return tell(t("aloud.answerWake", { word: wakeName }));
+    case "follow":
+      return tell(h.on ? t("aloud.answer") : t("aloud.answerWake", { word: wakeName }));
+    case "off":
+      stopCountdown();
+      return tell(voice === "hold" ? t("aloud.answerHold") : "");
+    case "error":
+      stopCountdown();
+      return tell(said(h.notice));
+  }
+}
+
 function unmute() {
   if (mutedShown && orb.classList.contains("s-block")) idle();
   mutedShown = false;
 }
 onHeard((h) => {
-  if (running) return;
+  if (h.kind === "aloud") {
+    aloud = h.on;
+    if (!aloud && fades) fadeDone();
+    return;
+  }
+  if (running) {
+    if (choosing !== null) heardForChoice(h);
+    return;
+  }
   if (h.kind !== "status" && voiceStatus) {
     voiceStatus = false;
     // The cloud goes, but a click-to-talk under way stays one: the next click still runs it.
@@ -618,6 +666,7 @@ onConfirmRequest((r) => {
 });
 onConfirmDone((r) => {
   pending = choosing = null;
+  stopCountdown();
   only(null);
   show(r.allow ? "act" : "pause", t(r.allow ? "confirm.yes" : r.chose ? "choice.none" : "confirm.no"));
 });
@@ -645,6 +694,8 @@ function offer(r: ConfirmRequest) {
   otherWords(open, false);
   $("choice-else").hidden = open;
   choiceWords.placeholder = t(open ? "choice.answer" : "choice.placeholder");
+  $("choice-heard").textContent = voice === "hold" ? t("aloud.answerHold") : "";
+  $("choice-heard").classList.remove("live");
   only(choice);
   show("ask", said(r.what));
 }
@@ -677,6 +728,19 @@ choiceWords.addEventListener("keydown", (ev) => {
 
 /** How long a finished task's answer stays in always mode before the orb listens again. */
 const DONE_SHOWN_MS = 8000;
+/** The answer on screen goes by itself after a while, counted again once it has been read aloud. */
+let fades = false;
+let fading: number | undefined;
+function fadeDone() {
+  fades = true;
+  const shown = $("say-text").textContent;
+  window.clearTimeout(fading);
+  fading = window.setTimeout(() => {
+    if (aloud || $("say-text").textContent !== shown) return;
+    fades = false;
+    if (!running && !following && !large() && say.classList.contains("s-done")) idle();
+  }, DONE_SHOWN_MS);
+}
 
 // When the question was shown: a click right after is a click meant for what was there before
 // (a double click, or a bubble that appeared under the cursor), not an answer.
@@ -700,6 +764,7 @@ $("deny").onclick = () => answer(false);
 
 onFinished((r) => {
   running = false;
+  fades = false;
   pending = choosing = null;
   const state: OrbState = r.status === "done" ? "done" : PAUSED.has(r.status) ? "pause" : "block";
   // Done: the model's own words. Stopped: how, in plain words, and why underneath. Otherwise the
@@ -708,12 +773,7 @@ onFinished((r) => {
     speak(state, r.message.text || statusLabel(r.status));
     // Always listening: the answer goes after a while and the orb shows it listens again, so the
     // next command needs no click on the check (it heard anyway, but it looked finished).
-    if (voice === "always") {
-      const shown = $("say-text").textContent;
-      window.setTimeout(() => {
-        if (!running && !following && !large() && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
-      }, DONE_SHOWN_MS);
-    }
+    if (voice === "always") fadeDone();
   }
   // What was asked, to answer it with the next task.
   else if (r.status === "not_chosen") speak(state, said(r.message), false, statusLabel(r.status));

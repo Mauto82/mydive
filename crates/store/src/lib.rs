@@ -113,6 +113,17 @@ pub enum Voice {
     Always,
 }
 
+/// When myDive reads its answers aloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadAloud {
+    #[default]
+    Never,
+    /// The task was spoken.
+    IfSpoken,
+    Always,
+}
+
 /// The word always mode waits for at the start of a phrase. The Italian recognizer often drops
 /// "myDive", an English name it does not know, and keeps "Computer" (2026-12-20).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -170,6 +181,7 @@ pub struct Settings {
     /// "Messages"). The app, the CLI and the MCP server all apply them.
     pub hidden_apps: Vec<String>,
     pub voice: Voice,
+    pub read_aloud: ReadAloud,
     /// The language voice is heard in ("it_IT", "en_US"); empty: the system's.
     pub voice_locale: String,
     /// The microphone voice listens with, by its CoreAudio UID; empty: the system's input.
@@ -210,6 +222,7 @@ impl Default for Settings {
             displays: DisplayMode::All,
             hidden_apps: Vec::new(),
             voice: Voice::Off,
+            read_aloud: ReadAloud::Never,
             voice_locale: String::new(),
             mic: String::new(),
             mic_gain: 100,
@@ -644,6 +657,9 @@ mod tests {
         let s = store.settings().unwrap();
         assert_eq!(s.voice, Voice::Off);
         assert_eq!(s.voice_locale, "");
+        assert_eq!(s.read_aloud, ReadAloud::Never, "and it does not speak");
+        let name = serde_json::to_value(ReadAloud::IfSpoken).unwrap();
+        assert_eq!(name, "if_spoken");
         // Saved and read back under the names the settings page sends.
         let s = Settings {
             voice: Voice::Always,

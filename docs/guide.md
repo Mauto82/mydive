@@ -140,6 +140,21 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
   - Anyone the microphone hears can say the wake word, a call or a video included, and during
     those 15 seconds anyone can give the next command: keep an eye on the bubble.
 
+**Answers read aloud.** Off by default. **Read answers aloud** has three choices: never, only if you
+spoke the task, or always. It uses the Mac's own voices, and the text does not leave the Mac.
+
+- It reads the first sentence or two; the whole answer stays in the bubble.
+- To stop it, click anywhere on the orb or its bubble, press Esc, or hold right ⌥ to speak. While it
+  speaks the microphone is closed, or myDive would hear itself: always listening cannot be interrupted
+  by voice, and starts again when it has finished.
+- **A choice is read with its ways,** and you can say the answer: "the first", "two", the words on a
+  button, "never mind", or anything else in your own words. With always listening, and if you spoke the
+  task, just answer after the question: it shows for 3 seconds like a command, so you can cancel it.
+  Otherwise start with the wake word. With hold to talk, hold right ⌥ and say it.
+- **A permission is never given by voice:** myDive says that it needs you, and you click **Allow** or
+  **Deny**.
+- A better voice is picked by itself if you have downloaded one for your language in macOS.
+
 **Wake word.** "myDive" is an English name, and the Italian recognizer sometimes drops it
 altogether. If spoken commands are ignored, choose **Computer** as the wake word: in our tests it
 was recognized every time. Leave a short pause after the wake word.
@@ -173,7 +188,7 @@ A profile is advice, not a lock: the rules that must hold are enforced by myDive
 - **Keep screenshots of each run:** off by default. Turn it on when something goes wrong and you
   want to see why: each run's screenshots and the model's answers stay in a folder on your Mac.
 - The voice log (`~/Library/Logs/org.mydive.desktop/voice.log`) keeps how loud the input was and
-  how many characters were heard, never the words or the audio.
+  how many characters were heard or read aloud, never the words or the audio.
 
 ## The orb
 

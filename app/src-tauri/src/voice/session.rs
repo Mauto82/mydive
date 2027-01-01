@@ -67,6 +67,10 @@ pub enum Heard {
         on: bool,
         ms: u64,
     },
+    /// An answer or a question is being read aloud, or that is over: any click or Esc ends it.
+    Aloud {
+        on: bool,
+    },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
     Error {
