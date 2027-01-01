@@ -3019,3 +3019,49 @@ fn a_courtesy_after_a_checked_done_leaves_it_done() {
         (RunStatus::Done, 1, "Written. Anything else?")
     );
 }
+
+// --- a task that was spoken --------------------------------------------------------
+
+fn spoken() -> RunOptions {
+    RunOptions {
+        spoken: true,
+        ..with_choices()
+    }
+}
+
+#[test]
+fn a_spoken_question_answered_at_once_is_not_checked() {
+    let answer = || {
+        vec![
+            decide(vec![], true, "It is 84."),
+            decide(vec![], true, "ok"),
+        ]
+    };
+    let (res, seen, _, _) = choosing(answer(), Choice::Nothing, spoken());
+    assert_eq!((res.status, res.steps), (RunStatus::Done, 1));
+    assert_eq!(res.message, "It is 84.");
+    let first = &seen[1];
+    assert!(
+        first.contains("read aloud") && first.contains("becomes a button"),
+        "{first}"
+    );
+    // Typed, the same answer is checked as always, and the model is told nothing about a voice.
+    let (res, seen, _, _) = choosing(answer(), Choice::Nothing, with_choices());
+    assert_eq!((res.steps, res.verify_rounds), (2, 1));
+    assert!(!seen[1].contains("aloud"), "{}", seen[1]);
+}
+
+#[test]
+fn a_spoken_task_that_acted_is_checked() {
+    let (res, seen, _, _) = choosing(
+        vec![
+            wait("on it"),
+            decide(vec![], true, "done"),
+            decide(vec![], true, "The file is in the Trash."),
+        ],
+        Choice::Nothing,
+        spoken(),
+    );
+    assert_eq!((res.status, res.verify_rounds), (RunStatus::Done, 1));
+    assert_eq!(seen.last().unwrap(), "verify");
+}

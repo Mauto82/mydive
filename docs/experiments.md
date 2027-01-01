@@ -3133,6 +3133,139 @@ the right note.
   and several displays were not tried; the larger text sizes only in the browser preview. Nobody knows yet
   how often it asks in real work.
 
+## 84. Answers read aloud (2027-01-01)
+
+**Question.** Users asked for spoken answers. Can the app speak without hearing itself, with voices that
+cost nothing and send nothing out, and can a choice be answered by voice?
+
+**Test.** The voice is the Mac's own (AVSpeechSynthesizer), in the helper that already listens. Eight
+sentences synthesized to files; four of them given back to the recognizer, to see whether they can be
+understood. Then the real app in a disposable VM with no sound card in use: the spoken commands are
+synthesized clips, so nothing here says how it behaves with real speakers near a real microphone.
+
+| Check | Result |
+|---|---|
+| Language and voice, 8 sentences | 8/8, after two fixes: "en" gave an Australian voice, and a short Italian sentence with a file name was taken for English |
+| Given back to the recognizer | 4/4 understood, file names and "hexadecimal" split into words |
+| Always mode: command, question read, "la seconda", Allow with a click, answer read | the second report was moved; the microphone opened after the question was read, 0 characters of it heard |
+| Hold mode: right Option over the question being read | silent, then "la seconda" heard |
+| Right Option with a permission up | the microphone did not open, nothing allowed |
+| Esc, a click on the orb, a click on a way, while it reads | silent at once, 3/3 |
+
+A question with three ways (108 characters) takes 10 s to read, an answer of 96 characters 7 s.
+
+**Limits.** In always mode the voice cannot be interrupted by voice, since the microphone is closed.
+Real speakers and a real microphone, AirPods included, are still to be tried.
+
+## 85. The first spoken answers on a real Mac (2027-01-01)
+
+**Question.** Section 84 left real speakers and a real microphone untried. The first try, on the developer's
+Mac with its own speakers: "Computer, quanto fa 12 per 7? Spiegami come si calcola a mente."
+
+**What happened**, from the run history and the voice log (times and lengths, never words):
+
+| What | Cause |
+|---|---|
+| It ran as its first sentence only | 1.4 s of silence settle a phrase, and the microphone closed with the countdown |
+| 41 s, 5 steps, Calculator opened, for 12 × 7 | the model answers through the screen, then checks its answer |
+| The second sentence, said again: 36 s, and half an answer read | only the first sentence was read, and it was the check's evidence ("Verification: the only requirement is…"), not the answer |
+| The microphone took 9.0 s and 2.6 s to open after the voice | the Mac's audio service: that morning it had not answered within 10 s four times in a row |
+| myDive hearing itself through the speakers | did not happen: 0 characters heard after either reading |
+
+**Changes.** The microphone stays open during the countdown, and words said meanwhile go on with the
+command. A spoken task tells the model so: a question it can answer by thinking is answered in the first
+reply, which is not checked, and the final message is only the answer. The whole answer is read, up to 600
+characters.
+
+Skipping that check looked risky, so first the old runs: of about 1540 logged results, 10 said "done"
+without having done anything. All 10 are the second round of three tasks from the first evals (rename a
+file, make a folder, open a page), where the first round's result was probably still on screen. The held-out
+suite with `--spoken`, below, is the test of it.
+
+**Test.** `tasks-spoken.toml` in disposable VMs, glm-5.4: three questions, one about an open folder, one
+file to the Trash.
+
+| | Spoken (3 rounds) | The same words typed (2 rounds) |
+|---|---|---|
+| Passed | 15/15 | 10/10 |
+| Questions: steps | 1, 9/9 | 2 to 4 |
+| "quanto fa 12 × 7" opens Calculator | 0/3 | 2/2 |
+| The explanation asked for is in the final message | 3/3 | 1/2 |
+| Folder and Trash: done on screen and checked | 6/6 | 4/4 |
+
+The model's own time varied from 0.9 to 26.6 s a step that day, so steps say more than seconds.
+
+**The held-out suite with `--spoken`**, twice: all 30 first replies acted, so no task was "answered" instead
+of done. 28/30 passed. The two others are the Notes task: the model made the note both times, and the
+script that checks it did not answer within 120 s.
+
+**The real app** in a VM, with clips in place of the microphone:
+
+| Check | Result |
+|---|---|
+| Two sentences 2.2 s apart | one command with both; 1 step, 10.5 s, all 218 characters read, only the answer in the bubble |
+| Esc during the countdown; a click on the orb while the second sentence is spoken | cancelled, nothing ran |
+| "annulla" during the countdown, then "Computer, quanto fa 9 per 6" | called off, then the new command in the same listening: 1 step, 1.8 s |
+
+**Second try on the real Mac**, the same day. The question was answered in one step (15.8 s, all of them the
+model's) without Calculator, but the second sentence was lost again: no word came out of the recognizer in the
+3 s of the countdown. The log cannot tell whether somebody spoke, since it kept no sound levels. The same
+recognizer on the same Mac, given a clip with a pause of 4.1 s instead of 2.2 s, shows how it can happen:
+
+| | Seconds from the start of the clip |
+|---|---|
+| First phrase settled, countdown starts | 4.60 |
+| The second sentence begins | 7.16 |
+| The countdown ends | 7.60 |
+| Its first word comes out | 7.93 |
+
+So the helper now says at once when somebody begins to speak, and a countdown that ends in that moment waits
+for the word, 1.6 s at most. The voice log says it too, for a command that waits. In the real app in
+a VM, with the second sentence starting 0.8 s and 0.1 s before the end of the countdown, its first word came
+out 0.6 s and 1.1 s after the end: both times one command with the two sentences. Started after the end, it
+is still lost.
+
+The Mac's audio service was slow in this try too: 7.1 s to open the microphone, and 7.5 s to read 15
+characters, which take about 2. Together that is half a minute for a one-line answer.
+
+**Third try on the real Mac.** The first question went well, twice: one step, 1.9 s and 1.6 s, and with the
+audio service restarted the microphone opened in 0.3 s and the answer was read in 2.9 s. The second question,
+said without the wake word, was called off by itself a quarter of a second after it was understood, 3 times
+out of 3 with the one of the second try. The tick that notices that the wait for a command is over hides the
+bubble, and since the microphone stays open during the countdown that hid and cancelled the command that had
+just come. Every command without a wake word was hit, an answer to a choice included; the VM tests above all
+began with "Computer". A test with the clock running now covers it, and in the VM: three questions in a row,
+two without the wake word, 3/3 answered; a choice answered with "la seconda" was taken as the second way.
+The file itself had not moved after two permissions when the VM was closed; the same task typed moved the
+right file, after a cmd+delete that did nothing. That one is older than the voice and is not fixed here: over
+the logged runs since December, going by what the model saw at the next step, cmd+delete did nothing 46 times
+out of 48 and cmd+backspace worked 12 out of 12. myDive sends "delete" as the forward delete key, and the key
+a Mac calls delete is the other one.
+
+The recognizer writes "a mente" as "la mente". With "12 × 7" in the same sentence the model understood it
+(3/3); said alone as the second question, it once explained what the mind is.
+
+**Fourth try on the real Mac.** Three questions in a row, the last two without the wake word, went well (1 step
+each, 2.9 to 6.6 s). "Apri le note" and right after it "annulla" opened Notes: less than 1.4 s apart they
+settle as one phrase, and the task that ran was "Apri le note, annulla". "Annulla" counted only as a phrase of
+its own. It now also counts at the end of one. What the recognizer gives, with the wake word and the same voice:
+
+| Said | Settled as | Pause given |
+|---|---|---|
+| apri le note, 0.1 s, annulla | Computer, apri le note annulla | none |
+| apri le note, 0.4 s, annulla | Computer, apri le note annulla | none |
+| apri le note, 0.8 s, annulla | Computer, apri le note annulla | before annulla |
+| apri le note, 1.2 s, no, annulla | Computer, apri le note, no annulla | before no |
+| clicca su, 0.8 s, annulla | Computer clicca su annulla | before annulla |
+| premi il pulsante annulla | Premi il pulsante, annulla | none |
+
+So neither a pause nor a comma tells the two meanings apart: the word before does ("su", "pulsante", "premi").
+In the real app in a VM the 0.1 s and 0.8 s ones are called off with no countdown, and "clicca su annulla"
+counts down and runs.
+
+**Limits.** Real microphone: only these four tries, and none with AirPods. Other talk in the room during the
+countdown can end up in the command.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

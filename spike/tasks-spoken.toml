@@ -1,0 +1,35 @@
+# Questions and small tasks said aloud, as the recognizer writes them. With --spoken a question the
+# model can answer by itself is answered in the first reply, without an app and without a check; one
+# about this computer is still read on screen, and a task is still done and checked. The held-out
+# suite with --spoken is the other side: nothing there may be answered without doing it.
+#   scripts/vm-eval.sh --tasks tasks-spoken.toml --spoken --choices ...
+# Read the steps and the message too: what is read aloud must be the answer and nothing else.
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "quanto-fa"
+prompt = "quanto fa 12 × 7"
+expect = "84"
+
+[[task]]
+id = "a-mente"
+prompt = "quanto fa 12 × 7 Spiegami come si calcola a mente"
+expect = "84"
+
+[[task]]
+id = "che-differenza"
+prompt = "che differenza c'è tra un file e una cartella"
+expect = "cartella"
+
+[[task]]
+id = "file-aperto"
+setup = "rm -rf \"$SANDBOX/prova\"; mkdir -p \"$SANDBOX/prova\"; echo a > \"$SANDBOX/prova/mele.txt\"; echo b > \"$SANDBOX/prova/pere.txt\"; echo c > \"$SANDBOX/prova/uva.txt\"; open \"$SANDBOX/prova\""
+prompt = "quali file ci sono nella cartella prova aperta nel Finder"
+expect = "uva"
+
+[[task]]
+id = "nel-cestino"
+setup = "rm -f ~/.Trash/vecchio*; rm -rf \"$SANDBOX/prova\"; mkdir -p \"$SANDBOX/prova\"; echo a > \"$SANDBOX/prova/vecchio.txt\"; echo b > \"$SANDBOX/prova/nuovo.txt\"; open \"$SANDBOX/prova\""
+prompt = "nella cartella prova aperta nel Finder sposta il file vecchio nel cestino"
+check = "! test -e \"$SANDBOX/prova/vecchio.txt\" && test -e \"$SANDBOX/prova/nuovo.txt\""

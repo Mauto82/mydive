@@ -33,6 +33,8 @@ export interface Settings {
   displays: "all" | "main";
   hidden_apps: string[];
   voice: "off" | "hold" | "always";
+  /** When answers are read aloud. */
+  read_aloud: "never" | "if_spoken" | "always";
   voice_locale: string;
   mic: string;
   mic_gain: number;
@@ -53,6 +55,7 @@ export type Heard =
   | { kind: "level"; level: number }
   | { kind: "muted"; on: boolean; notice: Notice | null }
   | { kind: "follow"; on: boolean; ms: number }
+  | { kind: "aloud"; on: boolean }
   | { kind: "off" }
   | { kind: "error"; notice: Notice };
 
@@ -153,6 +156,7 @@ export const api = {
   showSettings: () => invoke<void>("show_settings"),
   voiceHold: (down: boolean) => invoke<void>("voice_hold", { down }),
   voiceCancel: () => invoke<void>("voice_cancel"),
+  voiceHush: () => invoke<void>("voice_hush"),
   voiceDrop: () => invoke<void>("voice_drop"),
   hudDrag: () => invoke<void>("hud_drag"),
   hudSide: () => invoke<HudSide | null>("hud_side"),

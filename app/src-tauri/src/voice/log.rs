@@ -47,7 +47,8 @@ fn open(dir: PathBuf) -> Option<File> {
 /// was heard only how long it was.
 pub fn loggable(line: &str, parsed: Option<&Line>) -> Option<String> {
     match parsed.map(|l| l.kind.as_str()) {
-        Some("level" | "silent") => None,
+        // Who speaks matters only to a command that waits: session.rs says it then.
+        Some("level" | "silent" | "talking" | "quiet") => None,
         Some(kind @ ("partial" | "final")) => Some(format!(
             "{kind}: {} characters",
             parsed.map_or(0, |l| l.text.chars().count())

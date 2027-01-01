@@ -3,7 +3,7 @@
 //! (Cmd+Shift+Escape, on Windows Ctrl+Alt+Escape) stops a run.
 //!
 //! One file per area, each with its own part of the state (AppState): tasks.rs a run, talk.rs the
-//! voice (how listening works is in voice/), questions.rs what the orb asks, hud.rs the orb's
+//! voice (how listening and speaking work is in voice/), aloud.rs what is read aloud, questions.rs what the orb asks, hud.rs the orb's
 //! window, guide.rs guide mode's ring, settings.rs, keys.rs, profiles.rs and drivers.rs the
 //! settings window, tray.rs the menu bar, socket.rs, relay.rs and wire.rs Claude, system.rs what
 //! macOS and Windows do each in its way. This file puts them together.
@@ -16,6 +16,7 @@ use mydive_store::{Settings, Store};
 use tauri::{App, AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
+mod aloud;
 mod drivers;
 mod guide;
 mod hud;
@@ -157,7 +158,7 @@ pub fn run() {
                         return;
                     }
                     if shortcut == &talk::escape() {
-                        app.state::<AppState>().talk.cancel_countdown();
+                        talk::escaped(app);
                     }
                     if shortcut == &kill_switch() {
                         kill(app);
@@ -200,6 +201,7 @@ pub fn run() {
             talk::voice_hold,
             talk::voice_cancel,
             talk::voice_drop,
+            talk::voice_hush,
             talk::list_mics,
             talk::mic_test_start,
             talk::mic_test_stop,

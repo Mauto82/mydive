@@ -1,0 +1,6 @@
+purpose: "Reads one short text aloud through the helper, one at a time, and stops at once"
+
+tensions:
+  - "Silence is killing the helper, not asking it to stop: a voice that finishes its sentence after Esc is still talking over the user"
+  - "A text that takes longer than SPEAK_LIMIT (40 s) is cut: the microphone and Claude's clients wait for the voice, and a stuck helper would keep both out for ever"
+  - "A Mac that cannot speak says nothing about it, only the voice log does: the answer is in the bubble anyway, and an error in its place would hide it"
