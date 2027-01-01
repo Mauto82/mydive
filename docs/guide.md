@@ -131,7 +131,8 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
     held down, for example typing @ or #.
 - **Always listening.** Pause, then start with the wake word: "myDive, open Calculator".
   - The command shows in the bubble for 3 seconds before it runs. To cancel it, click the orb,
-    press Esc or press `⌘⇧⎋`.
+    press Esc, press `⌘⇧⎋` or say "cancel" (or "annulla").
+  - You can go on speaking during those 3 seconds: what you say is added, and the 3 seconds start again.
   - **One command after another.** When a spoken task is done, say the next command within 15
     seconds without the wake word: "make it bigger", "now close everything". The bubble says so
     while it waits. Each command knows the ones before it in the conversation: "draw a circle",
@@ -139,6 +140,24 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
     seconds of silence the wake word is needed again.
   - Anyone the microphone hears can say the wake word, a call or a video included, and during
     those 15 seconds anyone can give the next command: keep an eye on the bubble.
+
+**Answers read aloud.** Off by default. **Read answers aloud** has three choices: never, only if you
+spoke the task, or always. It uses the Mac's own voices, and the text does not leave the Mac.
+
+- It reads the whole answer, which stays in the bubble too. Of a very long one it reads about a minute
+  and says that the rest is in the bubble.
+- A question you speak ("what is 12 times 7?", "explain…") is answered at once, in a few sentences, without
+  opening an app. What has to be looked up, or is on your Mac, it still reads on the screen.
+- To stop it, click anywhere on the orb or its bubble, press Esc, or hold right ⌥ to speak. While it
+  speaks the microphone is closed, or myDive would hear itself: always listening cannot be interrupted
+  by voice, and starts again when it has finished.
+- **A choice is read with its ways,** and you can say the answer: "the first", "two", the words on a
+  button, "never mind", or anything else in your own words. With always listening, and if you spoke the
+  task, just answer after the question: it shows for 3 seconds like a command, so you can cancel it.
+  Otherwise start with the wake word. With hold to talk, hold right ⌥ and say it.
+- **A permission is never given by voice:** myDive says that it needs you, and you click **Allow** or
+  **Deny**.
+- A better voice is picked by itself if you have downloaded one for your language in macOS.
 
 **Wake word.** "myDive" is an English name, and the Italian recognizer sometimes drops it
 altogether. If spoken commands are ignored, choose **Computer** as the wake word: in our tests it
@@ -173,7 +192,7 @@ A profile is advice, not a lock: the rules that must hold are enforced by myDive
 - **Keep screenshots of each run:** off by default. Turn it on when something goes wrong and you
   want to see why: each run's screenshots and the model's answers stay in a folder on your Mac.
 - The voice log (`~/Library/Logs/org.mydive.desktop/voice.log`) keeps how loud the input was and
-  how many characters were heard, never the words or the audio.
+  how many characters were heard or read aloud, never the words or the audio.
 
 ## The orb
 

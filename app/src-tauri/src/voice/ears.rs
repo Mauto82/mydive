@@ -24,6 +24,8 @@ pub trait Host: Clone + Send + 'static {
     fn tell(&self, heard: Heard);
     /// Where a listening writes what the helper did.
     fn log(&self) -> Log;
+    /// A spoken command counts down (true), or no longer does.
+    fn counting(&self, on: bool);
     /// A listening is over: the words to run, or (always mode, nothing for myDive) an empty text
     /// to listen again.
     fn heard(&self, text: String, purpose: Purpose);
@@ -50,7 +52,7 @@ pub struct Ears {
     helper: Helper,
     now: Mutex<Option<Listening>>,
     next: AtomicU64,
-    /// The spoken command waiting out its countdown, by token; cancelling clears it.
+    /// The listening whose command waits out its countdown; cancelling clears it.
     counting: Mutex<Option<u64>>,
     /// Always-mode listenings in a row that ended soon after they started.
     quick_ends: AtomicU32,
@@ -162,6 +164,7 @@ impl Ears {
                 return;
             };
             let mut live = live.lock().unwrap();
+            self.call_off(id, &mut live, host);
             let todo = live.session.tick(stopping, Instant::now());
             self.act(id, todo, &mut live.log, host);
         }
@@ -183,6 +186,8 @@ impl Ears {
                 live.log.say(&kept);
             }
             let Some(line) = parsed else { continue };
+            // Before the line: words that go on with a cancelled command would bring it back.
+            self.call_off(id, &mut live, host);
             let now = Instant::now();
             let todo = if line.kind == "ready" {
                 live.session.opened(self.take_follow(purpose), now)
@@ -196,10 +201,32 @@ impl Ears {
         }
     }
 
+    /// A command cancelled by Esc or a click: the microphone stays open for another one.
+    fn call_off(&self, id: u64, live: &mut Live, host: &impl Host) {
+        if live.session.counting() && !self.counts(id) {
+            live.log.say("command cancelled");
+            let todo = live.session.call_off();
+            self.act(id, todo, &mut live.log, host);
+        }
+    }
+
     fn act(&self, id: u64, todo: Vec<Do>, log: &mut Log, host: &impl Host) {
         for step in todo {
             match step {
-                Do::Tell(heard) => host.tell(heard),
+                Do::Tell(heard) => {
+                    match heard {
+                        Heard::Countdown { .. } => {
+                            *self.counting.lock().unwrap() = Some(id);
+                            host.counting(true);
+                        }
+                        Heard::Off if self.counts(id) => {
+                            self.counting.lock().unwrap().take();
+                            host.counting(false);
+                        }
+                        _ => {}
+                    }
+                    host.tell(heard);
+                }
                 Do::Log(line) => log.say(&line),
                 Do::Flush => self.send(id, "flush"),
                 Do::Stop => self.send(id, "stop"),
@@ -234,6 +261,7 @@ impl Ears {
         };
         let Some(mut ended) = ended else {
             // Cancelled: what was heard goes nowhere.
+            host.counting(false);
             return;
         };
         let _ = ended.child.wait();
@@ -244,7 +272,14 @@ impl Ears {
             host.tell(heard);
         }
         match ending.next {
-            Next::Run(text) => host.heard(text, purpose),
+            Next::Run { text, wait } => {
+                let runs = purpose == Purpose::Hold || self.wait_out(id, wait);
+                host.counting(false);
+                if !runs {
+                    host.tell(Heard::Off);
+                }
+                host.heard(if runs { text } else { String::new() }, purpose);
+            }
             Next::Again(count) => {
                 std::thread::sleep(relisten_delay(self.count(count)));
                 host.heard(String::new(), purpose);
@@ -331,6 +366,7 @@ impl Ears {
     pub fn cancel_countdown(&self) {
         self.counting.lock().unwrap().take();
         self.follow(false);
+        self.conversing.store(false, Ordering::SeqCst);
     }
 
     /// The command just heard was said in a conversation: it follows the last run.
@@ -344,18 +380,25 @@ impl Ears {
         self.follow.store(on, Ordering::SeqCst);
     }
 
-    /// Waits `d` for a spoken command to be cancelled. True when it was not: the command runs.
-    pub fn countdown(&self, d: Duration) -> bool {
-        let token = self.next.fetch_add(1, Ordering::Relaxed);
-        *self.counting.lock().unwrap() = Some(token);
-        let end = Instant::now() + d;
+    /// Whether the command of listening `id` was heard and not cancelled.
+    fn counts(&self, id: u64) -> bool {
+        *self.counting.lock().unwrap() == Some(id)
+    }
+
+    /// Waits out the rest of a countdown. True when it was not cancelled: the command runs.
+    fn wait_out(&self, id: u64, rest: Duration) -> bool {
+        let end = Instant::now() + rest;
         while Instant::now() < end {
             std::thread::sleep(Duration::from_millis(50));
-            if *self.counting.lock().unwrap() != Some(token) {
+            if !self.counts(id) {
                 return false;
             }
         }
-        self.counting.lock().unwrap().take() == Some(token)
+        self.counting
+            .lock()
+            .unwrap()
+            .take_if(|n| *n == id)
+            .is_some()
     }
 
     pub fn purpose(&self) -> Option<Purpose> {
@@ -389,6 +432,7 @@ mod tests {
         fn log(&self) -> Log {
             Log::open(None)
         }
+        fn counting(&self, _: bool) {}
         fn heard(&self, text: String, purpose: Purpose) {
             let _ = self.0.send(News::Heard(text, purpose));
         }
@@ -512,18 +556,46 @@ mod tests {
 
     #[test]
     fn a_cancelled_command_does_not_run() {
-        let ears = Arc::new(Ears::default());
-        assert!(
-            ears.countdown(Duration::from_millis(100)),
-            "not cancelled: runs"
+        // With the microphone open: it goes on listening, and the next command is taken.
+        let script = r#"echo '{"kind":"ready"}'
+            echo '{"kind":"final","text":"myDive apri le note"}'
+            sleep 1
+            echo '{"kind":"final","text":"myDive apri il calendario"}'
+            read order
+            echo '{"kind":"done"}'"#;
+        let (ears, host, rx) = ears("calloff", script);
+        listen(&ears, &host, Purpose::Always);
+        let until = |wanted: fn(&News) -> bool| {
+            std::iter::from_fn(|| Some(next(&rx)))
+                .find(&wanted)
+                .unwrap()
+        };
+        until(|n| matches!(n, News::Told(Heard::Countdown { .. })));
+        ears.cancel_countdown();
+        until(|n| *n == News::Told(Heard::Off));
+        assert_eq!(ears.purpose(), Some(Purpose::Always));
+        let ran = until(|n| matches!(n, News::Heard(..)));
+        assert_eq!(
+            ran,
+            News::Heard("apri il calendario".into(), Purpose::Always)
         );
-        let e = ears.clone();
-        let canceller = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            e.cancel();
-        });
-        assert!(!ears.countdown(Duration::from_secs(5)));
-        canceller.join().unwrap();
+    }
+
+    #[test]
+    fn a_command_is_cancelled_after_its_listening_ended_too() {
+        let script = r#"echo '{"kind":"ready"}'
+            echo '{"kind":"final","text":"myDive apri le note"}'
+            echo '{"kind":"done"}'"#;
+        let (ears, host, rx) = ears("late", script);
+        listen(&ears, &host, Purpose::Always);
+        while !matches!(next(&rx), News::Told(Heard::Countdown { .. })) {}
+        while ears.purpose().is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ears.cancel_countdown();
+        assert_eq!(next(&rx), News::Told(Heard::Off));
+        // Nothing to run: listen again.
+        assert_eq!(next(&rx), News::Heard(String::new(), Purpose::Always));
     }
 
     #[test]

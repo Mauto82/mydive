@@ -126,6 +126,20 @@ pub fn alone_task(task: &str) -> String {
     format!("{task}\n\n{ALONE_TEXT}")
 }
 
+/// A task that was spoken (RunOptions spoken): the app only. Goes after the task, for the whole run,
+/// so the final message that answers a check is for the user's ears too.
+const SPOKEN_TEXT: &str = "I said this aloud, and your final message is read aloud to me. If I ask \
+something you can answer by thinking, such as a calculation, an explanation or an idea, answer at \
+once in your first reply, with done true and no actions: do not open an app for it. Anything on this \
+computer, and any fact that has to be looked up, you still read on screen. The final message is only \
+the answer, in the language I spoke: a few whole sentences that are easy to follow by ear, with no \
+lists and no markup. Keep checks, requirements and evidence out of it.";
+
+/// The task as the model gets it when it was spoken.
+pub fn spoken_task(task: &str) -> String {
+    format!("{task}\n\n{SPOKEN_TEXT}")
+}
+
 /// Ways to choose from (RunOptions choices): the app only. Goes after the task.
 const CHOICES_TEXT: &str = "If you cannot do this as I asked, or there are clearly different ways \
 and the one I want changes the result, do not put a question in words: I answer only with buttons. \
@@ -325,6 +339,13 @@ pub fn verify_text(task: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spoken_task_does_not_look_like_one_that_quotes_text() {
+        let task = spoken_task("quanto fa 12 per 7?");
+        assert!(task.starts_with("quanto fa 12 per 7?\n\n"));
+        assert!(!verify_text(&task).contains(EXACT_TEXT));
+    }
 
     fn prev(task: &str, outcome: &str) -> Previous {
         Previous {

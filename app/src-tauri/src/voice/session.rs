@@ -11,11 +11,20 @@ use serde::Serialize;
 use super::Purpose;
 use super::helper::Line;
 use super::silence::{MIC_GAP, MUTED_AFTER, Silence, quiet_error};
-use super::wake::{FOLLOW_UP, Settled, Wake, wake_command_for};
+use super::wake::{FOLLOW_UP, Settled, Wake, calls_off, ends_called_off, wake_command_for};
 use crate::notices;
 
 /// How long a pause settles a phrase in always mode: the command is taken once the speaker stops.
 pub const SILENCE: Duration = Duration::from_millis(1400);
+/// How long a spoken command (always mode) shows before it runs: time to cancel it with a click
+/// on the orb, Esc or the kill switch, and to go on speaking. Anyone near the microphone, or a
+/// video or a call, can say "myDive, …".
+pub const COUNTDOWN: Duration = Duration::from_secs(3);
+/// How long a command whose countdown is over waits for the words of somebody who is speaking: one
+/// comes out about 1.3 s after it starts (experiments section 61).
+const WORD_LAG: Duration = Duration::from_millis(1600);
+/// How long a command can go on growing: other talk in the room must not hold it forever.
+const GROWS: Duration = Duration::from_secs(30);
 /// The longest hold. A hold that goes on longer (a key up that never came) is dropped, not run.
 pub const HOLD_LIMIT: Duration = Duration::from_secs(60);
 /// How long the microphone may take to open, a speech model download aside.
@@ -67,6 +76,10 @@ pub enum Heard {
         on: bool,
         ms: u64,
     },
+    /// An answer or a question is being read aloud, or that is over: any click or Esc ends it.
+    Aloud {
+        on: bool,
+    },
     /// Nothing to run (listening ended, a phrase was not for myDive, a command was cancelled).
     Off,
     Error {
@@ -92,7 +105,11 @@ pub enum Do {
 /// What comes after a listening.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Next {
-    Run(String),
+    /// These words, once `wait` is over too: the helper ended before the countdown did.
+    Run {
+        text: String,
+        wait: Duration,
+    },
     /// Always mode: listen again, after a wait that grows with the quick ends in a row.
     Again(QuickEnds),
     Rest,
@@ -134,8 +151,16 @@ pub struct Session {
     following: bool,
     finals: Vec<String>,
     partial: String,
-    /// The command of an always-mode listening.
+    /// The command of an always-mode listening: it runs when `due` comes, and until then what is
+    /// said goes on with it. No `due`: the user is speaking again.
     command: Option<String>,
+    due: Option<Instant>,
+    /// When the command's first phrase was taken.
+    taken: Instant,
+    /// The countdown is over: the command is as it is.
+    over: bool,
+    /// Since when somebody is speaking, whether or not words came out of it yet.
+    talking: Option<Instant>,
     /// The last line about the input's sound, and whether none came for MIC_GAP.
     sound: Instant,
     lost: bool,
@@ -165,6 +190,10 @@ impl Session {
             finals: Vec::new(),
             partial: String::new(),
             command: None,
+            due: None,
+            taken: now,
+            over: false,
+            talking: None,
             sound: now,
             lost: false,
             levels: 0,
@@ -213,7 +242,11 @@ impl Session {
                 vec![self.words_so_far()]
             }
             // The command is taken; what comes while the helper stops does not count.
-            ("partial" | "final", Purpose::Always) if self.command.is_some() => vec![],
+            ("partial" | "final", Purpose::Always) if self.over => vec![],
+            ("partial", Purpose::Always) if self.command.is_some() => {
+                self.going_on(&line.text, now)
+            }
+            ("final", Purpose::Always) if self.command.is_some() => self.grown(&line, now),
             ("partial", Purpose::Always) => self.speaking(line.text, now),
             ("final", Purpose::Always) => self.settled(&line, now),
             ("note", _) if line.code == notices::helper::MIC_ALLOWED.code => {
@@ -233,6 +266,17 @@ impl Session {
                 Err(_) => vec![],
             },
             ("silent", _) => self.silent(now),
+            ("talking", _) => {
+                self.talking = Some(now);
+                match self.counting() {
+                    true => vec![Do::Log("somebody speaks while the command waits".into())],
+                    false => vec![],
+                }
+            }
+            ("quiet", _) => {
+                self.talking = None;
+                vec![]
+            }
             ("error", _) => {
                 self.error = Some(line.notice());
                 // The helper can go on sending levels after its recognizer failed: the meter
@@ -276,8 +320,14 @@ impl Session {
         let taken = |how: &str| Do::Log(format!("settled: {how}"));
         match self.wake.settle(phrase, now) {
             Settled::Command(text) => {
-                self.command = Some(text.clone());
-                vec![taken("command"), Do::Tell(Heard::Words { text }), Do::Stop]
+                // It came: the clock has nothing to say about the wait for it.
+                (self.armed, self.following) = (false, false);
+                if ends_called_off(&text, &line.text, &line.pauses) {
+                    return self.called_off();
+                }
+                self.command = Some(text);
+                self.taken = now;
+                vec![taken("command"), self.count(now)]
             }
             Settled::Armed => vec![
                 taken("myDive alone, waiting for the command"),
@@ -295,6 +345,72 @@ impl Session {
                 Do::Tell(Heard::Off),
             ],
         }
+    }
+
+    /// The command shows, and runs in COUNTDOWN. The microphone stays open: a pause between two
+    /// sentences is as long as the one that settles a phrase, and the second one was lost.
+    fn count(&mut self, now: Instant) -> Do {
+        self.changed = None;
+        self.due = Some(now + COUNTDOWN);
+        Do::Tell(Heard::Countdown {
+            text: self.command.clone().unwrap_or_default(),
+            ms: COUNTDOWN.as_millis() as u64,
+        })
+    }
+
+    /// More words while the command counts down: it waits for them.
+    fn going_on(&mut self, more: &str, now: Instant) -> Vec<Do> {
+        if more.trim().is_empty() || now.duration_since(self.taken) >= GROWS {
+            return vec![];
+        }
+        self.due = None;
+        self.changed = Some(now);
+        vec![Do::Tell(Heard::Words {
+            text: self.with(more),
+        })]
+    }
+
+    /// They are over: part of the command, or the end of it ("annulla").
+    fn grown(&mut self, line: &Line, now: Instant) -> Vec<Do> {
+        let more = &line.text;
+        if calls_off(more) || ends_called_off(more, more, &line.pauses) {
+            return self.called_off();
+        }
+        // Words that came too late to hold it back are not added either.
+        if self.due.is_some() && now.duration_since(self.taken) >= GROWS {
+            return vec![];
+        }
+        self.command = Some(self.with(more));
+        vec![
+            Do::Log("settled: the command goes on".into()),
+            self.count(now),
+        ]
+    }
+
+    /// The command with the words said after it, without a wake word said again.
+    fn with(&self, more: &str) -> String {
+        let more = wake_command_for(self.wake.word, more).unwrap_or_else(|| more.trim().into());
+        format!("{} {more}", self.command.as_deref().unwrap_or_default())
+            .trim()
+            .to_string()
+    }
+
+    /// A command is waiting to run, or for the rest of its words: it can still be called off.
+    pub fn counting(&self) -> bool {
+        self.command.is_some() && !self.over
+    }
+
+    /// The user said so.
+    fn called_off(&mut self) -> Vec<Do> {
+        let mut todo = vec![Do::Log("settled: called off".into())];
+        todo.extend(self.call_off());
+        todo
+    }
+
+    /// The command does not run; the microphone goes on listening for another.
+    pub fn call_off(&mut self) -> Vec<Do> {
+        (self.command, self.due, self.changed) = (None, None, None);
+        vec![Do::Tell(Heard::Off)]
     }
 
     fn level(&mut self, level: f32, now: Instant) -> Vec<Do> {
@@ -357,6 +473,17 @@ impl Session {
                     self.changed = None;
                     todo.push(Do::Flush);
                 }
+                // Somebody began to speak just before the end: their first word is on its way. Only
+                // that long: in a noisy room somebody always is.
+                let speaking = |due: Instant| {
+                    let from = self.talking.filter(|t| *t <= due);
+                    from.is_some_and(|t| now < t.max(due - WORD_LAG) + WORD_LAG)
+                };
+                if self.due.is_some_and(|t| now >= t && !speaking(t)) {
+                    self.due = None;
+                    self.over = true;
+                    todo.push(Do::Stop);
+                }
                 // A bare "myDive" or a conversation that got no command: the bubble goes.
                 let (armed, following) = (self.wake.armed(now), self.wake.following(now));
                 if self.following && !following {
@@ -388,10 +515,17 @@ impl Session {
             // the words already shown.
             Purpose::Hold => Some(all_words(&self.finals, &self.partial).trim().to_string())
                 .filter(|t| !t.is_empty() && error.is_none()),
-            Purpose::Always => self.command.clone(),
+            // Cut off while the user was still adding to it: not the command they meant.
+            Purpose::Always => self
+                .command
+                .clone()
+                .filter(|_| self.over || self.due.is_some()),
         };
+        let wait = self
+            .due
+            .map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
         let (tell, next) = match (command, error) {
-            (Some(text), _) => (None, Next::Run(text)),
+            (Some(text), _) => (None, Next::Run { text, wait }),
             (None, Some(notice)) => {
                 // A lost microphone, or an audio service that did not answer: once the user
                 // restarts it (or the input comes back), always mode is listening again, slower
@@ -533,6 +667,18 @@ mod tests {
         Do::Tell(Heard::Words { text: text.into() })
     }
 
+    fn countdown(text: &str) -> Do {
+        let text = text.into();
+        Do::Tell(Heard::Countdown { text, ms: 3000 })
+    }
+
+    fn run_now(text: &str) -> Next {
+        Next::Run {
+            text: text.into(),
+            wait: Duration::ZERO,
+        }
+    }
+
     fn error(kind: &mydive_core::notice::Kind) -> Option<Heard> {
         Some(Heard::Error {
             notice: kind.plain(),
@@ -549,7 +695,7 @@ mod tests {
         run.says("done", "");
         assert!(run.session.done());
         let all = "apri le note e scrivi ciao".to_string();
-        assert_eq!(run.end(), (None, Next::Run(all)));
+        assert_eq!(run.end(), (None, run_now(&all)));
     }
 
     #[test]
@@ -574,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn always_mode_takes_one_command_and_nothing_after_it() {
+    fn always_mode_takes_one_command_and_nothing_after_its_countdown() {
         let mut run = Run::open(Purpose::Always);
         assert_eq!(run.says("partial", "che bella"), [], "not for myDive");
         assert_eq!(
@@ -586,14 +732,163 @@ mod tests {
             run.says("final", "myDive, apri le note"),
             [
                 Do::Log("settled: command".into()),
-                words("apri le note"),
-                Do::Stop
+                countdown("apri le note")
             ]
         );
+        assert_eq!(run.tick_with_sound(secs(2)), []);
+        assert_eq!(run.tick_with_sound(secs(1)), [Do::Stop]);
         assert_eq!(run.says("partial", "elimina"), []);
         assert_eq!(run.says("final", "myDive, elimina tutto"), []);
         run.says("done", "");
-        assert_eq!(run.end(), (None, Next::Run("apri le note".into())));
+        assert_eq!(run.end(), (None, run_now("apri le note")));
+    }
+
+    #[test]
+    fn a_second_sentence_goes_on_with_the_command() {
+        let mut run = Run::open(Purpose::Always);
+        run.says("final", "myDive, quanto fa 12 × 7?");
+        run.tick_with_sound(secs(2));
+        assert_eq!(
+            run.says("partial", "Spiegami"),
+            [words("quanto fa 12 × 7? Spiegami")]
+        );
+        // The countdown waits for the sentence, as long as it takes.
+        assert_eq!(run.tick_with_sound(secs(1)), []);
+        run.says("partial", "Spiegami come");
+        assert_eq!(run.tick_with_sound(SILENCE), [Do::Flush]);
+        let all = "quanto fa 12 × 7? Spiegami come si calcola";
+        assert_eq!(
+            run.says("final", "Spiegami come si calcola")[1],
+            countdown(all)
+        );
+        assert_eq!(run.tick_with_sound(secs(2)), []);
+        // The wake word said again is not part of it.
+        assert_eq!(
+            run.says("final", "myDive, a mente")[1],
+            countdown(&format!("{all} a mente"))
+        );
+        assert_eq!(run.tick_with_sound(COUNTDOWN), [Do::Stop]);
+        run.says("done", "");
+        assert_eq!(run.end(), (None, run_now(&format!("{all} a mente"))));
+    }
+
+    #[test]
+    fn a_command_with_no_wake_word_is_not_taken_back_by_the_clock() {
+        // In a conversation, and after a bare "myDive": the wait for the command is over, and the
+        // tick that noticed it said so, which hid the command and called it off.
+        let mut talk = Run::new(Purpose::Always);
+        talk.session.opened(true, talk.now);
+        let mut bare = Run::open(Purpose::Always);
+        bare.says("final", "myDive");
+        for mut run in [talk, bare] {
+            assert_eq!(run.tick_with_sound(secs(1)), []);
+            run.says("partial", "Spiegami");
+            assert_eq!(
+                run.says("final", "Spiegami come si calcola")[1],
+                countdown("Spiegami come si calcola")
+            );
+            assert_eq!(run.tick_with_sound(Duration::from_millis(200)), []);
+            assert_eq!(run.tick_with_sound(COUNTDOWN), [Do::Stop]);
+            run.says("done", "");
+            assert_eq!(run.end(), (None, run_now("Spiegami come si calcola")));
+        }
+    }
+
+    #[test]
+    fn a_command_called_off_in_the_same_phrase_never_counts_down() {
+        // "Annulla" said less than SILENCE after the command settles together with it.
+        let off = [Do::Log("settled: called off".into()), Do::Tell(Heard::Off)];
+        let mut run = Run::new(Purpose::Always);
+        run.session.opened(true, run.now);
+        assert_eq!(run.says("final", "Apri le note, annulla"), off);
+        assert_eq!(run.tick_with_sound(COUNTDOWN), []);
+        // The same listening takes the next one, whose second sentence is called off with it.
+        assert_eq!(
+            run.says("final", "myDive, apri le note")[1],
+            countdown("apri le note")
+        );
+        assert_eq!(run.says("final", "Scrivi il latte, no, annulla"), off);
+        assert_eq!(run.tick_with_sound(COUNTDOWN), []);
+        assert!(!run.session.counting());
+    }
+
+    #[test]
+    fn a_command_waits_for_the_words_of_somebody_who_is_speaking() {
+        let mut run = Run::open(Purpose::Always);
+        run.says("final", "myDive, quanto fa 12 × 7?");
+        run.tick_with_sound(secs(2));
+        run.says("talking", "");
+        // The countdown is over, and the first word has not come out yet.
+        assert_eq!(run.tick_with_sound(secs(1)), []);
+        run.now += Duration::from_millis(300);
+        assert_eq!(
+            run.says("partial", "Spiegami"),
+            [words("quanto fa 12 × 7? Spiegami")]
+        );
+        // Noise that never becomes words holds it no longer than a word takes.
+        let mut noisy = Run::open(Purpose::Always);
+        noisy.says("talking", "");
+        noisy.says("final", "myDive, apri le note");
+        assert_eq!(noisy.tick_with_sound(COUNTDOWN), [Do::Stop]);
+        let mut late = Run::open(Purpose::Always);
+        late.says("final", "myDive, apri le note");
+        late.now += COUNTDOWN - Duration::from_millis(100);
+        late.says("talking", "");
+        assert_eq!(late.tick_with_sound(secs(1)), []);
+        assert_eq!(late.tick_with_sound(secs(1)), [Do::Stop]);
+    }
+
+    #[test]
+    fn talk_in_the_room_does_not_hold_a_command_forever() {
+        let mut run = Run::open(Purpose::Always);
+        run.says("final", "myDive, apri le note");
+        for _ in 0..15 {
+            run.tick_with_sound(secs(2));
+            run.says("partial", "e poi");
+            run.says("final", "e poi");
+        }
+        assert_eq!(run.says("partial", "ancora"), []);
+        assert_eq!(run.tick_with_sound(COUNTDOWN), [Do::Stop]);
+    }
+
+    #[test]
+    fn a_command_is_called_off_by_voice_and_listening_goes_on() {
+        let mut run = Run::open(Purpose::Always);
+        run.says("final", "myDive, apri le note");
+        run.says("partial", "annulla");
+        assert_eq!(run.says("final", "Annulla.")[1], Do::Tell(Heard::Off));
+        assert!(!run.session.counting());
+        assert_eq!(run.tick_with_sound(secs(5)), []);
+        assert_eq!(
+            run.says("final", "myDive, apri il calendario")[1],
+            countdown("apri il calendario")
+        );
+    }
+
+    #[test]
+    fn a_listening_that_ends_early_leaves_the_rest_of_the_countdown() {
+        let mut run = Run::open(Purpose::Always);
+        run.says("final", "myDive, apri le note");
+        run.tick_with_sound(secs(1));
+        run.says("done", "");
+        let text = "apri le note".to_string();
+        assert_eq!(
+            run.end(),
+            (
+                None,
+                Next::Run {
+                    text,
+                    wait: secs(2)
+                }
+            )
+        );
+        // In the middle of a second sentence: half a command does not run.
+        let mut cut = Run::open(Purpose::Always);
+        cut.says("final", "myDive, elimina i file");
+        cut.says("partial", "ma non");
+        cut.says("error", "it broke");
+        let notice = Notice::raw("it broke");
+        assert_eq!(cut.end().0, Some(Heard::Error { notice }));
     }
 
     #[test]

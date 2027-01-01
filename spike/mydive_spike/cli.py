@@ -658,6 +658,8 @@ def main() -> None:
     e.add_argument("--choices", action="store_true",
                    help="Rust agent only: the model may offer ways to go on; a task's `choice` is the answer, "
                         "without one nothing is picked and the run ends as not_chosen")
+    e.add_argument("--spoken", action="store_true",
+                   help="Rust agent only: the tasks count as said aloud (a question is answered at once)")
     e.add_argument("--profile", help="a profile (path from spike/) for tasks that name none")
     e.add_argument("--no-profiles", action="store_true",
                    help="run tasks without their profile (the baseline for a profile suite)")

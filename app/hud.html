@@ -21,9 +21,9 @@
       <div class="meter" aria-hidden="true"><i id="say-meter"></i></div>
       <button type="button" class="link" id="say-settings" data-i18n="say.settings" hidden>Open settings</button>
       <div class="say-tools" id="say-tools" hidden>
-        <button type="button" class="link" id="say-copy" data-i18n="say.copy">Copy</button>
-        <button type="button" class="link" id="say-size" aria-pressed="false" data-i18n="say.larger">Enlarge</button>
-        <button type="button" class="link" id="say-close" data-i18n="say.closeIt" hidden>Close</button>
+        <button type="button" class="tool" id="say-copy"><svg class="i-off" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 2.5h-6a2 2 0 0 0-2 2v6"/></svg><svg class="i-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span aria-live="polite">Copy</span></button>
+        <button type="button" class="tool" id="say-size"><svg class="i-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg><svg class="i-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5"/></svg><span>Enlarge</span></button>
+        <button type="button" class="tool" id="say-close" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span data-i18n="say.closeIt">Close</span></button>
       </div>
       <div class="say-actions" id="say-actions" hidden>
         <button type="button" class="pill" id="say-cancel" data-i18n="say.cancel">✕ Cancel</button>
@@ -51,6 +51,7 @@
     <div id="choice" class="bubble choice" role="dialog" aria-labelledby="choice-text" hidden>
       <p id="choice-text"></p>
       <div id="choice-ways" class="ways"></div>
+      <p id="choice-heard" class="sub" aria-live="polite"></p>
       <textarea id="choice-words" rows="2" aria-labelledby="choice-text" placeholder="What would you like instead?" data-i18n-placeholder="choice.placeholder" spellcheck="false" hidden></textarea>
       <div class="input-row">
         <button type="button" class="link" id="choice-else" data-i18n="choice.else">Something else…</button>

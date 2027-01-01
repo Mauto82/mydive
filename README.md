@@ -134,6 +134,10 @@ The app keeps keys in the macOS Keychain.
   done, the next command within 15 seconds needs no wake word, one after another, until a
   "thanks" or 15 seconds of silence.
 
+**Answers read aloud** (off by default: never, only if you spoke, or always) use the Mac's own voices;
+the answer stays in the bubble too. A spoken question is answered at once, without opening an app. A click, Esc or right ⌥ stops it. A choice is read with its
+ways and can be answered by voice ("the first"); a permission still needs a click.
+
 Settings › Voice › Microphone picks the input and myDive's own input volume, and its **Test**
 shows the level and the words heard. A microphone that stops sending sound, or sends only
 silence (muted), is said in the orb, and always listening starts again by itself.
