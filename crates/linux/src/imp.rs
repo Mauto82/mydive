@@ -5,7 +5,8 @@
 use anyhow::{Result, anyhow, bail};
 use image::RgbaImage;
 use mydive_core::Os;
-use mydive_core::action::Button;
+use mydive_core::action::{Action, Button};
+use mydive_core::keys::parse_combo;
 use mydive_core::platform::{
     Area, Display, Focus, Platform, Spot, TypingTarget, UiTarget, WindowSig,
 };
@@ -188,6 +189,21 @@ impl Platform for LinuxPlatform {
 
     fn type_text(&self, text: &str) -> Result<()> {
         keyboard::type_text(text)
+    }
+
+    fn refuses(&self, a: &Action) -> Option<String> {
+        let checked = match a {
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => parse_combo(combo)
+                .and_then(|keys| {
+                    no_run_dialog(&keys)?;
+                    keyboard::known(&keys)
+                }),
+            Action::Press { element } => controls::can_press(*element),
+            Action::SetValue { element, .. } => controls::can_set(*element),
+            Action::OpenApp { app } => apps::wanted(app).map(drop),
+            _ => Ok(()),
+        };
+        checked.err().map(|e| format!("{e:#}"))
     }
 
     fn open_app(&self, name: &str) -> Result<()> {

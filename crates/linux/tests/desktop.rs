@@ -1577,10 +1577,9 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
     let r = d.act(key("shift+Delete"));
     assert!(!r.ok && r.text.contains("the keys go to"), "{}", r.text);
     phone.was_asked(&[
-        "“shift+Delete”",
-        "deletes what is selected for good",
-        "hunar",
-        "Selected: the app says “'one.txt'",
+        "Delete for good: the app says “'one.txt'",
+        "(keys “shift+Delete”)",
+        "hunar”, window “",
     ]);
     assert_eq!(left(), [true, true]);
     keys_of_the_user("Up");
@@ -1588,7 +1587,10 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
     // By the menu it is the same file.
     let r = d.act(menu(&["Edit", "Delete"]));
     assert!(!r.ok, "{}", r.text);
-    phone.was_asked(&["Edit > Delete", "Selected: the app says “'one.txt'"]);
+    phone.was_asked(&[
+        "Choose the menu item “Edit > Delete”",
+        "\nSelected: the app says “'one.txt'",
+    ]);
     assert_eq!(left(), [true, true]);
     keys_of_the_user("Up");
     // The same file, and nothing happens for a while.
@@ -1599,7 +1601,10 @@ fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
     // The window the dialog is about counts too.
     assert_eq!(d.platform.front_areas(None).len(), 2);
     d.must(click(&delete));
-    phone.was_asked(&["click the button “Delete”", "The dialog says: “", "one.txt"]);
+    phone.was_asked(&[
+        "Click the button “Delete” in the dialog “Are you sure",
+        "one.txt",
+    ]);
     until("the file is gone", || left() == [false, true]);
     close_apps();
 }
@@ -1618,7 +1623,7 @@ fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
     // In the words of the menu, and with what its shortcut does.
     phone.meanwhile(|| keys_of_the_user("1"));
     assert!(!d.act(menu(&["file", "quit"])).ok);
-    phone.was_asked(&["the menu item “File > Quit”", "quits the whole app"]);
+    phone.was_asked(&["Choose the menu item “File > Quit”, to quit “"]);
     for happens in ["1", "ctrl+f", "ctrl+n"] {
         phone.meanwhile(move || {
             keys_of_the_user(happens);
@@ -1630,7 +1635,7 @@ fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
             "{happens}: {}",
             r.text
         );
-        phone.was_asked(&["quits the whole app"]);
+        phone.was_asked(&["Quit “"]);
         d.picture(&format!("afar-{}", happens.replace('+', "-")));
         if happens == "ctrl+n" {
             keys_of_the_user("alt+F4");
@@ -1654,11 +1659,41 @@ fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
         let element = d.control("button", "Don't Save").id;
         phone.meanwhile(|| ());
         d.must(Action::Press { element });
-        phone.was_asked(&["the button “Don't Save”", "The dialog says: “"]);
+        phone.was_asked(&["Press the button “Don't Save” in the dialog “"]);
         until("the editor is closed", || {
             d.front() != "org.xfce.mousepad.desktop"
         });
     }
+    close_apps();
+}
+
+/// The dialog that asks whether to delete is still open, and the model types a path as if the
+/// location bar were: its Return would press Delete. It is told, and nobody is asked.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_text_for_a_button_is_not_asked_about() {
+    close_apps();
+    let dir = files("text-on-a-button", &[("one.txt", "1")]);
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    d.open("Thunar");
+    d.key("ctrl+l");
+    d.type_text(&format!("{}\n", dir.display()));
+    wait(500);
+    d.must(menu(&["View", "List View"]));
+    let one = d.control("row", "one.txt");
+    d.must(click(&one));
+    d.must(key("shift+Delete"));
+    phone.was_asked(&["Delete for good: the app says “'one.txt'"]);
+    d.control("button", "Delete");
+    d.must(key("ctrl+l"));
+    for _ in 0..2 {
+        let r = d.act(typed(&format!("{}\n", dir.display())));
+        assert!(!r.ok && r.text.contains("was not asked"), "{}", r.text);
+        assert!(r.text.contains("no text field has the keys"), "{}", r.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+    assert!(dir.join("one.txt").exists());
     close_apps();
 }
 
@@ -1673,7 +1708,7 @@ fn o_from_afar_a_button_in_the_window_behind_is_not_pressed() {
         &[
             (
                 "one.html",
-                "<title>One</title><button>Delete account</button>",
+                "<title>One</title><button>Delete account</button><button disabled>Delete all</button>",
             ),
             ("two.html", "<title>Two</title>Nothing here"),
         ],
@@ -1712,6 +1747,11 @@ fn o_from_afar_a_button_in_the_window_behind_is_not_pressed() {
     until("the first is there", || title(&d).starts_with("One"));
     window("^One", "10");
     let delete = d.control("button", "Delete account");
+    // One that cannot be pressed.
+    let element = d.control("button", "Delete all").id;
+    let r = d.act(Action::Press { element });
+    assert!(!r.ok && r.text.contains("is disabled"), "{}", r.text);
+    assert!(phone.asked.lock().unwrap().is_empty());
     let _two = Running::start("chromium", &[&args[..], &[&two]].concat());
     until("the second is there", || title(&d).starts_with("Two"));
     window("^Two", "640");
@@ -1728,8 +1768,8 @@ fn o_from_afar_a_button_in_the_window_behind_is_not_pressed() {
     wait(500);
     for a in [press, click] {
         d.must(a);
-        let q = phone.was_asked(&["the button “Delete account”", "Window: “One"]);
-        assert!(!q.contains("is in front;"));
+        let q = phone.was_asked(&["the button “Delete account”", "”, window “One"]);
+        assert!(!q.contains("In front is"));
     }
     close_apps();
 }
@@ -1777,6 +1817,15 @@ fn o_from_afar_a_password_is_not_in_the_question() {
             ],
         ),
     ];
+    // A browser's toolbar changes by itself after a password: then a yes does not hold, and it is
+    // asked again.
+    let twice = |d: &mut Desk, a: Action| {
+        let r = d.act(a.clone());
+        if !r.text.contains("looks different") {
+            return assert!(r.ok, "{}", r.text);
+        }
+        d.must(a);
+    };
     for (app, args, fields) in cases {
         close_apps();
         println!("{app} {args:?}");
@@ -1800,15 +1849,15 @@ fn o_from_afar_a_password_is_not_in_the_question() {
             assert_eq!(q.contains("may be a password"), !shown, "{role} {label}");
             let field = d.control(role, label);
             if field.center.is_some() {
-                d.must(click(&field));
+                twice(&mut d, click(&field));
             }
             until("the keys are there", || {
                 d.platform.password_field(None) == *is
             });
-            d.must(typed("hunter2"));
-            let q = phone.was_asked(&[&format!("The keys go to: the {role}")]);
+            twice(&mut d, typed("hunter2"));
+            let q = phone.was_asked(&[&format!("The keys go to the {role}")]);
             assert_eq!(q.contains("hunter2"), shown, "{role} {label}");
-            d.must(key("7"));
+            twice(&mut d, key("7"));
             let q = phone.was_asked(&[]);
             assert_eq!(q.contains("“7”"), shown, "{role} {label}");
         }

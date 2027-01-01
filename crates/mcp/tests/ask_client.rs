@@ -348,7 +348,10 @@ async fn a_yes_from_the_client_does_that_action_once() {
         let mut c = client(mcp, true, LONG).await;
         for n in 1..=2 {
             let q = c.asked(press("cmd+q")).await;
-            for part in ["press the keys “cmd+q”", "App: TextEdit", "“notes.txt”"] {
+            for part in [
+                "Quit “TextEdit” (keys “cmd+q”)",
+                "In “TextEdit”, window “notes.txt”",
+            ] {
                 assert!(q.text.contains(part), "{mcp:?} {part}: {}", q.text);
             }
             // One yes or no box, which is all that a bridge to a phone can show.
@@ -565,7 +568,7 @@ async fn after_somebody_took_the_mouse_a_yes_lets_it_look_not_act() {
         assert!(error && text.starts_with("Stopped"), "{text}");
         let q = c.asked(press("c")).await;
         assert!(
-            q.text.contains("somebody, or something, moved"),
+            q.text.contains("Somebody, or something, moved"),
             "{}",
             q.text
         );
@@ -587,7 +590,11 @@ async fn do_task_asks_through_the_client_too() {
             let mut c = client(mcp, true, LONG).await;
             let call = json!({"name": "do_task", "arguments": {"task": "quit it"}});
             let q = c.asked(call).await;
-            assert!(q.text.contains("press the keys “cmd+q”"), "{}", q.text);
+            assert!(
+                q.text.contains("Quit “TextEdit” (keys “cmd+q”)"),
+                "{}",
+                q.text
+            );
             let answer = if yes { YES } else { r#"{"action": "decline"}"# };
             c.answer(&q, answer).await;
             let (text, error) = c.result().await;
@@ -596,7 +603,7 @@ async fn do_task_asks_through_the_client_too() {
             if !yes {
                 // Another task is not another way around the no.
                 let q = c.asked(press("cmd+s")).await;
-                assert!(q.text.contains("you did not allow this"), "{}", q.text);
+                assert!(q.text.contains("You did not allow this"), "{}", q.text);
                 assert!(q.text.contains("cmd+q"), "{}", q.text);
             }
         }

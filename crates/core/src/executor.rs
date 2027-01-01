@@ -766,13 +766,11 @@ impl Executor {
         let Some(first) = self.asks_about(a) else {
             return Ok(Afar::Go(Yes::default()));
         };
-        if let Some(why) = self.more_than_once(a) {
-            return not(format!("Not asked, and not done: {why}"));
-        }
-        if let Action::Menu { path } = a
-            && let Err(e) = self.platform.ui_menu_item(path)
-        {
-            return not(format!("{e:#}"));
+        // What a text sent again goes through on: it is spent here, and given back for this action
+        // alone if it gets its yes.
+        let said = (self.fieldless, self.doubted.clone());
+        if let Some(why) = self.refused_anyway(a) {
+            return not(format!("The user was not asked. {why}"));
         }
         let spot = self.spot(a);
         let Some(picture) = self.screen.at_rest(self.opts.rest, spot) else {
@@ -811,6 +809,12 @@ impl Executor {
         if let Err(blocked) = self.guard_host(a) {
             return not(blocked);
         }
+        (self.fieldless, self.doubted) = said.clone();
+        if let Some(why) = self.refused_anyway(a) {
+            return not(format!(
+                "The user allowed this, but something changed since they were asked. {why}"
+            ));
+        }
         let changed = self.scene(a, script).changed(&scene);
         // Last, since what follows it is the action.
         let look = || match self.screen.rest(spot) {
@@ -835,6 +839,7 @@ impl Executor {
                 question.action
             ));
         }
+        (self.fieldless, self.doubted) = said;
         match self.stopped() {
             true => Err(Abort::Stopped),
             false => Ok(Afar::Go(Yes {
@@ -852,9 +857,75 @@ impl Executor {
         asks.then_some(ToAsk { script, button })
     }
 
-    /// Why this would do more than what one yes is for.
+    /// Why this would not be done even with a yes, as far as that can be told beforehand. A person
+    /// is not called for it, and does not read "allowed" about what never happened. The checks are
+    /// those of the action itself, which makes them again.
+    fn refused_anyway(&mut self, a: &Action) -> Option<String> {
+        if let Some(why) = self.more_than_once(a) {
+            return Some(format!("Not done: {why}"));
+        }
+        let why = match a {
+            Action::Type { text } => {
+                if text.starts_with('\n')
+                    && let Err(blocked) = self.guard_return()
+                {
+                    return Some(blocked);
+                }
+                match self.goes_in_whole(text) && self.platform.pastes_scripts() {
+                    true => None,
+                    false => self.held_back_text(text),
+                }
+            }
+            Action::SetValue { text, .. } => self.wrong_file(text).or_else(|| too_long(text)),
+            Action::Click { hold, .. } => hold_keys(hold).err().map(|e| format!("{e:#}")),
+            Action::Menu { path } => match self.platform.ui_menu_item(path) {
+                Ok(item) => is_disabled(&item),
+                Err(e) => Some(format!("{e:#}")),
+            },
+            Action::OpenSettings { pane } => {
+                self.settings_pane(pane).err().map(|e| format!("{e:#}"))
+            }
+            _ => None,
+        };
+        why.or_else(|| self.platform.refuses(a))
+    }
+
+    /// Whether no text field has the keys, nor gets them in the next moment: one that was just
+    /// clicked can take that long.
+    fn no_field_comes(&self) -> bool {
+        let start = Instant::now();
+        while self.platform.typing_target() == TypingTarget::Other {
+            if start.elapsed() >= FIELD_WAIT {
+                return true;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        false
+    }
+
+    /// Why this would do more than what one yes is for, or something that nobody could judge.
     fn more_than_once(&self, a: &Action) -> Option<String> {
+        if let Action::Key { combo, .. } | Action::HoldKey { combo, .. } = a {
+            let keys = parse_combo(combo).ok()?;
+            let held = |k: &String| MODIFIERS.contains(&k.as_str());
+            if !keys.iter().rev().skip(1).all(held) {
+                return Some(
+                    "these are more keys than one shortcut has, pressed in the order they are \
+                     written in, and the user would be told about one of them. Write the keys to \
+                     hold first and a single other one last; for two shortcuts do two actions."
+                        .into(),
+                );
+            }
+        }
         match a {
+            Action::Key { combo, repeat } if *repeat > 1 => {
+                let keys = as_typed(&parse_combo(combo).ok()?);
+                (self.os().keys.is_risky(&keys) || self.risky_button(a).is_some()).then(|| {
+                    "the user would allow these keys once, for what they do now. Press them once \
+                     and look at what happened."
+                        .into()
+                })
+            }
             Action::HoldKey { combo, .. } => {
                 let keys = as_typed(&parse_combo(combo).ok()?);
                 (self.os().keys.is_risky(&keys) || self.risky_button(a).is_some()).then(|| {
@@ -863,13 +934,18 @@ impl Executor {
                         .into()
                 })
             }
-            // Each space presses the button that has the keys.
+            // On a button a text writes nothing: its spaces and its Return press it. Nobody could
+            // judge it either, since the text may be a password for a field that is not open.
             Action::Type { text } if text.chars().count() > 1 => {
+                let astray = self.risky_button(a).is_some() && self.no_field_comes();
                 let text = text.replace('\n', "");
-                let b = self.risky_button(&Action::Type { text })?;
+                let b = self
+                    .risky_button(&Action::Type { text })
+                    .or_else(|| self.risky_button(a).filter(|_| astray))?;
                 Some(format!(
-                    "the keys are on the {} {:?}, and this text could press it many times. Click \
-                     the field that the text is for first; to press the button, press it on its own.",
+                    "no text field has the keys, and this text would press the {} {:?}. Open or \
+                     click the field that it is for, check in a new screenshot that it has the \
+                     keys, then type it. To press the button, press it on its own.",
                     b.role, b.label
                 ))
             }
@@ -946,6 +1022,7 @@ impl Executor {
         let name = |p: &String| self.os().apps.name(p).to_string();
         let control = scene.risky.as_ref().or(scene.control.as_ref());
         About {
+            mac: self.os().keys.main == "command",
             app: scene.app.as_ref().map(name),
             front: scene
                 .front
@@ -1184,31 +1261,15 @@ impl Executor {
         let total = text.chars().count();
         // An app that runs code can come to the front once the text has begun (cmd+tab just before).
         let code = is_code(text);
-        // Several lines there are a script.
-        if total <= MAX_SCRIPT_CHARS
-            && text.trim_end_matches('\n').contains('\n')
-            && self.script_app_in_front().is_some()
-        {
+        if self.goes_in_whole(text) {
             match self.platform.paste_script(text) {
                 Ok(true) => return Ok(ActionResult::ok(id)),
                 Ok(false) => {}
                 Err(e) => return Ok(ActionResult::error(id, format!("{e:#}"))),
             }
         }
-        if total > MAX_TYPE_CHARS {
-            return Ok(ActionResult::error(
-                id,
-                format!(
-                    "type at most {MAX_TYPE_CHARS} characters per action ({total} given): split the text"
-                ),
-            ));
-        }
-        let insists = std::mem::take(&mut self.fieldless);
-        if let Some(why) = self.no_field(text, insists) {
-            self.fieldless = true;
-            return Ok(ActionResult::error(id, why));
-        }
-        if let Some(why) = self.wrong_file(text) {
+        let insists = self.fieldless;
+        if let Some(why) = self.held_back_text(text) {
             return Ok(ActionResult::error(id, why));
         }
         // File Explorer adds the extension it hides: "new.txt" typed there becomes "new.txt.txt",
@@ -1320,6 +1381,29 @@ impl Executor {
             ));
         }
         Ok(ActionResult::ok(id))
+    }
+
+    /// Several lines in an app that runs code are a script.
+    fn goes_in_whole(&self, text: &str) -> bool {
+        text.chars().count() <= MAX_SCRIPT_CHARS
+            && text.trim_end_matches('\n').contains('\n')
+            && self.script_app_in_front().is_some()
+    }
+
+    /// Why this text is not typed at all. What was said once lets the same text through next time.
+    fn held_back_text(&mut self, text: &str) -> Option<String> {
+        let total = text.chars().count();
+        if total > MAX_TYPE_CHARS {
+            return Some(format!(
+                "type at most {MAX_TYPE_CHARS} characters per action ({total} given): split the text"
+            ));
+        }
+        let insists = std::mem::take(&mut self.fieldless);
+        if let Some(why) = self.no_field(text, insists) {
+            self.fieldless = true;
+            return Some(why);
+        }
+        self.wrong_file(text)
     }
 
     /// Why this text is not typed: no text field has the keys, and its letters would be commands.
@@ -1523,9 +1607,22 @@ impl Executor {
                 };
                 self.platform.button_at(x, y)
             }
-            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => self
-                .platform
-                .key_button(&as_typed(&parse_combo(combo).ok()?)),
+            // Each key of a combo with more than one: they all go down.
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => {
+                let keys = as_typed(&parse_combo(combo).ok()?);
+                let (held, others): (Vec<_>, Vec<_>) = keys
+                    .iter()
+                    .cloned()
+                    .partition(|k| MODIFIERS.contains(&k.as_str()));
+                if others.len() < 2 {
+                    self.platform.key_button(&keys)
+                } else {
+                    return others.into_iter().find_map(|k| {
+                        let one: Vec<String> = held.iter().cloned().chain([k]).collect();
+                        self.platform.key_button(&one).filter(|b| self.is_risky(b))
+                    });
+                }
+            }
             Action::Type { text } if text.contains('\n') => self.platform.default_button(),
             // The first character, and a space wherever it is: the others do nothing on a focused
             // button. What they would meet after a tab is not there yet (type_pieces).
@@ -1901,22 +1998,15 @@ impl Executor {
             Action::OpenSettings { pane } => self.open_settings(id, pane),
             Action::Press { element } => Ok(ActionResult::text(id, p.ui_press(*element)?)),
             Action::SetValue { element, text } => {
-                let total = text.chars().count();
-                if total > MAX_TYPE_CHARS {
-                    bail!(
-                        "set_value takes at most {MAX_TYPE_CHARS} characters ({total} given): split \
-                         the text"
-                    );
+                if let Some(why) = too_long(text) {
+                    bail!(why);
                 }
                 Ok(ActionResult::text(id, p.ui_set_value(*element, text)?))
             }
             Action::Menu { path } => {
                 let item = p.ui_menu_item(path)?;
-                if !item.enabled {
-                    bail!(
-                        "{} is disabled now: take a screenshot to see why",
-                        item.path.join(" > ")
-                    );
+                if let Some(why) = is_disabled(&item) {
+                    bail!(why);
                 }
                 Ok(ActionResult::text(id, p.ui_press_menu(path)?))
             }
@@ -2105,7 +2195,7 @@ impl Executor {
 
     /// A pane by its fixed name, whatever the Mac's language: the model searching the settings
     /// for a translated word landed on the wrong pane.
-    fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
+    fn settings_pane(&self, pane: &str) -> Result<String> {
         let pane = pane.trim().to_lowercase().replace([' ', '-'], "_");
         let settings = &self.os().settings;
         if settings.panes.is_empty() {
@@ -2120,6 +2210,12 @@ impl Executor {
                 settings.panes.join(", ")
             );
         }
+        Ok(pane)
+    }
+
+    fn open_settings(&self, id: &str, pane: &str) -> Result<ActionResult> {
+        let pane = self.settings_pane(pane)?;
+        let settings = &self.os().settings;
         self.platform
             .open_settings(&pane)
             .with_context(|| format!("cannot open the settings pane {pane:?}"))?;
@@ -2183,6 +2279,20 @@ impl Executor {
         }
         sleep(Duration::from_millis(400));
     }
+}
+
+fn too_long(value: &str) -> Option<String> {
+    let total = value.chars().count();
+    (total > MAX_TYPE_CHARS).then(|| {
+        format!(
+            "set_value takes at most {MAX_TYPE_CHARS} characters ({total} given): split the text"
+        )
+    })
+}
+
+fn is_disabled(item: &ui::MenuItem) -> Option<String> {
+    let path = || item.path.join(" > ");
+    (!item.enabled).then(|| format!("{} is disabled now: take a screenshot to see why", path()))
 }
 
 fn hold_keys(hold: &Option<String>) -> Result<Vec<String>> {

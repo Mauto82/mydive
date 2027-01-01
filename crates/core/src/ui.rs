@@ -307,6 +307,19 @@ const RISKY_WORDS: [&str; 20] = [
     "acquistare",
 ];
 
+/// The first word that makes [`risky_answer`] ask, and where it begins, in characters.
+pub fn risky_word(text: &str) -> Option<(usize, String)> {
+    let mut at = 0;
+    for w in text.split(|c: char| !c.is_alphanumeric()) {
+        let low = w.to_lowercase();
+        if RISKY_WORDS.contains(&low.as_str()) {
+            return Some((at, low));
+        }
+        at += w.chars().count() + 1;
+    }
+    None
+}
+
 /// Whether this button says yes to a question about deleting, sending or paying ("Are you sure you
 /// want to permanently delete this file?" Yes): there the label alone is harmless.
 pub fn risky_answer(label: &str, question: &str) -> bool {

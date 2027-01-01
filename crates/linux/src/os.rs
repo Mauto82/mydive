@@ -246,7 +246,10 @@ mod tests {
             let combo = keys.join("+");
             let a = Action::Key { combo, repeat: 1 };
             let q = Question::new(&a, &About::default()).text;
-            assert!(!q.contains("nothing risky"), "{q}");
+            assert!(
+                !q.contains("nothing risky") && !q.starts_with("Press"),
+                "{q}"
+            );
         }
     }
 

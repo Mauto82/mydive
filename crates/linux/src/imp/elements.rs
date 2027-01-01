@@ -18,6 +18,7 @@ use crate::os::TERMINAL;
 
 /// The text of a dialog passed on as its question, in characters.
 const QUESTION_MAX: usize = 400;
+const TEXTS_MAX: usize = 12;
 /// For a question asked before each action: shorter than the list of controls takes.
 const QUICK: Duration = Duration::from_millis(700);
 /// The longest text of a field that is read whole, in characters.
@@ -67,7 +68,8 @@ fn dialog(chain: &[Node], w: Window) -> Option<Node> {
     chain.last().filter(|_| window_list::is_dialog(w)).cloned()
 }
 
-/// The title and the texts of the dialog an element is in.
+/// The texts of the dialog an element is in, and its title last: GTK gives most the name
+/// "Question", and whoever is asked on a phone sees the first words.
 pub fn question(r: &Reader, chain: &[Node], w: Window, shift: Shift) -> Option<String> {
     let root = dialog(chain, w)?;
     let t = r.tree(&root, shift, &Limits::of(QUICK), |n| {
@@ -85,14 +87,32 @@ pub fn question(r: &Reader, chain: &[Node], w: Window, shift: Shift) -> Option<S
         .skip(1)
         .filter(|n| says.contains(&n.role) && !n.is(state::EDITABLE))
         .map(|n| n.name.clone());
+    Some(joined(&root.name, texts))
+}
+
+/// The texts up to [`QUESTION_MAX`] with room left for the title, which can be the only place that says
+/// "delete", and a sign where something was left out.
+fn joined(title: &str, texts: impl Iterator<Item = String>) -> String {
+    let one_line = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title: String = one_line(title).chars().take(QUESTION_MAX / 4).collect();
     let mut parts: Vec<String> = Vec::new();
-    for p in std::iter::once(root.name.clone()).chain(texts.take(12)) {
-        let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !p.is_empty() && !parts.contains(&p) {
+    for p in texts.take(TEXTS_MAX).map(|p| one_line(&p)) {
+        if !p.is_empty() && p != title && !parts.contains(&p) {
             parts.push(p);
         }
     }
-    Some(parts.join(" | ").chars().take(QUESTION_MAX).collect())
+    let said = parts.join(" | ");
+    let room = QUESTION_MAX - title.chars().count() - 5;
+    let cut: String = said.chars().take(room).collect();
+    let mut out = match cut.len() == said.len() && parts.len() < TEXTS_MAX {
+        true => said,
+        false => format!("{cut} …"),
+    };
+    if !title.is_empty() {
+        out.push_str(if out.is_empty() { "" } else { " | " });
+        out.push_str(&title);
+    }
+    out
 }
 
 /// The elements of a tree as they are read on the screen, each before those in it.
@@ -786,6 +806,23 @@ mod tests {
 
     use super::role::*;
     use super::takes_text;
+
+    /// A dialog can say "delete" in its title alone, after more words than are passed on.
+    #[test]
+    fn a_long_dialog_keeps_its_title() {
+        let texts = |t: &str| vec![t.to_string()].into_iter();
+        let long = super::joined("Delete account", texts(&"some words ".repeat(90)));
+        assert!(long.ends_with("… | Delete account"), "{long}");
+        assert!(long.chars().count() <= super::QUESTION_MAX, "{long}");
+        assert!(mydive_core::ui::risky_answer("OK", &long));
+        assert_eq!(
+            super::joined("Question", texts("Sure?")),
+            "Sure? | Question"
+        );
+        let many = (0..40).map(|i| format!("text {i}"));
+        assert!(super::joined("", many).ends_with("text 11 …"));
+        assert!(super::joined(&"t".repeat(900), texts("x")).chars().count() < 200);
+    }
 
     /// As the apps said it on a real desktop (experiments section 81).
     #[test]

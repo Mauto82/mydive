@@ -5,7 +5,7 @@
 use anyhow::{Result, bail};
 use image::RgbaImage;
 
-use crate::action::Button;
+use crate::action::{Action, Button};
 use crate::os::Os;
 use crate::ui::{MenuItem, OtherWindow, UiView};
 
@@ -65,6 +65,11 @@ pub trait Platform: Send + Sync {
         Ok(false)
     }
 
+    /// Whether there is a way to, for [`Platform::paste_script`].
+    fn pastes_scripts(&self) -> bool {
+        false
+    }
+
     /// The displays, in global logical points (origin at the main display's top-left corner, y
     /// down). The default is the main display alone.
     fn displays(&self) -> Vec<Display> {
@@ -89,6 +94,12 @@ pub trait Platform: Send + Sync {
         }
         self.capture()
     }
+    /// Why this action would fail whatever the user says, told without doing any of it: somebody
+    /// far away is not asked about it then. `None` too when the platform cannot tell beforehand.
+    fn refuses(&self, _a: &Action) -> Option<String> {
+        None
+    }
+
     /// Launch or activate an app by name; returns at once.
     fn open_app(&self, name: &str) -> Result<()>;
     /// Open a System Settings pane by its name in [`crate::os::Settings::panes`]; returns at

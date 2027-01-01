@@ -43,6 +43,12 @@ struct World {
     /// A script arrives whole, or has to be typed in pieces.
     pastes: bool,
     locked: bool,
+    /// What the platform would not do ([`Platform::refuses`]).
+    refuses: Option<&'static str>,
+    /// The field with the keys, and the other files of its list.
+    renaming: (Option<&'static str>, Vec<&'static str>),
+    /// Return would start this.
+    runs: Option<&'static str>,
     /// Black rectangles on the screen: x, y, width, height.
     marks: Vec<[u32; 4]>,
     /// The screen never looks the same twice.
@@ -85,6 +91,9 @@ impl Default for World {
             at_first_look: None,
             pastes: true,
             locked: false,
+            refuses: None,
+            renaming: (None, Vec::new()),
+            runs: None,
             marks: Vec::new(),
             restless: false,
             captures: 0,
@@ -161,11 +170,26 @@ impl Platform for Fake {
         }
         self.log(format!("paste {text}")).map(|()| true)
     }
+    fn pastes_scripts(&self) -> bool {
+        self.world(|w| w.pastes)
+    }
+    fn refuses(&self, _: &Action) -> Option<String> {
+        self.world(|w| w.refuses.map(String::from))
+    }
+    fn names_beside(&self) -> Vec<String> {
+        self.world(|w| w.renaming.1.iter().map(|n| n.to_string()).collect())
+    }
+    fn return_runs(&self) -> Option<String> {
+        self.world(|w| w.runs.map(String::from))
+    }
     fn focus(&self) -> Option<Focus> {
         self.world(|w| w.focus.clone())
     }
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
-        Some((self.world(|w| w.text.into()), (0, 0)))
+        Some((
+            self.world(|w| w.renaming.0.unwrap_or(w.text).into()),
+            (0, 0),
+        ))
     }
     fn in_front_window(&self, _: Spot) -> Option<bool> {
         self.world(|w| w.in_front)
@@ -212,6 +236,9 @@ impl Platform for Fake {
         self.world(|w| w.typing)
     }
     fn key_button(&self, keys: &[String]) -> Option<UiTarget> {
+        if keys.iter().any(|k| k == "enter") {
+            return self.default_button();
+        }
         let button = self.world(|w| w.focused_button.clone());
         button.filter(|_| keys == ["space"])
     }
@@ -363,9 +390,8 @@ fn a_yes_does_one_action_and_the_next_one_is_asked_about() {
     }
     let asked = &s.asked()[0];
     for part in [
-        "press the button “Send”",
-        "App: Mail",
-        "Window: “To: anna@example.com”",
+        "Press the button “Send”\n",
+        "\nIn “Mail”, window “To: anna@example.com”\n",
     ] {
         assert!(asked.contains(part), "{part}: {asked}");
     }
@@ -481,10 +507,27 @@ fn one_yes_is_not_for_many_presses() {
         typed("a b\n"),
         hold("space"),
         hold("cmd+q"),
+        // The next file has the selection after the first press.
+        Action::Key {
+            combo: "cmd+backspace".into(),
+            repeat: 2,
+        },
+        // The other nine go to whatever comes after that button.
+        Action::Key {
+            combo: "space".into(),
+            repeat: 10,
+        },
+        // Two shortcuts in one: the question would speak of the one and the other would be done too.
+        key("Return+cmd+alt+esc"),
+        key("Return+ctrl+q"),
+        key("space+a"),
+        key("shift+Delete+cmd"),
+        key("cmd+q+w"),
+        hold("Return+cmd"),
     ] {
         let res = s.act(a.clone()).unwrap();
         assert!(
-            !res.ok && res.text.contains("Not asked"),
+            !res.ok && res.text.contains("was not asked"),
             "{a:?}: {}",
             res.text
         );
@@ -496,6 +539,162 @@ fn one_yes_is_not_for_many_presses() {
     let mut s = setup(World::default(), ConfirmMode::Risky, true, nothing());
     assert!(s.act(typed("see you there\n")).unwrap().ok);
     assert_eq!(s.asked().len(), 1);
+}
+
+/// The keys are on a button of a dialog and the model takes it for a field: it is told, and nobody is
+/// asked to judge a text that they cannot see.
+#[test]
+fn a_text_for_a_button_is_refused_and_not_asked_about() {
+    let world = || World {
+        typing: TypingTarget::Other,
+        password: None,
+        ..World::default()
+    };
+    let mut s = setup(world(), ConfirmMode::Risky, true, nothing());
+    // Sent again, it is still for a button. Without letters too, which would run no command.
+    for text in ["/home/agent/ask\n", "/home/agent/ask\n", "1234\n", "\n\n"] {
+        let res = s.act(typed(text)).unwrap();
+        assert!(!res.ok && res.text.contains("press the button \"Send\""));
+        assert!(res.text.contains("was not asked. Not done: no text field"));
+    }
+    assert!(s.asked().is_empty() && s.calls().is_empty());
+    // The button alone can be judged.
+    assert!(s.act(typed("\n")).unwrap().ok);
+    assert_eq!(s.asked().len(), 1);
+    // A field that opens a moment after the click is waited for.
+    let mut s = setup(world(), ConfirmMode::Risky, true, nothing());
+    let fake = s.fake.clone();
+    let opens = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        fake.world(|w| (w.typing, w.password) = (TypingTarget::Text, Some(false)));
+    });
+    let res = s.act(typed("see you there\n")).unwrap();
+    opens.join().unwrap();
+    assert!(res.ok, "{}", res.text);
+    let asked = "Press the button “Send” with Return, after typing “see you there”";
+    assert!(s.asked()[0].starts_with(asked));
+    // It was a field when they were asked.
+    let closes: Meanwhile = Box::new(|w| w.typing = TypingTarget::Other);
+    let mut s = setup(World::default(), ConfirmMode::Risky, true, closes);
+    let res = s.act(typed("1234\n")).unwrap();
+    assert!(
+        !res.ok && res.text.contains("allowed this, but"),
+        "{}",
+        res.text
+    );
+    assert!(s.calls().is_empty());
+}
+
+/// What would be refused after a yes is refused before the question.
+#[test]
+fn nobody_is_asked_about_what_would_not_be_done() {
+    let hold = Action::Click {
+        button: Button::Left,
+        count: 1,
+        at: Some(Point::new(100, 100)),
+        hold: Some("a".into()),
+    };
+    let item = |enabled| {
+        Some(MenuItem {
+            path: vec!["File".into(), "Delete".into()],
+            command: None,
+            shortcut: None,
+            enabled,
+        })
+    };
+    let set = |text: String| Action::SetValue { element: 2, text };
+    let choose = || Action::Menu {
+        path: vec!["File".into(), "Delete".into()],
+    };
+    let runs: fn(&mut World) = |w| w.runs = Some("xterm");
+    let same: fn(&mut World) = |_| ();
+    let off: fn(&mut World) = |w| w.menu.as_mut().unwrap().enabled = false;
+    let gone: fn(&mut World) = |w| w.refuses = Some("e1 is disabled");
+    for (a, says, change) in [
+        (typed(&"x".repeat(5001)), "at most 5000", same),
+        (set("x".repeat(5001)), "at most 5000", same),
+        (hold, "only modifiers", same),
+        (
+            Action::OpenSettings {
+                pane: "nonsense".into(),
+            },
+            "unknown settings pane",
+            same,
+        ),
+        (typed("\n"), "runs what is typed", runs),
+        (choose(), "is disabled now", off),
+        (Action::Press { element: 1 }, "e1 is disabled", gone),
+        (key("cmd+q"), "e1 is disabled", gone),
+    ] {
+        let world = || World {
+            menu: item(true),
+            field: Some(UiTarget {
+                role: "text field".into(),
+                ..send_button()
+            }),
+            ..World::default()
+        };
+        let mut s = setup(world(), ConfirmMode::All, true, nothing());
+        s.fake.world(change);
+        let res = s.act(a.clone()).unwrap();
+        assert!(!res.ok && res.text.contains(says), "{says}: {}", res.text);
+        assert!(s.asked().is_empty() && s.calls().is_empty(), "{says}");
+        // The same while they are asked: they are told by nobody, so the model is.
+        if change as usize != same as usize {
+            let mut s = setup(world(), ConfirmMode::All, true, Box::new(change));
+            let res = s.act(a.clone()).unwrap();
+            assert!(!res.ok && res.text.contains(says), "{says}: {}", res.text);
+            assert!(res.text.contains("allowed this, but"), "{}", res.text);
+            assert_eq!((s.asked().len(), s.calls().len()), (1, 0), "{says}");
+        }
+    }
+}
+
+/// Held back once; sent again it is asked about, and a yes is then enough.
+#[test]
+fn what_is_held_back_once_is_asked_about_the_second_time() {
+    let world = |typing| World {
+        typing,
+        button: None,
+        ..World::default()
+    };
+    let list = world(TypingTarget::Other);
+    let renaming = World {
+        renaming: (Some("notes.txt"), vec!["report.txt"]),
+        ..world(TypingTarget::Text)
+    };
+    for (world, text, says) in [
+        (list, "report", "not a text field"),
+        (renaming, "report-2026.txt", "being renamed"),
+    ] {
+        let mut s = setup(world, ConfirmMode::All, true, nothing());
+        for asked in 1..=2 {
+            // Each time: a yes, or a no, spends what was said before it.
+            let res = s.act(typed(text)).unwrap();
+            assert!(!res.ok && res.text.contains(says), "{}", res.text);
+            assert_eq!((s.asked().len(), s.calls().len()), (asked - 1, asked - 1));
+            let res = s.act(typed(text)).unwrap();
+            assert!(res.ok, "{}", res.text);
+            assert_eq!((s.asked().len(), s.calls().len()), (asked, asked));
+        }
+    }
+}
+
+/// A script that cannot be pasted is typed, and a long one is not.
+#[test]
+fn a_script_too_long_to_type_is_not_asked_about() {
+    let code = "import bpy\n".repeat(1000);
+    for pastes in [true, false] {
+        let world = World {
+            front: BLENDER.into(),
+            button: None,
+            pastes,
+            ..World::default()
+        };
+        let mut s = setup(world, ConfirmMode::Risky, true, nothing());
+        assert_eq!(s.act(typed(&code)).unwrap().ok, pastes);
+        assert_eq!(s.asked().len(), usize::from(pastes));
+    }
 }
 
 /// The question names one window, and the desktop behind it has the keys.
@@ -548,7 +747,7 @@ fn a_shortcut_goes_only_to_the_window_it_was_asked_about() {
     let res = s.act(key("cmd+q")).unwrap();
     assert!(!res.ok, "{}", res.text);
     let asked = &s.asked()[0];
-    assert!(asked.contains("quits the whole app") && asked.contains("App: Mail"));
+    assert!(asked.starts_with("Quit “Mail” (keys “cmd+q”)"), "{asked}");
     // The app that had the keys is not brought back either: somebody put another one there.
     assert!(s.calls().is_empty(), "{:?}", s.calls());
     let other: Meanwhile = Box::new(|w| w.front = BLENDER.into());
@@ -652,8 +851,8 @@ fn every_script_is_asked_about_with_its_code() {
         assert_eq!(s.asked().len(), n);
     }
     let asked = &s.asked()[0];
-    assert!(asked.contains("| import bpy\n| bpy.ops.wm.quit_blender()"));
-    assert!(asked.contains("run a script in Blender"), "{asked}");
+    assert!(asked.contains("| import bpy\n\u{200E}| bpy.ops.wm.quit_blender()"));
+    assert!(asked.starts_with("Run a script in Blender: "), "{asked}");
     // Pasted: the code is on the clipboard.
     let pasted = World {
         clipboard: ("import os", 1),
@@ -678,7 +877,10 @@ fn a_script_typed_in_bits_is_asked_about_whole() {
     let asked = s.asked();
     let last = asked.last().unwrap();
     assert!(last.contains("| il; shutil.rmtree('/home')"), "{last}");
-    assert!(last.contains("part of it:\n| import shut\n"), "{last}");
+    assert!(
+        last.contains("part of it:\n\u{200E}| import shut\n"),
+        "{last}"
+    );
     // Blanks between the halves, which Python does not mind, and a first half that is pasted.
     for first in [
         typed(&format!("D.batch_remove{}", " ".repeat(300))),
@@ -695,7 +897,10 @@ fn a_script_typed_in_bits_is_asked_about_whole() {
         assert!(s.asked().is_empty());
         s.act(typed("(D.objects)")).unwrap();
         let last = s.asked().pop().unwrap();
-        assert!(last.contains("part of it:\n| D.batch_remove"), "{last}");
+        assert!(
+            last.contains("part of it:\n\u{200E}| D.batch_remove"),
+            "{last}"
+        );
     }
 }
 
@@ -713,7 +918,10 @@ fn code_that_may_be_pasted_is_in_the_question() {
     });
     s.act(click()).unwrap();
     let q = s.asked().pop().unwrap();
-    assert!(q.contains(&format!("on the clipboard:\n| {code}")), "{q}");
+    assert!(
+        q.contains(&format!("on the clipboard:\n\u{200E}| {code}")),
+        "{q}"
+    );
     // Copied over since: what is known is that there was some.
     s.fake.world(|w| w.clipboard = ("hello", 3));
     s.act(key("Return")).unwrap();
