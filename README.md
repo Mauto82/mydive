@@ -272,18 +272,23 @@ myDive: a program that starts `mydive mcp`, passes every line on, and answers `e
 the person said.
 
 - **What is asked:** what the dialog would ask: risky shortcuts and buttons, scripts, whether to go on after
-  somebody moved the mouse, and the same inside `do_task`. The question says the app, the window, the action
-  and what it does. Words read on the screen are in “ ”: a page can write there too. A text is left out when
-  it goes into a password field, or when myDive cannot tell (always on macOS and Windows for now, and in
-  GTK 4 apps); code for Blender is always shown, so type no password there. What the question could not name
-  truly is refused without one: a risky button in a window behind the one in front, a text that would press
-  one button many times.
+  somebody moved the mouse, and the same inside `do_task`. The first line says what happens and to what
+  (`Delete for good: the app says “'report.txt' | 2 bytes” (keys “shift+Delete”)`), the next ones the app, the
+  window and what else there is to know. Words read on the screen are in “ ”: a page can write there too. A text
+  is left out when it goes into a password field, or when myDive cannot tell (always on macOS and Windows for
+  now, and in GTK 4 apps); code for Blender is always shown, so type no password there.
+- **What is not asked:** what would not be done even with a yes (a disabled button, a text with no field to go
+  into; on macOS and Windows a control that is gone or disabled is found out only after the yes), and what the
+  question could not name truly: a risky button in a window behind the one in front, a text that would press a
+  button. The model is told why, and nobody's phone rings.
 - **A yes is for that action, once,** and only if the screen is still the same: app, window, button, what has
   the keys, clipboard and picture are compared again after the answer. Scripts are asked about one by one.
 - **Everything else is a no:** no answer within `--ask-wait` minutes (20), a client that goes away or sends
   anything but a plain yes. After three questions in a row without a yes or a no it stops asking, and
   working, until it is restarted. With a client that cannot ask, only what needs a yes is refused. Give the
-  bridge a shorter limit than myDive, so that it can tell the person.
+  bridge a shorter limit than myDive, so that it can tell the person. If it uses a chat app, have it send plain
+  text with link previews off: an address in a window's title would put a stranger's picture and words under
+  the question.
 
 **Keep the bridge out of the agent's reach.** Questions and answers travel on the same pipe as the calls: no
 port is opened, and myDive never sees the bridge's token. But a program with the same user as the bridge can

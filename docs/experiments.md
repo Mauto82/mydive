@@ -3010,6 +3010,60 @@ question. Hiding it would hide code.
 **Do the tests notice?** 58 protections were taken away one at a time, and the tests noticed 57. The last one, a
 cancelled call told apart from a no, has a second one behind it: with both taken away a test fails.
 
+**On a real phone (2027-01-01).** The user tried it with Thunar and a file that did not matter. Deleting it with
+shift+Delete was allowed after 32 s and done. "Delete" in the dialog was refused after 6 s, and stopped. Then
+the script around it typed a path as if the location bar were open, while that dialog still was. The phone asked
+about "a text that is not shown here (it may be a password) and Return, which presses the button “Delete”". The
+user said yes after 19 s, and only then did myDive see that no field had the keys: nothing was typed. Nobody
+could have judged that question, and it was for nothing. The questions also all began with "On the computer it
+controls, myDive wants to:", which is what a locked phone shows.
+
+What changed:
+
+- What can refuse an action without the person does so before the question, and again after the yes. It was not
+  only the missing field: also a text or a value that is too long, a name meant for another file, a control that
+  is gone, disabled, covered or has another label, a disabled menu item, a Return that would run a command, a
+  key or an app that does not exist. What is held back once and passes when it is sent again is asked about the
+  second time.
+- A text that would press a risky button, because no field has the keys, is refused and never asked about.
+  Showing it was the other way: it may be a password for a field that the model believed open. Nothing is lost
+  by it: on a button only the Return and the spaces of a text do something, and pressing the button alone is a
+  question that can be judged.
+- A risky shortcut goes once: with "3 times" the question named the first file and the other two went with it.
+- The first line says what happens and to what, the app and the window take one line, the warning one.
+
+| | Before | Now |
+|---|---|---|
+| shift+Delete | 10 lines, 482 characters | 4 lines, 247 |
+| "Delete" in the dialog | 10 lines, 610 characters | 5 lines, 339 |
+
+In the container the third case now ends with a refusal that says to open the field first, and no question.
+
+**Words that pass for myDive's.** With words from the screen in the first line, a third red team looked at the
+words alone. No text could begin a line of its own or show a password, and eleven things worked. All are fixed,
+with a test each:
+
+- Two single quotation marks look like the double one that ends a quotation: a file name went on in what read as
+  myDive's own voice.
+- Return with the keys of another shortcut after it (`Return+ctrl+q`) pressed "Delete" and was asked about as
+  "Quit". A combo with two keys that are not modifiers is now refused, and the button always named. Looking into
+  it, `space+a` on a "Delete" button was found to be asked about by nobody, here or far away: each key of a combo
+  is looked at now.
+- Ten times Return on a "Delete" button was one question, which did not say ten.
+- A dialog with a lot of words hid the one that mattered: "To continue, we delete your account" was in the part
+  cut off. The first line now shows the part with that word, and a line names it.
+- Putting the dialog's title last, a change of the same day, let it be cut: a dialog with "delete" in its title
+  alone was not asked about any more.
+- A long text pushed "and Return, which presses the button “Pay €900”" out of the first line. The button comes first.
+- A line of code that begins with a Hebrew or Arabic letter is drawn from the right, its bar at the far end. 120
+  blanks inside a line put what followed on a line without one.
+- Fields called "Verification code", "CVV2" or "API key" showed their text.
+- cmd+shift+Delete was "empty the Trash" on Linux too, where it deletes the file.
+
+39 of the new protections were taken away one at a time, and the tests noticed all of them. One test on the
+desktop had failed once in six runs: after a password Chromium changes its toolbar by itself, and then a yes does
+not hold. That is as intended, and the test now looks again and asks again, as the model is told to.
+
 It costs 1.5 s before a question, to see that the screen is still. Nothing where nothing is asked.
 
 **Places in GTK 4.** With the caret allowed only inside the field that has the keys, zenity's password dialog never
@@ -3021,7 +3075,7 @@ not.
 or a notification in the front window makes a late yes fail, and the person is asked again. On macOS and
 Windows a typed text is never shown, and the whole screen is compared.
 
-**Not measured.** A real phone, SSH between the two machines, macOS and Windows (their tests of the shared rules
+**Not measured.** SSH between the two machines, macOS and Windows (their tests of the shared rules
 pass or are left to CI), a long task with several questions.
 
 ## Open questions
