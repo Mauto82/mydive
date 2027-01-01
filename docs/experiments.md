@@ -3325,6 +3325,31 @@ delete what is before the cursor, and that in a question about saving they can m
   the 15 uses the shortcut. The held-out time is longer because the provider was slow (7 s a step). The real app and
   its second permission were not tried.
 
+## 87. 0.4.0 in the real app (2027-01-01)
+
+**Question.** Does the release build do in the app what sections 83 to 86 measured apart, and does it take the
+place of 0.3.0 with the settings kept?
+
+**Test.** The app from the release's disk image, in a disposable VM, app in Italian, glm-5.4:cloud. The "user"
+was a script that types, clicks and plays sound files in place of the microphone. One try each.
+
+| What | Result |
+|---|---|
+| 0.3.0, then 0.4.0 from its disk image in the same place | settings unchanged, "13 per 13" answered |
+| "sposta vecchio.txt nel cestino" | cmd+delete moved it at the first try, with one question |
+| "trovi il report: spostalo nel cestino", two reports | two buttons and "both"; the second one clicked went to the Trash: 4 steps, 37 s, one question |
+| Three spoken questions, the last two without "Computer" | 3/3 in one step, 5 to 11 s with the model's time; the answers read |
+| "Computer, apri le note annulla" in one breath | called off, nothing ran |
+| Claude's connection, a small client in its place | asked for once, then remembered; screenshot, Calculator opened, keys typed |
+
+- **The first file took 2 steps, the check after it 9.** The model wanted to see the file in the Trash, tried "Go to
+  Folder" with ~/.Trash and opened it from the Dock at last. The shortcut had worked; the check can still wander.
+- **A question nobody answers is a no.** In a first try of the choice the script was slow: after 60 s the task ended
+  as not allowed, and nothing was moved.
+- **"A mente" came out as "la mente" again**, and the model explained what the mind is.
+- **Not shown.** What macOS asks after an update (the VM gives permissions to whatever starts the app), a real
+  microphone with this build, local models, Linux (its tests run on GitHub).
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change
