@@ -5,7 +5,7 @@
 use anyhow::{Result, bail};
 use image::RgbaImage;
 
-use crate::action::Button;
+use crate::action::{Action, Button};
 use crate::os::Os;
 use crate::ui::{MenuItem, OtherWindow, UiView};
 
@@ -31,6 +31,9 @@ pub struct WindowSig {
 
 /// What [`Platform::opens_at`] gives for a file shown without telling its name: it may be a program.
 pub const UNREADABLE: &str = "/unreadable";
+
+/// The role of a password field, as every platform names it in the controls list.
+pub const PASSWORD_FIELD: &str = "password field";
 
 pub trait Platform: Send + Sync {
     /// The system's shortcuts, apps, settings panes and words.
@@ -62,6 +65,11 @@ pub trait Platform: Send + Sync {
         Ok(false)
     }
 
+    /// Whether there is a way to, for [`Platform::paste_script`].
+    fn pastes_scripts(&self) -> bool {
+        false
+    }
+
     /// The displays, in global logical points (origin at the main display's top-left corner, y
     /// down). The default is the main display alone.
     fn displays(&self) -> Vec<Display> {
@@ -86,6 +94,12 @@ pub trait Platform: Send + Sync {
         }
         self.capture()
     }
+    /// Why this action would fail whatever the user says, told without doing any of it: somebody
+    /// far away is not asked about it then. `None` too when the platform cannot tell beforehand.
+    fn refuses(&self, _a: &Action) -> Option<String> {
+        None
+    }
+
     /// Launch or activate an app by name; returns at once.
     fn open_app(&self, name: &str) -> Result<()>;
     /// Open a System Settings pane by its name in [`crate::os::Settings::panes`]; returns at
@@ -140,6 +154,11 @@ pub trait Platform: Send + Sync {
     fn selection_opens(&self) -> Vec<String> {
         Vec::new()
     }
+    /// What the app in front says of what is selected in it, in its own words ("Selection: 2
+    /// files: 15 bytes"), for whoever is asked about deleting it without seeing the screen.
+    fn selection_words(&self) -> Option<String> {
+        None
+    }
     /// The active app, which gets the keystrokes: usually front_app, but an app can take the
     /// keyboard with a floating window (a terminal's hotkey window) while another app's window is
     /// in front. `None` when the platform cannot tell.
@@ -154,6 +173,27 @@ pub trait Platform: Send + Sync {
     /// Where typed text would go: [`TypingTarget`].
     fn typing_target(&self) -> TypingTarget {
         TypingTarget::Unknown
+    }
+    /// Whether the control with this number, or without one what has the keys, is a password field.
+    /// `None` when the platform cannot tell: then a text that goes there is not shown in a question
+    /// that leaves this computer.
+    fn password_field(&self, element: Option<u32>) -> Option<bool> {
+        Some(self.ui_target(element?)?.role == PASSWORD_FIELD)
+    }
+    /// What has the keys, when the platform can name it.
+    fn focus(&self) -> Option<Focus> {
+        None
+    }
+    /// Whether this is in the window in front or in a menu of it. `None` when the platform cannot
+    /// tell, or for a click on a panel, which is never in front.
+    fn in_front_window(&self, _what: Spot) -> Option<bool> {
+        None
+    }
+    /// Where the front window is, its frame included, its menus, for a dialog the window it is
+    /// about, and the window the action goes to, which can be a notification. Empty when the
+    /// platform cannot tell, and then the whole screen counts.
+    fn front_areas(&self, _target: Option<Spot>) -> Vec<Area> {
+        Vec::new()
     }
     /// The focused text field's value and its selected range (start, length, in UTF-16 units),
     /// when there is one and the platform can tell.
@@ -229,6 +269,28 @@ pub trait Platform: Send + Sync {
     fn ui_press_menu(&self, _path: &[String]) -> Result<String> {
         bail!("menus by path are not supported on this platform: click the menu instead")
     }
+}
+
+/// Left, top, width and height in global logical points.
+pub type Area = (f64, f64, f64, f64);
+
+/// What an action goes to: whatever has the keys, a control by its number, or a point in global
+/// logical points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Spot {
+    Keys,
+    Control(u32),
+    Point(f64, f64),
+}
+
+/// The element that has the keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Focus {
+    pub role: String,
+    pub label: String,
+    pub area: Option<Area>,
+    /// Another number for another text, also where [`Platform::focused_text`] has too much to give.
+    pub text: Option<u64>,
 }
 
 /// A control the model named by number, as the executor checks it.

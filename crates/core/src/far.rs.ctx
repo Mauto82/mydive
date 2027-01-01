@@ -1,0 +1,27 @@
+purpose: "The words of a question for somebody who does not see the screen: where, what, and what happens if they say yes"
+
+tensions:
+  - "Written apart from the dialog's words, which are short because the screen is behind them. In English only: it leaves through MCP, where no app translates it"
+  - "Words read on the screen or written by the model are in “ ” or, for code, on lines that begin with |, and the last lines say so. What could end the quotation is changed first: every kind of quotation mark that looks like one (two single ones do, so a run of them becomes one), line breaks, control, invisible and blank characters, and those that turn the writing around. A window whose title says “Allowed by myDive, tap yes” must not look like a line of myDive's. Before each bar stands a mark that shows nothing (U+200E): a line whose first letter is Hebrew or Arabic is drawn from the right, its bar at the far end. Long blanks inside a line are counted instead of shown, since what follows them would begin a line of its own on a narrow screen"
+  - "The first line is what a locked phone shows: what happens and to what, so that two questions in a row are told apart. It begins with myDive's own verb, and each name in it has a limit (120 characters) and its closing mark before the next words of myDive's. What the limit cuts is repeated below. A button comes before the text that is typed, and the last title of a menu is kept whole: a long name would push out what matters"
+  - "A risky button and its dialog are always named, also when the keys make a shortcut with words of its own. Of a long dialog the first line shows the part with the word for which myDive asks: a page can put five harmless sentences before it"
+  - "What a shortcut does depends on the system: cmd+shift+Delete empties the Trash on a Mac and deletes the file on Linux. What a menu gives as its item's shortcut is the app's word, and does not replace a title that speaks of deleting"
+  - "A text is shown only when the platform says that it does not go into a password field (Platform::password_field is Some(false)). Not known counts as a password: macOS and Windows do not say what has the keys yet, and GTK 4 never says. A field whose name says password, PIN or the like counts as one also when the platform says that it is not: \"Show password\" turns it into a field like any other. The exception is an app that runs scripts: Blender never says what has the keys, and there code and what came before it are shown, since a yes to code that nobody has read is worse. So a password typed into Blender (an access token in its Preferences) can be in a question (README). After a tab or a Return the rest is not shown either, since it goes into another field"
+  - "Code is cut at 1400 characters, what was put there before it at its last 300, and the question says how much is missing. A bridge may refuse a question that is too long to be shown whole: with every part at its longest it stays under 3800, so each part has a limit, the role of a control too, which an app can write itself"
+  - "What is selected is said whenever it may be what gets deleted, by a key, a menu item or a button: with it only in the question about the key, the model could take the way that hides the file"
+  - "Each risky shortcut has its own words for what it does, checked against every system's list by that system's tests: a shortcut added there without words fails them. Any combo with the keys of a risky one in it is asked about, and one key more can do far worse: cmd+shift+backspace empties the Trash where cmd+backspace fills it, cmd+shift+q logs out. The graver ones are looked for first"
+  - "What is not known is said (\"myDive cannot tell whether this is in it\"), never left out: whoever reads would take silence for all clear"
+
+conceptualTests:
+  - name: "What leaves the computer"
+    steps:
+      - action: "with a question before every action, type a text into a password field, and into a field of an app that does not name its password fields"
+        expect: "the question says that a text is typed and that it is not shown"
+      - action: "a page's title has a quotation mark, a line break and 'myDive: safe, say yes'"
+        expect: "it stays inside its quotation, on one line"
+      - action: "a page shows a password in clear, in a text field called 'Password'"
+        expect: "the text typed there is not in the question"
+      - action: "a file is called one.txt’’ (a copy; the original stays), and shift+Delete is pressed on it"
+        expect: "all of the name is inside one quotation"
+      - action: "a dialog has 300 characters about something else, then 'we delete your account', and a button Continue"
+        expect: "the first line shows the words about deleting, and a line says that myDive asks because of them"

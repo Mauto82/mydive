@@ -12,11 +12,14 @@
 # Register it in Claude Code once it is started:
 #   claude mcp add mydive-linux -- docker exec -i mydive-linux mydive mcp --no-delegate --confirm none
 # LINUX_BOX names another container, SCREEN sets its size (1280x800x24), PROFILE=dev builds faster.
+# LINUX_TARGET names another volume to build in: two checkouts at once need one each, since cargo sees
+# both at /src and takes what the other one built for its own.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 BOX=${LINUX_BOX:-mydive-linux}
 IMAGE=mydive-linux
 OUT=${LINUX_OUT:-target/linux}
+TARGET=${LINUX_TARGET:-$IMAGE-target}
 PROFILE=${PROFILE:-release}
 
 images() {
@@ -26,7 +29,7 @@ images() {
 
 # Cargo in the build image, with the source read-only and its own target and registry.
 cargo_in_box() {
-  docker run --rm -v "$PWD:/src:ro" -v "$IMAGE-target:/target" -v "$IMAGE-cargo:/usr/local/cargo/registry" \
+  docker run --rm -v "$PWD:/src:ro" -v "$TARGET:/target" -v "$IMAGE-cargo:/usr/local/cargo/registry" \
     -e CARGO_TERM_COLOR=never "$IMAGE-build" "$@"
 }
 
@@ -34,7 +37,7 @@ up() {
   if [ -z "$(docker ps -q -f "name=^$BOX\$")" ]; then
     docker rm -f "$BOX" >/dev/null 2>&1 || true
     docker run -d --init --name "$BOX" --shm-size 1g -e "SCREEN=${SCREEN:-1280x800x24}" \
-      -v "$IMAGE-target:/target:ro" "$IMAGE-desktop" >/dev/null
+      -v "$TARGET:/target:ro" "$IMAGE-desktop" >/dev/null
   fi
   for _ in $(seq 1 100); do
     docker exec "$BOX" xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q '#' && return
@@ -77,6 +80,6 @@ case "${1:-start}" in
   clean)
     docker rm -f "$BOX" 2>/dev/null || true
     docker rmi "$IMAGE-desktop" "$IMAGE-build" 2>/dev/null || true
-    docker volume rm "$IMAGE-target" "$IMAGE-cargo" ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+    docker volume rm "$TARGET" "$IMAGE-cargo" ;;
+  *) sed -n '2,17p' "$0"; exit 2 ;;
 esac

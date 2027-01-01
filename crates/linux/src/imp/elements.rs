@@ -1,9 +1,10 @@
 //! The element at a point and the focused one, and what they stand for: the button a click or a
 //! key would press, the text in a field, how far a list is scrolled.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
-use mydive_core::platform::{TypingTarget, UNREADABLE, UiTarget};
+use mydive_core::platform::{Focus, TypingTarget, UNREADABLE, UiTarget};
 use mydive_core::ui::risky_label;
 use x11rb::protocol::xproto::Window;
 
@@ -17,6 +18,7 @@ use crate::os::TERMINAL;
 
 /// The text of a dialog passed on as its question, in characters.
 const QUESTION_MAX: usize = 400;
+const TEXTS_MAX: usize = 12;
 /// For a question asked before each action: shorter than the list of controls takes.
 const QUICK: Duration = Duration::from_millis(700);
 /// The longest text of a field that is read whole, in characters.
@@ -66,7 +68,8 @@ fn dialog(chain: &[Node], w: Window) -> Option<Node> {
     chain.last().filter(|_| window_list::is_dialog(w)).cloned()
 }
 
-/// The title and the texts of the dialog an element is in.
+/// The texts of the dialog an element is in, and its title last: GTK gives most the name
+/// "Question", and whoever is asked on a phone sees the first words.
 pub fn question(r: &Reader, chain: &[Node], w: Window, shift: Shift) -> Option<String> {
     let root = dialog(chain, w)?;
     let t = r.tree(&root, shift, &Limits::of(QUICK), |n| {
@@ -84,14 +87,32 @@ pub fn question(r: &Reader, chain: &[Node], w: Window, shift: Shift) -> Option<S
         .skip(1)
         .filter(|n| says.contains(&n.role) && !n.is(state::EDITABLE))
         .map(|n| n.name.clone());
+    Some(joined(&root.name, texts))
+}
+
+/// The texts up to [`QUESTION_MAX`] with room left for the title, which can be the only place that says
+/// "delete", and a sign where something was left out.
+fn joined(title: &str, texts: impl Iterator<Item = String>) -> String {
+    let one_line = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title: String = one_line(title).chars().take(QUESTION_MAX / 4).collect();
     let mut parts: Vec<String> = Vec::new();
-    for p in std::iter::once(root.name.clone()).chain(texts.take(12)) {
-        let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !p.is_empty() && !parts.contains(&p) {
+    for p in texts.take(TEXTS_MAX).map(|p| one_line(&p)) {
+        if !p.is_empty() && p != title && !parts.contains(&p) {
             parts.push(p);
         }
     }
-    Some(parts.join(" | ").chars().take(QUESTION_MAX).collect())
+    let said = parts.join(" | ");
+    let room = QUESTION_MAX - title.chars().count() - 5;
+    let cut: String = said.chars().take(room).collect();
+    let mut out = match cut.len() == said.len() && parts.len() < TEXTS_MAX {
+        true => said,
+        false => format!("{cut} …"),
+    };
+    if !title.is_empty() {
+        out.push_str(if out.is_empty() { "" } else { " | " });
+        out.push_str(&title);
+    }
+    out
 }
 
 /// The elements of a tree as they are read on the screen, each before those in it.
@@ -253,6 +274,57 @@ pub fn typing_target() -> TypingTarget {
         ))
     });
     said.flatten().unwrap_or(TypingTarget::Unknown)
+}
+
+/// What gives a password field a role of its own. GTK 4 does not: there it is a field like any
+/// other, also with its dots.
+const NAMES_PASSWORDS: [&str; 4] = ["gtk", "Qt", "Chromium", "Gecko"];
+
+/// Whether what has the keys is a password field: [`is_password`]. Suggestions under a field can
+/// have the focus while the keys go to the field, so what no text goes into says nothing.
+pub fn password_field() -> Option<bool> {
+    ask(|r| {
+        let n = focused(r)?.chain.into_iter().next()?;
+        let field = n.role == role::PASSWORD || n.is(state::EDITABLE);
+        is_password(r, &n).filter(|_| field)
+    })?
+}
+
+/// Read whole up to this many characters, to tell that it changed.
+const COMPARED_MAX: i32 = 200_000;
+
+/// What has the keys, its place in the server's coordinates. No place in GTK 4, which can leave the margins of
+/// its boxes out of it: in zenity's password dialog the caret is 32 points below its field.
+pub fn focus() -> Option<Focus> {
+    ask(|r| {
+        let f = focused(r)?;
+        let n = f.chain.first()?;
+        let area = n.rect.filter(|_| !f.shift.in_window).map(|r| {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            (r.left.into(), r.top.into(), w.into(), h.into())
+        });
+        let text = n.is(state::EDITABLE).then(|| {
+            let mut sum = DefaultHasher::new();
+            (r.length(&n.at), r.beginning(&n.at, COMPARED_MAX)).hash(&mut sum);
+            sum.finish()
+        });
+        Some(Focus {
+            role: role_of(n),
+            label: label_of(r, n),
+            area,
+            text,
+        })
+    })?
+}
+
+/// `None` when it does not say it is one and what its app is made with would not say so.
+pub fn is_password(r: &Reader, n: &Node) -> Option<bool> {
+    if n.role == role::PASSWORD {
+        return Some(true);
+    }
+    let told = n.is(state::MULTI_LINE)
+        || NAMES_PASSWORDS.contains(&r.toolkit(&n.at).as_deref().unwrap_or_default());
+    told.then_some(false)
 }
 
 /// Controls that no text goes into, though a list that drops down finds what is typed.
@@ -711,6 +783,18 @@ pub fn selection_opens() -> Vec<String> {
     }
 }
 
+/// What the file manager in front says in its status bar, which counts what is selected also where
+/// it is scrolled out of sight.
+pub fn selection_words() -> Option<String> {
+    let w = window_list::front_window()?;
+    apps::identity(w).filter(|a| files::is_file_manager(a))?;
+    ask(move |r| {
+        let top = r.top(w)?;
+        let bars = r.find(&top.node, top.shift, &[state::SHOWING], &[role::STATUS_BAR]);
+        Some(bars.first()?.name.clone())
+    })?
+}
+
 /// Waits for what an action changed to be readable.
 pub fn settle() {
     std::thread::sleep(Duration::from_millis(150));
@@ -722,6 +806,23 @@ mod tests {
 
     use super::role::*;
     use super::takes_text;
+
+    /// A dialog can say "delete" in its title alone, after more words than are passed on.
+    #[test]
+    fn a_long_dialog_keeps_its_title() {
+        let texts = |t: &str| vec![t.to_string()].into_iter();
+        let long = super::joined("Delete account", texts(&"some words ".repeat(90)));
+        assert!(long.ends_with("… | Delete account"), "{long}");
+        assert!(long.chars().count() <= super::QUESTION_MAX, "{long}");
+        assert!(mydive_core::ui::risky_answer("OK", &long));
+        assert_eq!(
+            super::joined("Question", texts("Sure?")),
+            "Sure? | Question"
+        );
+        let many = (0..40).map(|i| format!("text {i}"));
+        assert!(super::joined("", many).ends_with("text 11 …"));
+        assert!(super::joined(&"t".repeat(900), texts("x")).chars().count() < 200);
+    }
 
     /// As the apps said it on a real desktop (experiments section 81).
     #[test]

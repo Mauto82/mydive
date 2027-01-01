@@ -2937,6 +2937,147 @@ so that list stays empty.
 
 **Not measured.** A model at work with the rule, LibreOffice, a GTK 4 list of files, GNOME, KDE and Xfce.
 
+## 82. The question goes to somebody who is not there (2026-12-31)
+
+**Why.** An agent on a virtual machine works with nobody in front of its screen. A dialog there is answered by
+nobody. `mydive mcp --ask-via client` sends the question to the MCP client, and a bridge in front of it can
+take it to a phone.
+
+**Two versions of MCP.** Up to 2025-11-25 the server sends a request, `elicitation/create`, while the call
+waits. From 2026-07-28 it may not: the call is answered with `input_required`, and the client sends it again with
+the answer and a state. Both work with rmcp 3.16. Claude Code 2.1.334 speaks the newer one and says it can ask.
+
+**With `claude -p`.** Alone it answers `cancel` by itself, 0.1 s after the question: nothing is done, and the
+model is told that the question was closed without an answer. Behind a bridge, which keeps the client on
+2025-11-25, it waited 6 minutes for a yes: then the action was done, and the model got its normal result.
+
+**A yes that comes late.** The first version took it on trust. On the container's desktop, with a file selected in
+Thunar and shift+Delete asked about, somebody pressed Down before the yes: same app, same window, same
+shortcut, another file. Names cannot tell the two apart; the picture does. Now the app, the window, the
+target, what has the keys, the clipboard and the picture are compared, at full resolution, and nothing is done
+when they differ. A blinking caret is let pass: `ctrl+q` in Mousepad allowed after 0.3, 0.9, 1.7 and 14 s worked each time.
+A letter typed, the find bar, a second window or the end of the app stopped it.
+
+**The password.** The question may say what is about to be typed, unless it goes into a password field. The test
+for that failed at the first run: zenity 4 is made with GTK 4, which gives a password field the role of any
+other, with nothing else that says so, also with dots on the screen. The text would have been sent to the
+phone. Now it is shown only where the toolkit is known to name its password fields (GTK 3, Chromium and Firefox,
+tried here; Qt, by its source), and in fields of many lines.
+
+**The whole way.** A client, a bridge with a made-up Telegram, myDive in the container, a file to delete:
+
+| What the person does | What happens |
+|---|---|
+| yes after 10 s, then yes to Thunar's own dialog | the file is gone, the other one stays |
+| no | nothing; the next action asks whether to go on, and again no |
+| yes, with another file selected meanwhile | nothing: "the keys go to something else" |
+| nothing, 3 s limit in the bridge | nothing: "closed without an answer" |
+| the bridge is killed | myDive ends with it, nothing is done |
+
+No port was open in the container that was not before, and no program there had the token.
+
+**Who else can say yes.** In the container a second program with myDive's own user wrote the answer into its pipe
+(`/proc/<pid>/fd/0`), and the action was done. The same user can also use the desktop without myDive. So the bridge
+stays outside, or has another user, whose files and environment that user could not read; and the model gets no shell
+there.
+
+**What a red team found.** Another agent read the code to break its promises. It found no way to act without a yes,
+but thirteen ways in which the yes was for something else than the person had read, or in which their phone
+would not stop. The worst, all fixed with a test each:
+
+- With two windows of an app side by side, the question named the one in front and the button was in the other.
+- A menu item was asked about in the model's words. The menu may call it "Delete all…".
+- A script typed in two halves was allowed by its second, harmless one.
+- One key more changes a shortcut: cmd+shift+backspace empties the Trash, and the question said "moves to the
+  Trash".
+- In the front window a difference of up to 24 of 255 in a colour was let pass: the grey of a selected line is less.
+- An answer that was neither yes nor no did not count as unanswered, so the questions had no end.
+
+It also found that a yes to a script stopped at its second line when the script was typed and not pasted.
+
+A second red team read the fixes and found ten more, now fixed too but for one:
+
+- With the keys on a "Delete" button, a text of 96 spaces was one question, and 96 presses.
+- Code copied in an editor and pasted into Blender with the mouse was never in a question: "none in this action".
+- The keys can be on the desktop's own icons while a window is in front, and the question named the window.
+- 200 blanks between the two halves of a script pushed the first one out of the question.
+- An app that finished opening between the decision to ask and the question was asked about as the one before.
+- Edit > Delete did not say what was selected, while shift+Delete did.
+
+What stays: Blender does not say what has the keys, so a password typed into one of its own fields can be in a
+question. Hiding it would hide code.
+
+**Do the tests notice?** 58 protections were taken away one at a time, and the tests noticed 57. The last one, a
+cancelled call told apart from a no, has a second one behind it: with both taken away a test fails.
+
+**On a real phone (2027-01-01).** The user tried it with Thunar and a file that did not matter. Deleting it with
+shift+Delete was allowed after 32 s and done. "Delete" in the dialog was refused after 6 s, and stopped. Then
+the script around it typed a path as if the location bar were open, while that dialog still was. The phone asked
+about "a text that is not shown here (it may be a password) and Return, which presses the button “Delete”". The
+user said yes after 19 s, and only then did myDive see that no field had the keys: nothing was typed. Nobody
+could have judged that question, and it was for nothing. The questions also all began with "On the computer it
+controls, myDive wants to:", which is what a locked phone shows.
+
+What changed:
+
+- What can refuse an action without the person does so before the question, and again after the yes. It was not
+  only the missing field: also a text or a value that is too long, a name meant for another file, a control that
+  is gone, disabled, covered or has another label, a disabled menu item, a Return that would run a command, a
+  key or an app that does not exist. What is held back once and passes when it is sent again is asked about the
+  second time.
+- A text that would press a risky button, because no field has the keys, is refused and never asked about.
+  Showing it was the other way: it may be a password for a field that the model believed open. Nothing is lost
+  by it: on a button only the Return and the spaces of a text do something, and pressing the button alone is a
+  question that can be judged.
+- A risky shortcut goes once: with "3 times" the question named the first file and the other two went with it.
+- The first line says what happens and to what, the app and the window take one line, the warning one.
+
+| | Before | Now |
+|---|---|---|
+| shift+Delete | 10 lines, 482 characters | 4 lines, 247 |
+| "Delete" in the dialog | 10 lines, 610 characters | 5 lines, 339 |
+
+In the container the third case now ends with a refusal that says to open the field first, and no question.
+
+**Words that pass for myDive's.** With words from the screen in the first line, a third red team looked at the
+words alone. No text could begin a line of its own or show a password, and eleven things worked. All are fixed,
+with a test each:
+
+- Two single quotation marks look like the double one that ends a quotation: a file name went on in what read as
+  myDive's own voice.
+- Return with the keys of another shortcut after it (`Return+ctrl+q`) pressed "Delete" and was asked about as
+  "Quit". A combo with two keys that are not modifiers is now refused, and the button always named. Looking into
+  it, `space+a` on a "Delete" button was found to be asked about by nobody, here or far away: each key of a combo
+  is looked at now.
+- Ten times Return on a "Delete" button was one question, which did not say ten.
+- A dialog with a lot of words hid the one that mattered: "To continue, we delete your account" was in the part
+  cut off. The first line now shows the part with that word, and a line names it.
+- Putting the dialog's title last, a change of the same day, let it be cut: a dialog with "delete" in its title
+  alone was not asked about any more.
+- A long text pushed "and Return, which presses the button “Pay €900”" out of the first line. The button comes first.
+- A line of code that begins with a Hebrew or Arabic letter is drawn from the right, its bar at the far end. 120
+  blanks inside a line put what followed on a line without one.
+- Fields called "Verification code", "CVV2" or "API key" showed their text.
+- cmd+shift+Delete was "empty the Trash" on Linux too, where it deletes the file.
+
+39 of the new protections were taken away one at a time, and the tests noticed all of them. One test on the
+desktop had failed once in six runs: after a password Chromium changes its toolbar by itself, and then a yes does
+not hold. That is as intended, and the test now looks again and asks again, as the model is told to.
+
+It costs 1.5 s before a question, to see that the screen is still. Nothing where nothing is asked.
+
+**Places in GTK 4.** With the caret allowed only inside the field that has the keys, zenity's password dialog never
+stood still: the app says that its field is 24 points to the left of and 32 above where it is. The place is not
+used there. A click on a control by the place that such an app gives can miss too; pressing it by its number does
+not.
+
+**Limits.** A screen that never stays still (a video in front) is not asked about: the action is refused. A clock
+or a notification in the front window makes a late yes fail, and the person is asked again. On macOS and
+Windows a typed text is never shown, and the whole screen is compared.
+
+**Not measured.** SSH between the two machines, macOS and Windows (their tests of the shared rules
+pass or are left to CI), a long task with several questions.
+
 ## Open questions
 
 - Ollama cloud is available again from 2026-12-19 (section 30): suites run with it when a change

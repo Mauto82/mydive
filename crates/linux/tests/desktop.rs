@@ -7,8 +7,8 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -20,7 +20,7 @@ use mydive_core::executor::{
 use mydive_core::keys::KEYPAD;
 use mydive_core::platform::{Platform, TypingTarget, bundle_name};
 use mydive_core::ui::{Control, Elsewhere};
-use mydive_core::{Screen, os::Os};
+use mydive_core::{Notice, Screen, os::Os};
 use mydive_linux::{DialogConfirmer, LinuxPlatform, missing, permissions};
 
 fn folder() -> PathBuf {
@@ -61,16 +61,24 @@ impl Desk {
     }
 
     fn on(platform: LinuxPlatform) -> Self {
+        Self::asking(platform, ConfirmMode::Risky, Arc::new(DenyAll))
+    }
+
+    fn asking(
+        platform: LinuxPlatform,
+        confirm: ConfirmMode,
+        confirmer: Arc<dyn Confirmer>,
+    ) -> Self {
         folder();
         let platform: Arc<dyn Platform> = Arc::new(platform);
         let screen = Screen::new(platform.clone(), 1280).unwrap();
         let opts = ExecutorOptions {
-            confirm: ConfirmMode::Risky,
+            confirm,
             takeover: TakeoverMode::Batch,
             ..ExecutorOptions::default()
         };
         let stop = Arc::new(AtomicBool::new(false));
-        let ex = Executor::new(platform.clone(), screen, opts, Arc::new(DenyAll), stop).unwrap();
+        let ex = Executor::new(platform.clone(), screen, opts, confirmer, stop).unwrap();
         Self { platform, ex }
     }
 
@@ -1490,5 +1498,369 @@ fn n_the_model_does_not_answer_the_question() {
     // The user's own key.
     xdotool(&["key", "Escape"]);
     assert!(!asking.join().unwrap());
+    close_apps();
+}
+
+/// Somebody who is not at this computer: keeps the questions and says yes, after something has
+/// happened here or nothing has.
+struct Phone {
+    asked: Mutex<Vec<String>>,
+    meanwhile: Mutex<Box<dyn FnMut() + Send>>,
+}
+
+impl Phone {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            asked: Mutex::default(),
+            meanwhile: Mutex::new(Box::new(|| ())),
+        })
+    }
+
+    fn meanwhile(&self, f: impl FnMut() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Box::new(f);
+    }
+
+    /// The last question, which must have all of these in it.
+    fn was_asked(&self, parts: &[&str]) -> String {
+        let last = self.asked.lock().unwrap().pop().expect("nobody was asked");
+        println!("---\n{last}\n---");
+        for part in parts {
+            assert!(last.contains(part), "{part:?} is not in it");
+        }
+        last
+    }
+}
+
+impl Confirmer for Phone {
+    fn confirm(&self, _: &str) -> bool {
+        panic!("only whole questions go far");
+    }
+
+    fn ask(&self, question: &Notice) -> bool {
+        self.asked.lock().unwrap().push(question.text.clone());
+        (self.meanwhile.lock().unwrap())();
+        true
+    }
+
+    fn remote(&self) -> bool {
+        true
+    }
+}
+
+fn keys_of_the_user(keys: &str) {
+    let mut c = Command::new("xdotool");
+    assert!(c.args(["key", keys]).status().unwrap().success());
+}
+
+/// Two files side by side: a yes for one must not delete the other, though the app, the window
+/// and the shortcut are the same.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_a_yes_from_afar_deletes_the_file_it_was_for() {
+    close_apps();
+    let dir = files("from-afar", &[("one.txt", "1"), ("two.txt", "2")]);
+    let left = || [dir.join("one.txt").exists(), dir.join("two.txt").exists()];
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    d.open("Thunar");
+    d.key("ctrl+l");
+    d.type_text(&format!("{}\n", dir.display()));
+    wait(500);
+    d.must(menu(&["View", "List View"]));
+    let one = d.control("row", "one.txt");
+    d.must(click(&one));
+    // Somebody at that computer selects the other file, with a key: the mouse stays where it is.
+    phone.meanwhile(|| {
+        keys_of_the_user("Down");
+        wait(300);
+    });
+    let r = d.act(key("shift+Delete"));
+    assert!(!r.ok && r.text.contains("the keys go to"), "{}", r.text);
+    phone.was_asked(&[
+        "Delete for good: the app says “'one.txt'",
+        "(keys “shift+Delete”)",
+        "hunar”, window “",
+    ]);
+    assert_eq!(left(), [true, true]);
+    keys_of_the_user("Up");
+    wait(300);
+    // By the menu it is the same file.
+    let r = d.act(menu(&["Edit", "Delete"]));
+    assert!(!r.ok, "{}", r.text);
+    phone.was_asked(&[
+        "Choose the menu item “Edit > Delete”",
+        "\nSelected: the app says “'one.txt'",
+    ]);
+    assert_eq!(left(), [true, true]);
+    keys_of_the_user("Up");
+    // The same file, and nothing happens for a while.
+    phone.meanwhile(|| wait(5000));
+    d.must(key("shift+Delete"));
+    let delete = d.control("button", "Delete");
+    d.picture("delete-from-afar");
+    // The window the dialog is about counts too.
+    assert_eq!(d.platform.front_areas(None).len(), 2);
+    d.must(click(&delete));
+    phone.was_asked(&[
+        "Click the button “Delete” in the dialog “Are you sure",
+        "one.txt",
+    ]);
+    until("the file is gone", || left() == [false, true]);
+    close_apps();
+}
+
+/// The caret of an editor blinks, then stops: that is no change. A letter is one, and so is a
+/// dialog, a window over it, or the end of the app.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_caret_may_blink_and_a_letter_may_not_come() {
+    close_apps();
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    d.open("Mousepad");
+    d.type_text("Total: 10");
+    let quit = || key("ctrl+q");
+    // In the words of the menu, and with what its shortcut does.
+    phone.meanwhile(|| keys_of_the_user("1"));
+    assert!(!d.act(menu(&["file", "quit"])).ok);
+    phone.was_asked(&["Choose the menu item “File > Quit”, to quit “"]);
+    for happens in ["1", "ctrl+f", "ctrl+n"] {
+        phone.meanwhile(move || {
+            keys_of_the_user(happens);
+            wait(700);
+        });
+        let r = d.act(quit());
+        assert!(
+            !r.ok && r.text.contains("Not done"),
+            "{happens}: {}",
+            r.text
+        );
+        phone.was_asked(&["Quit “"]);
+        d.picture(&format!("afar-{}", happens.replace('+', "-")));
+        if happens == "ctrl+n" {
+            keys_of_the_user("alt+F4");
+            wait(700);
+        }
+    }
+    phone.meanwhile(|| {
+        let _ = Command::new("pkill").args(["-x", "mousepad"]).status();
+        wait(700);
+    });
+    let r = d.act(quit());
+    assert!(!r.ok, "{}", r.text);
+    // Long enough for the caret to stop, at different moments of its blinking.
+    close_apps();
+    for ms in [300, 900, 1700, 14_000] {
+        d.open("Mousepad");
+        d.type_text("Total: 10");
+        phone.meanwhile(move || wait(ms));
+        d.must(quit());
+        // It asks whether to save: the shortcut got there.
+        let element = d.control("button", "Don't Save").id;
+        phone.meanwhile(|| ());
+        d.must(Action::Press { element });
+        phone.was_asked(&["Press the button “Don't Save” in the dialog “"]);
+        until("the editor is closed", || {
+            d.front() != "org.xfce.mousepad.desktop"
+        });
+    }
+    close_apps();
+}
+
+/// The dialog that asks whether to delete is still open, and the model types a path as if the
+/// location bar were: its Return would press Delete. It is told, and nobody is asked.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_text_for_a_button_is_not_asked_about() {
+    close_apps();
+    let dir = files("text-on-a-button", &[("one.txt", "1")]);
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    d.open("Thunar");
+    d.key("ctrl+l");
+    d.type_text(&format!("{}\n", dir.display()));
+    wait(500);
+    d.must(menu(&["View", "List View"]));
+    let one = d.control("row", "one.txt");
+    d.must(click(&one));
+    d.must(key("shift+Delete"));
+    phone.was_asked(&["Delete for good: the app says “'one.txt'"]);
+    d.control("button", "Delete");
+    d.must(key("ctrl+l"));
+    for _ in 0..2 {
+        let r = d.act(typed(&format!("{}\n", dir.display())));
+        assert!(!r.ok && r.text.contains("was not asked"), "{}", r.text);
+        assert!(r.text.contains("no text field has the keys"), "{}", r.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+    assert!(dir.join("one.txt").exists());
+    close_apps();
+}
+
+/// Two windows of a browser side by side: the question names the one in front, so a button in the
+/// other is not for it.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_button_in_the_window_behind_is_not_pressed() {
+    close_apps();
+    let dir = files(
+        "side-by-side",
+        &[
+            (
+                "one.html",
+                "<title>One</title><button>Delete account</button><button disabled>Delete all</button>",
+            ),
+            ("two.html", "<title>Two</title>Nothing here"),
+        ],
+    );
+    let page = |name: &str| format!("file://{}/{name}", dir.display());
+    let window = |name: &str, x: &str| {
+        let size = [
+            "windowsize",
+            "%1",
+            "600",
+            "500",
+            "windowmove",
+            "%1",
+            x,
+            "60",
+        ];
+        let mut c = Command::new("xdotool");
+        c.args(["search", "--name", name]).args(size);
+        assert!(c.status().unwrap().success());
+        wait(500);
+    };
+    let title = |d: &Desk| {
+        d.platform
+            .window_signature()
+            .map_or(String::new(), |w| w.title)
+    };
+    let phone = Phone::new();
+    let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::Risky, phone.clone());
+    let args = [
+        "--force-renderer-accessibility",
+        "--user-data-dir=/tmp/side-by-side",
+        "--new-window",
+    ];
+    let [one, two] = ["one.html", "two.html"].map(page);
+    let _one = Running::start("chromium", &[&args[..], &[&one]].concat());
+    until("the first is there", || title(&d).starts_with("One"));
+    window("^One", "10");
+    let delete = d.control("button", "Delete account");
+    // One that cannot be pressed.
+    let element = d.control("button", "Delete all").id;
+    let r = d.act(Action::Press { element });
+    assert!(!r.ok && r.text.contains("is disabled"), "{}", r.text);
+    assert!(phone.asked.lock().unwrap().is_empty());
+    let _two = Running::start("chromium", &[&args[..], &[&two]].concat());
+    until("the second is there", || title(&d).starts_with("Two"));
+    window("^Two", "640");
+    d.picture("side-by-side");
+    let (press, click) = (Action::Press { element: delete.id }, click(&delete));
+    for a in [&press, &click] {
+        let r = d.act(a.clone());
+        assert!(!r.ok && r.text.contains("Bring its window"), "{}", r.text);
+    }
+    assert!(phone.asked.lock().unwrap().is_empty());
+    let mut c = Command::new("xdotool");
+    c.args(["search", "--name", "^One", "windowactivate", "--sync"]);
+    assert!(c.status().unwrap().success());
+    wait(500);
+    for a in [press, click] {
+        d.must(a);
+        let q = phone.was_asked(&["the button “Delete account”", "”, window “One"]);
+        assert!(!q.contains("In front is"));
+    }
+    close_apps();
+}
+
+/// With a question before every action: what goes into a password field is never in it, nor into
+/// one that may be: GTK 4 (zenity here) does not say which of its fields are.
+#[test]
+#[ignore = "takes over the desktop"]
+fn o_from_afar_a_password_is_not_in_the_question() {
+    let page = files(
+        "sign-in",
+        &[(
+            "page.html",
+            "<title>Sign in</title><input type=password autofocus aria-label=Secret> \
+             <input aria-label=Name><textarea aria-label=Notes></textarea>",
+        )],
+    );
+    let page = format!("file://{}/page.html", page.display());
+    // Role and label of a field, and whether it is a password's.
+    type Field = (&'static str, &'static str, Option<bool>);
+    let cases: [(&str, &[&str], &[Field]); 5] = [
+        ("zenity", &["--password"], &[("text field", "", None)]),
+        ("zenity", &["--entry"], &[("text field", "", None)]),
+        ("mousepad", &[], &[("text area", "", Some(false))]),
+        (
+            "chromium",
+            &[
+                "--force-renderer-accessibility",
+                "--user-data-dir=/tmp/sign-in",
+                &page,
+            ],
+            &[
+                ("password field", "Secret", Some(true)),
+                ("text field", "Name", Some(false)),
+                ("text area", "Notes", Some(false)),
+            ],
+        ),
+        (
+            "firefox-esr",
+            &[&page],
+            &[
+                ("password field", "Secret", Some(true)),
+                ("text field", "Name", Some(false)),
+                ("text area", "Notes", Some(false)),
+            ],
+        ),
+    ];
+    // A browser's toolbar changes by itself after a password: then a yes does not hold, and it is
+    // asked again.
+    let twice = |d: &mut Desk, a: Action| {
+        let r = d.act(a.clone());
+        if !r.text.contains("looks different") {
+            return assert!(r.ok, "{}", r.text);
+        }
+        d.must(a);
+    };
+    for (app, args, fields) in cases {
+        close_apps();
+        println!("{app} {args:?}");
+        let phone = Phone::new();
+        let mut d = Desk::asking(LinuxPlatform::new(), ConfirmMode::All, phone.clone());
+        let _app = Running::start(app, args);
+        until("it is there", || d.platform.ui_view().is_some());
+        for (role, label, is) in fields {
+            let element = d.control(role, label).id;
+            assert_eq!(
+                d.platform.password_field(Some(element)),
+                *is,
+                "{role} {label}"
+            );
+            let shown = *is == Some(false);
+            // By number, then with the keys in it.
+            let text = "hunter3".into();
+            d.act(Action::SetValue { element, text });
+            let q = phone.was_asked(&[]);
+            assert_eq!(q.contains("hunter3"), shown, "{role} {label}");
+            assert_eq!(q.contains("may be a password"), !shown, "{role} {label}");
+            let field = d.control(role, label);
+            if field.center.is_some() {
+                twice(&mut d, click(&field));
+            }
+            until("the keys are there", || {
+                d.platform.password_field(None) == *is
+            });
+            twice(&mut d, typed("hunter2"));
+            let q = phone.was_asked(&[&format!("The keys go to the {role}")]);
+            assert_eq!(q.contains("hunter2"), shown, "{role} {label}");
+            twice(&mut d, key("7"));
+            let q = phone.was_asked(&[]);
+            assert_eq!(q.contains("“7”"), shown, "{role} {label}");
+        }
+    }
     close_apps();
 }

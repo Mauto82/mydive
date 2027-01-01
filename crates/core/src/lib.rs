@@ -7,6 +7,7 @@
 pub mod action;
 pub mod agent;
 pub mod executor;
+pub mod far;
 pub mod keys;
 mod names;
 pub mod notice;

@@ -14,7 +14,7 @@ use super::bus::{
     ACCESSIBLE, ACTION, COMPONENT, EDITABLE, Limits, Node, Reader, Ref, SELECTION, Shift, Tree,
     VALUE, ask, role, state,
 };
-use super::elements::{is_at, question, settle};
+use super::elements::{is_at, is_password, question, settle};
 use super::{apps, keyboard, menus, mouse, window_list};
 
 /// The whole list stops here: a step must not wait for an app with thousands of elements.
@@ -386,6 +386,20 @@ pub fn target(id: u32) -> Option<UiTarget> {
     })?
 }
 
+/// Whether the control with this number is a password field: [`is_password`].
+pub fn password_field(id: u32) -> Option<bool> {
+    ask(move |r| {
+        let h = r.held.get(&id)?;
+        let n = r.read(&h.at, h.shift)?;
+        // A value chosen from a list is no password.
+        is_password(r, &n).or_else(|| (!is_field(&n)).then_some(false))
+    })?
+}
+
+pub fn window_of(id: u32) -> Option<Window> {
+    ask(move |r| r.held.get(&id).map(|h| h.window))?
+}
+
 /// What a button says now: a page can keep it and turn "Continue" into "Place order", and the
 /// question before it goes by the label.
 fn label_now(r: &Reader, h: &Held, now: Option<&Node>) -> String {
@@ -510,6 +524,71 @@ fn click((px, py): (f64, f64)) -> Result<()> {
     Ok(())
 }
 
+/// A button whose own action could open a dialog nobody can read, and that is covered or scrolled out
+/// of view.
+fn out_of_reach(r: &mut Reader, h: &Held, now: &Node) -> bool {
+    now.role == role::BUTTON
+        && menus::is_deaf_in_dialogs(r, now)
+        && !now
+            .center()
+            .is_some_and(|(px, py)| is_at(r, h.window, &now.at, px, py))
+}
+
+/// What a button says now, when that is not what the list said and must not be pressed unseen.
+fn turned_risky(r: &Reader, h: &Held, now: &Node, id: u32) -> Result<()> {
+    let label = label_now(r, h, Some(now));
+    if label != h.label && risky_label(&label) {
+        bail!(
+            "{} now says {label:?}: take a screenshot and use a number from the new list",
+            h.what(id)
+        );
+    }
+    Ok(())
+}
+
+/// Whether pressing it would fail, as far as can be told without doing it.
+pub fn can_press(id: u32) -> Result<()> {
+    on_control(id, move |r, h, now| {
+        turned_risky(r, h, now, id)?;
+        if out_of_reach(r, h, now) {
+            return Err(not_reached(&h.what(id)));
+        }
+        Ok(String::new())
+    })
+    .map(drop)
+}
+
+/// The same for a value given to it.
+pub fn can_set(id: u32) -> Result<()> {
+    on_control(id, move |_, h, now| {
+        let by_value = [role::COMBO_BOX, role::SLIDER, role::SPIN_BUTTON].contains(&now.role);
+        match no_value(h, now, id).filter(|_| !by_value) {
+            Some(why) => Err(why),
+            None => Ok(String::new()),
+        }
+    })
+    .map(drop)
+}
+
+/// Why no text can be put into it.
+fn no_value(h: &Held, now: &Node, id: u32) -> Option<anyhow::Error> {
+    let what = h.what(id);
+    if !is_field(now) && !now.is(state::EDITABLE) {
+        return Some(anyhow!(
+            "{what} takes no value through accessibility: click it and type instead"
+        ));
+    }
+    let fixed = now.is(state::READ_ONLY);
+    fixed.then(|| anyhow!("{what} cannot be edited"))
+}
+
+fn not_reached(what: &str) -> anyhow::Error {
+    anyhow!(
+        "{what} cannot be pressed by number, or is covered or out of view: bring it into view, \
+         take a screenshot and click it"
+    )
+}
+
 /// Presses it by its action, or by a click where the action would leave the app deaf.
 fn act_or_click(r: &mut Reader, h: &Held, now: &Node) -> Option<bool> {
     if menus::is_deaf_in_dialogs(r, now) {
@@ -529,12 +608,7 @@ fn act_or_click(r: &mut Reader, h: &Held, now: &Node) -> Option<bool> {
 pub fn press(id: u32) -> Result<String> {
     on_control(id, move |r, h, now| {
         let what = h.what(id);
-        let label = label_now(r, h, Some(now));
-        if label != h.label && risky_label(&label) {
-            bail!(
-                "{what} now says {label:?}: take a screenshot and use a number from the new list"
-            );
-        }
+        turned_risky(r, h, now, id)?;
         // A row is selected, not opened: its own action would open the file.
         if is_row(now) || now.role == role::TAB {
             if select(r, now) {
@@ -570,10 +644,7 @@ pub fn press(id: u32) -> Result<String> {
                 })
             }
             Some(true) => Ok(format!("pressed {what}")),
-            _ => bail!(
-                "{what} cannot be pressed by number, or is covered or out of view: bring it into \
-                 view, take a screenshot and click it"
-            ),
+            _ => Err(not_reached(&what)),
         }
     })
 }
@@ -696,13 +767,8 @@ fn give_value(r: &Reader, h: &Held, now: &Node, id: u32, text: &str) -> Set {
         settle();
         return Set::Done(Ok(value_now(r, now, &what, text)));
     }
-    if !is_field(now) && !now.is(state::EDITABLE) {
-        return Set::Done(Err(anyhow!(
-            "{what} takes no value through accessibility: click it and type instead"
-        )));
-    }
-    if now.is(state::READ_ONLY) {
-        return Set::Done(Err(anyhow!("{what} cannot be edited")));
+    if let Some(why) = no_value(h, now, id) {
+        return Set::Done(Err(why));
     }
     focus(r, &now.at);
     if r.call::<bool>(&now.at, EDITABLE, "SetTextContents", &text) != Some(true) {

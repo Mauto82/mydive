@@ -775,7 +775,7 @@ impl Reader {
     }
 
     /// How long a field's text is.
-    fn length(&self, at: &Ref) -> Option<i32> {
+    pub fn length(&self, at: &Ref) -> Option<i32> {
         self.integer(at, TEXT, "CharacterCount")
     }
 

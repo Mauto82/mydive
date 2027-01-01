@@ -9,7 +9,7 @@ use crate::platform::bundle_name;
 pub const MAX_SCRIPT_CHARS: usize = 20_000;
 
 /// An app that runs code from inside.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct ScriptApp {
     /// Its name, as the user reads it.
     pub name: &'static str,

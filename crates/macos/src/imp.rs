@@ -160,6 +160,10 @@ impl Platform for MacPlatform {
         keyboard::type_text(text)
     }
 
+    fn pastes_scripts(&self) -> bool {
+        true
+    }
+
     fn paste_script(&self, text: &str) -> Result<bool> {
         // A script still running keeps Blender from taking the keys: it would read the clipboard
         // once it holds the user's own content again.

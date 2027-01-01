@@ -7,7 +7,7 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use x11rb::connection::Connection;
 use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ConnectionExt as _, ModMask};
@@ -271,6 +271,20 @@ fn give(map: &mut Keymap, wanted: &[u32]) -> Result<Vec<(u32, u8)>> {
     Ok(keys.into_iter().map(|(s, k, _)| (s, k)).collect())
 }
 
+/// The keysym of a key by its name, or of the character it is.
+fn symbol_of(key: &str) -> Result<u32> {
+    let one = key.chars().next().filter(|_| key.chars().count() == 1);
+    named(key)
+        .or(one.map(keysym_of))
+        .ok_or_else(|| anyhow!("no such key on Linux: {key:?}"))
+}
+
+/// Whether there are such keys, without pressing any.
+pub fn known(keys: &[String]) -> Result<()> {
+    let mut real = keys.iter().filter(|k| *k != "fn");
+    real.try_for_each(|k| symbol_of(k).map(drop))
+}
+
 /// The keys to press for a combo: a character becomes the key that types it on the layout in use,
 /// with Shift where it needs it.
 fn keys_of(keys: &[String]) -> Result<Vec<u8>> {
@@ -283,10 +297,7 @@ fn keys_of(keys: &[String]) -> Result<Vec<u8>> {
     };
     // No fn key exists for programs: it changes what the keyboard itself sends.
     for key in keys.iter().filter(|k| *k != "fn") {
-        let one = key.chars().next().filter(|_| key.chars().count() == 1);
-        let Some(symbol) = named(key).or(one.map(keysym_of)) else {
-            bail!("no such key on Linux: {key:?}");
-        };
+        let symbol = symbol_of(key)?;
         // The keypad's digits are digits only with Num Lock on, and Shift turns that around: a
         // spare key has them always.
         let found = map

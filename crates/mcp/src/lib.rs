@@ -25,12 +25,14 @@ use mydive_core::{
     PlannedAction, Platform, Point, Provider, RunOptions, RunStatus, Screen, Shot, TakeoverMode,
     run_task,
 };
+use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, ProgressNotificationParam, RequestMetaObject,
-    ServerCapabilities, ServerConfig,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+    ProgressNotificationParam, RequestMetaObject, ServerCapabilities, ServerConfig,
 };
+use rmcp::service::RequestContext;
 use rmcp::{
     ErrorData as McpError, Peer, RoleServer, ServerHandler, ServiceExt, tool, tool_handler,
     tool_router,
@@ -39,7 +41,11 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
+mod ask;
 pub mod notices;
+
+pub use ask::{ASK_WAIT, ClientConfirmer};
+use ask::{Line, MOST_UNANSWERED, No};
 
 /// Builds the model `do_task` uses, on its first call (a bad key fails that call, not startup).
 pub type ProviderFactory = Box<dyn Fn() -> anyhow::Result<Box<dyn Provider>> + Send + Sync>;
@@ -96,6 +102,8 @@ const NEXT_TASK: Duration = Duration::from_secs(10 * 60);
 pub struct MydiveServer {
     platform: Arc<dyn Platform>,
     confirmer: Arc<dyn Confirmer>,
+    /// The confirmer again, when it asks through the client: it needs the way to it.
+    client: Option<Arc<ClientConfirmer>>,
     cfg: Arc<Config>,
     desktop: Arc<Mutex<Desktop>>,
     stop: Arc<AtomicBool>,
@@ -302,10 +310,12 @@ impl Pause {
     }
 
     fn denied(why: &Notice, question: Notice) -> Self {
-        Pause {
-            reason: format!("the user refused an action ({why})"),
-            question,
-        }
+        // Without a code: they did not refuse it, nobody answered.
+        let reason = match why.code {
+            Some(_) => format!("the user refused an action ({why})"),
+            None => why.text.clone(),
+        };
+        Pause { reason, question }
     }
 }
 
@@ -337,6 +347,7 @@ impl MydiveServer {
         Ok(Self {
             platform,
             confirmer,
+            client: None,
             cfg: Arc::new(cfg),
             desktop: Arc::new(Mutex::new(Desktop {
                 executor,
@@ -355,9 +366,7 @@ impl MydiveServer {
 
     /// Serve on stdin/stdout until the client disconnects.
     pub async fn serve_stdio(self) -> anyhow::Result<()> {
-        let service = self.serve(rmcp::transport::stdio()).await?;
-        service.waiting().await?;
-        Ok(())
+        self.serve_on(rmcp::transport::stdio()).await
     }
 
     /// Serve on any byte stream (the myDive app's socket) until the client disconnects.
@@ -366,9 +375,37 @@ impl MydiveServer {
         R: tokio::io::AsyncRead + Send + Unpin + 'static,
         W: tokio::io::AsyncWrite + Send + Unpin + 'static,
     {
-        let service = self.serve((read, write)).await?;
-        service.waiting().await?;
-        Ok(())
+        self.serve_on((read, write)).await
+    }
+
+    async fn serve_on<T, E, A>(self, transport: T) -> anyhow::Result<()>
+    where
+        T: rmcp::transport::IntoTransport<RoleServer, E, A>,
+        E: std::error::Error + Send + Sync + 'static,
+    {
+        let client = self.client.clone();
+        let served = async {
+            self.serve(transport).await?.waiting().await?;
+            anyhow::Ok(())
+        };
+        let out = served.await;
+        // A question still open is a no, or the process would wait for it.
+        if let Some(c) = client {
+            c.hang_up();
+        }
+        out
+    }
+
+    /// A server that puts its questions to the MCP client instead of a dialog on this machine.
+    pub fn asking_client(
+        platform: Arc<dyn Platform>,
+        client: ClientConfirmer,
+        cfg: Config,
+    ) -> anyhow::Result<Self> {
+        let client = Arc::new(client);
+        let mut server = Self::new(platform, client.clone(), cfg)?;
+        server.client = Some(client);
+        Ok(server)
     }
 
     /// Take turns with other servers: a call waits while one of theirs runs.
@@ -628,13 +665,17 @@ impl MydiveServer {
         ct: CancellationToken,
     ) -> Result<CallToolResult, McpError> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let token = meta.get_progress_token();
+        let token = match Line::current() {
+            Some(line) => line.progress(),
+            None => Arc::new(Mutex::new(meta.get_progress_token())),
+        };
         let forward = tokio::spawn(async move {
             let mut n = 0.0;
             while let Some(msg) = rx.recv().await {
-                if let Some(t) = &token {
+                let token = token.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                if let Some(t) = token {
                     n += 1.0;
-                    let p = ProgressNotificationParam::new(t.clone(), n).with_message(msg);
+                    let p = ProgressNotificationParam::new(t, n).with_message(msg);
                     let _ = peer.notify_progress(p).await;
                 }
             }
@@ -651,6 +692,10 @@ impl MydiveServer {
 /// How long a call waits while another client, or the app's own run, uses the desktop. A run that
 /// works alone may wait for the user for hours, and a key planned before that must not land after.
 const TURN_WAIT: Duration = Duration::from_secs(60);
+
+/// What a call is told that comes while a question waits for its answer.
+const ASKING: &str = "Not done: the desktop waits for the user's answer about another action. \
+    Come back with that answer, or wait.";
 
 fn take_turn<'a>(turn: &'a Mutex<()>, ct: &CancellationToken) -> Option<MutexGuard<'a, ()>> {
     let asked = Instant::now();
@@ -692,9 +737,13 @@ impl MydiveServer {
             }
         });
         let keys = self.platform.os().words.stop_keys;
+        let client = self.client.clone().map(|c| (c, Line::current()));
         let out = tokio::task::spawn_blocking(move || {
             let Some(_turn) = take_turn(&turn, &ct) else {
-                return error_result(DESKTOP_BUSY.plain().text);
+                return error_result(match &client {
+                    Some((c, _)) if c.asking() => ASKING.into(),
+                    _ => DESKTOP_BUSY.plain().text,
+                });
             };
             let mut d = desktop.lock().unwrap_or_else(|p| p.into_inner());
             // owns before reading the token: a cancel that lands in between is seen by the
@@ -705,6 +754,9 @@ impl MydiveServer {
             // press that lands in between keeps its stop and pauses the next call.
             if interrupted.swap(false, Ordering::SeqCst) {
                 d.paused = Some(Pause::killed(keys));
+            }
+            if let Some((client, line)) = client {
+                client.take(line);
             }
             let out = f(&mut d);
             owns.store(false, Ordering::SeqCst);
@@ -768,8 +820,17 @@ impl MydiveServer {
     }
 
     fn act_now(&self, d: &mut Desktop, action: Action) -> CallToolResult {
-        if let Err(refused) = self.resume_if_paused(d) {
-            return refused;
+        match self.resume_if_paused(d) {
+            Err(refused) => return refused,
+            // Minutes ago, and somebody has used that computer since.
+            Ok(true) if self.confirmer.remote() => {
+                return error_result(format!(
+                    "Not done yet: the user lets you go on, but this action was planned before \
+                     they answered. Take a screenshot and decide again from what is there now.\n{}",
+                    self.status()
+                ));
+            }
+            Ok(_) => {}
         }
         if d.last_action.is_none() || self.cfg.executor.takeover == TakeoverMode::Off {
             d.executor.start_batch();
@@ -806,8 +867,15 @@ impl MydiveServer {
     }
 
     /// After a takeover or a refusal the user decides, on this machine, whether the agent may go
-    /// on. A no is final until the server restarts.
-    fn resume_if_paused(&self, d: &mut Desktop) -> Result<(), CallToolResult> {
+    /// on: true when they were asked and said yes. A no is final until the server restarts.
+    fn resume_if_paused(&self, d: &mut Desktop) -> Result<bool, CallToolResult> {
+        if self.client.as_ref().is_some_and(|c| c.gave_up()) {
+            return Err(error_result(format!(
+                "Paused: {MOST_UNANSWERED} questions in a row got no answer, so myDive asks no \
+                 more and does nothing. Stop and ask the user; they can restart the myDive MCP \
+                 server to let it work again."
+            )));
+        }
         if d.refused {
             return Err(error_result(
                 "Paused: the user did not allow the agent to continue. Stop and ask the user; they \
@@ -815,12 +883,25 @@ impl MydiveServer {
             ));
         }
         let Some(pause) = d.paused.clone() else {
-            return Ok(());
+            return Ok(false);
         };
         if self.confirmer.ask(&pause.question) {
             d.paused = None;
             d.executor.start_batch();
-            Ok(())
+            Ok(true)
+        } else if let Some(No::Unasked(why)) = self.last_no() {
+            Err(error_result(format!(
+                "Paused: {}. The user could not be asked whether you may go on: {why}. Stop and \
+                 ask the user; they can restart the myDive MCP server to let it work again.",
+                pause.reason
+            )))
+        } else if let Some(why) = self.no_answer() {
+            // Not their no: they may be asked again, a few times.
+            Err(error_result(format!(
+                "Paused: {}. The user was asked whether you may go on, and {why}. Stop and ask \
+                 the user what to do.",
+                pause.reason
+            )))
         } else {
             d.refused = true;
             Err(error_result(format!(
@@ -848,6 +929,15 @@ impl MydiveServer {
         ))
     }
 
+    fn last_no(&self) -> Option<No> {
+        self.client.as_ref()?.last_no()
+    }
+
+    /// Why the last question to the client got neither a yes nor a no, and nothing for a no.
+    fn no_answer(&self) -> Option<String> {
+        Some(self.last_no()?.why()?.to_string())
+    }
+
     fn aborted(&self, d: &mut Desktop, abort: Abort) -> CallToolResult {
         // Whatever the user allowed, they have stopped it since.
         d.executor.new_task();
@@ -864,11 +954,23 @@ impl MydiveServer {
                     "Stopped: {why}. Do not continue on this desktop; ask the user."
                 ))
             }
-            Abort::Denied(what) => refused(
-                d,
-                DENIED.with(&[("what", &what)]),
-                notices::RESUME_DENIED.with(&[("what", &what)]),
-            ),
+            Abort::Denied(_) if self.last_no() == Some(No::Cancelled) => error_result("Cancelled."),
+            Abort::Denied(what) => {
+                // Nobody said no: what needs no yes still works.
+                if let Some(No::Unasked(why)) = self.last_no() {
+                    return error_result(format!(
+                        "Refused: nobody could be asked, so this was not done: {what}. The \
+                         reason: {why}. Actions that need no yes still work; tell the user about \
+                         this one."
+                    ));
+                }
+                let question = notices::RESUME_DENIED.with(&[("what", &what)]);
+                let why = match self.no_answer() {
+                    Some(why) => Notice::raw(format!("{why}, so this was not done: {what}")),
+                    None => DENIED.with(&[("what", &what)]),
+                };
+                refused(d, why, question)
+            }
             Abort::DeniedScripts(app) => refused(
                 d,
                 DENIED_SCRIPTS.with(&[("app", &app)]),
@@ -983,8 +1085,22 @@ impl MydiveServer {
         let res = run_task(task, provider.as_mut(), &mut executor, &opts, &mut on_event);
         // A takeover inside the run already asked the user whether to go on (Confirmer::resume)
         // and got no: that no is final, as at the server's own pause, with no second dialog.
+        let asked = [RunStatus::Takeover, RunStatus::Denied].contains(&res.status);
+        // Somebody elsewhere gets no second question from another task before they allow it.
+        if let (RunStatus::Denied, Some(why)) = (res.status, &res.notice)
+            && self.confirmer.remote()
+            && !matches!(self.last_no(), Some(No::Cancelled | No::Unasked(_)))
+        {
+            let what = why.args.get("what").cloned().unwrap_or_default();
+            let question = notices::RESUME_DENIED.with(&[("what", &what)]);
+            d.paused = Some(Pause::denied(why, question));
+        }
+        let no_answer = asked.then(|| self.no_answer()).flatten();
         if res.status == RunStatus::Takeover && self.cfg.executor.confirm != ConfirmMode::None {
-            d.refused = true;
+            match &no_answer {
+                Some(_) => d.paused = Some(Pause::takeover(&res.message)),
+                None => d.refused = true,
+            }
         }
         // Another task ran in between.
         d.executor.new_task();
@@ -996,8 +1112,9 @@ impl MydiveServer {
         } else {
             String::new()
         };
+        let why = no_answer.map(|w| format!(" ({w})")).unwrap_or_default();
         let text = format!(
-            "{}: {}\n{} steps, {} actions, {:.0} s, model {}{cost}\n{}",
+            "{}: {}{why}\n{} steps, {} actions, {:.0} s, model {}{cost}\n{}",
             status_word(res.status),
             res.message,
             res.steps,
@@ -1072,6 +1189,20 @@ fn run_dir_name() -> PathBuf {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for MydiveServer {
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        match &self.client {
+            Some(client) => client.call(self, request, context).await,
+            None => {
+                let tool = ToolCallContext::new(self, request, context);
+                self.tool_router.call(tool).await
+            }
+        }
+    }
+
     fn get_info(&self) -> ServerConfig {
         let mut text = String::from(
             "Controls the desktop of the computer this server runs on (ideally a disposable VM). \

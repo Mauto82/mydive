@@ -209,8 +209,9 @@ pub fn own_hosts() -> Vec<String> {
 }
 
 /// Brings the app's window to the front, or starts the app when it has none.
-pub fn open(name: &str) -> Result<()> {
-    let app = find(name).ok_or_else(|| {
+/// The app of this name, or an error with the names that are like it.
+pub fn wanted(name: &str) -> Result<Entry> {
+    find(name).ok_or_else(|| {
         let near = desktop_entry::similar(&installed(), name);
         let near = if near.is_empty() {
             String::new()
@@ -218,7 +219,11 @@ pub fn open(name: &str) -> Result<()> {
             format!("; similar names: {}", near.join(", "))
         };
         anyhow!("no app is called {name:?} on this computer{near}")
-    })?;
+    })
+}
+
+pub fn open(name: &str) -> Result<()> {
+    let app = wanted(name)?;
     let theirs = app.identity();
     if let Some(w) = window_of(&theirs) {
         to_front(w);

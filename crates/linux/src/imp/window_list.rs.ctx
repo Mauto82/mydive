@@ -3,4 +3,5 @@ purpose: "The windows on the desktop, top to bottom, and the program each belong
 tensions:
   - "The window manager's own lists (EWMH) say which windows are apps' and which one is active; the server says which is on top at a point, with menus and tooltips the window manager does not look after. Without an EWMH window manager no app is in front and the executor refuses to type"
   - "A window's process is asked to the server (XRes) before the window: _NET_WM_PID is what the program says of itself, and in a sandbox a number of another space"
+  - "is_in_front and front_frames are for a question to somebody who does not see the screen (executor.rs.ctx). In front is the active window and what the window manager does not look after of the same process, its menus; any other window of an app is behind, also when it is higher and only lacks the keys. The desktop, panels and notifications are never in front: about them the answer is that it cannot tell"
   - "What takes no clicks is not at a point: overlays with an empty input shape are looked through"

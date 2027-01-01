@@ -5,8 +5,11 @@
 use anyhow::{Result, anyhow, bail};
 use image::RgbaImage;
 use mydive_core::Os;
-use mydive_core::action::Button;
-use mydive_core::platform::{Display, Platform, TypingTarget, UiTarget, WindowSig};
+use mydive_core::action::{Action, Button};
+use mydive_core::keys::parse_combo;
+use mydive_core::platform::{
+    Area, Display, Focus, Platform, Spot, TypingTarget, UiTarget, WindowSig,
+};
 use mydive_core::region::Rect;
 use mydive_core::ui::{MenuItem, OtherWindow, UiView};
 
@@ -93,6 +96,23 @@ fn here((px, py): (f64, f64)) -> (f64, f64) {
     (px - ox, py - oy)
 }
 
+fn window_of(what: Spot) -> Option<u32> {
+    match what {
+        Spot::Keys => window_list::foreground(),
+        Spot::Control(id) => controls::window_of(id),
+        Spot::Point(x, y) => {
+            let (x, y) = there(x, y);
+            window_list::window_at(x, y)
+        }
+    }
+}
+
+fn area_here(r: Rect) -> Area {
+    let (left, top) = here((r.left.into(), r.top.into()));
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    (left, top, w.into(), h.into())
+}
+
 fn target_here(mut t: UiTarget) -> UiTarget {
     t.center = t.center.map(here);
     t
@@ -171,6 +191,21 @@ impl Platform for LinuxPlatform {
         keyboard::type_text(text)
     }
 
+    fn refuses(&self, a: &Action) -> Option<String> {
+        let checked = match a {
+            Action::Key { combo, .. } | Action::HoldKey { combo, .. } => parse_combo(combo)
+                .and_then(|keys| {
+                    no_run_dialog(&keys)?;
+                    keyboard::known(&keys)
+                }),
+            Action::Press { element } => controls::can_press(*element),
+            Action::SetValue { element, .. } => controls::can_set(*element),
+            Action::OpenApp { app } => apps::wanted(app).map(drop),
+            _ => Ok(()),
+        };
+        checked.err().map(|e| format!("{e:#}"))
+    }
+
     fn open_app(&self, name: &str) -> Result<()> {
         apps::open(name)
     }
@@ -245,12 +280,46 @@ impl Platform for LinuxPlatform {
         elements::selection_opens()
     }
 
+    fn selection_words(&self) -> Option<String> {
+        elements::selection_words()
+    }
+
     fn focused_text(&self) -> Option<(String, (usize, usize))> {
         elements::focused_text()
     }
 
     fn typing_target(&self) -> TypingTarget {
         elements::typing_target()
+    }
+
+    fn password_field(&self, element: Option<u32>) -> Option<bool> {
+        match element {
+            Some(id) => controls::password_field(id),
+            None => elements::password_field(),
+        }
+    }
+
+    fn focus(&self) -> Option<Focus> {
+        let mut focus = elements::focus()?;
+        focus.area = focus.area.map(|(left, top, w, h)| {
+            let (left, top) = here((left, top));
+            (left, top, w, h)
+        });
+        Some(focus)
+    }
+
+    fn in_front_window(&self, what: Spot) -> Option<bool> {
+        let there = window_list::is_in_front(window_of(what)?);
+        match what {
+            // On the desktop or a panel while a window is in front.
+            Spot::Keys if window_list::front_window().is_some() => Some(there == Some(true)),
+            _ => there,
+        }
+    }
+
+    fn front_areas(&self, target: Option<Spot>) -> Vec<Area> {
+        let frames = window_list::front_frames(target.and_then(window_of)).unwrap_or_default();
+        frames.into_iter().map(area_here).collect()
     }
 
     fn scroll_position(&self, x: f64, y: f64, horizontal: bool) -> Option<f64> {
