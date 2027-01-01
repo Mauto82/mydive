@@ -37,6 +37,7 @@ if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
     mic_gain: 100,
     wake_word: "my_dive",
     language: "auto",
+    text_size: "normal",
     profile: "call-center.md" as string | null,
   };
   // Profiles kept in memory, like the files in the app's profiles folder.

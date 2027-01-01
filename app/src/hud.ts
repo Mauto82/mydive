@@ -9,6 +9,7 @@ import {
   onHudSide,
   onKillSwitch,
   onSettingsSaved,
+  type ConfirmRequest,
   type HudSide,
   type Settings,
 } from "./api";
@@ -22,8 +23,9 @@ import { applyI18n, asNotice, type Key, loadLanguage, said, statusLabel, t } fro
 // listening for "myDive, …"; a click types).
 // The words heard show live in a red bubble (voice.rs); a command heard in always mode counts
 // down there first, and a click on the orb or the bubble, or Esc, cancels it. While the model thinks a thought cloud
-// says what about; a question comes out as a bubble with Allow and Deny; the end, and any text
-// answer, comes out as a bubble that stays until clicked. The window is sized to what shows
+// says what about; a question comes out as a bubble with Allow and Deny, or with the ways to go on
+// the model offers; the end, and any text answer, comes out as a bubble that stays until clicked,
+// and can be copied and enlarged. The window is sized to what shows
 // (fit): it is transparent but takes clicks over its whole area. While actions run there is only
 // the orb (hud.rs shrinks the window, so it covers nothing the model clicks). A click on the orb
 // during a run stops it. Colours and icons live in orb.css and hud.html.
@@ -39,7 +41,7 @@ const TITLE: Record<OrbState, Key> = {
   block: "orb.block",
   done: "orb.done",
 };
-const PAUSED = new Set(["takeover", "stopped", "denied"]);
+const PAUSED = new Set(["takeover", "stopped", "denied", "not_chosen"]);
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const orb = $<HTMLButtonElement>("orb");
@@ -49,6 +51,8 @@ const say = $<HTMLDivElement>("say");
 const ask = $<HTMLFormElement>("ask");
 const task = $<HTMLTextAreaElement>("task");
 const guide = $<HTMLDivElement>("guide");
+const choice = $<HTMLDivElement>("choice");
+const choiceWords = $<HTMLTextAreaElement>("choice-words");
 const guideToggle = $<HTMLButtonElement>("guide-toggle");
 /** Guide mode: myDive shows each step and the user does it. Remembered for the next task. */
 let guideMode = localStorage.getItem("mydive.guide") === "1";
@@ -76,7 +80,7 @@ function show(state: OrbState, detail: string) {
   orb.setAttribute("aria-label", t("orb.label", { state: t(TITLE[state]), detail }));
 }
 
-const talking = [cloud, bubble, say, ask, guide];
+const talking = [cloud, bubble, say, ask, guide, choice];
 
 /** Tells hud.rs where the orb and whatever cloud or bubble shows are: the window keeps its size
  * (a resize redraws a frame late, the orb seen jumping) and takes clicks only there. Offsets
@@ -159,7 +163,7 @@ talking.forEach((el) => resized.observe(el));
 
 /** Only one of cloud, question, final word and task box at a time. */
 function only(el: HTMLElement | null) {
-  for (const x of [cloud, bubble, say, ask, guide]) x.hidden = x !== el;
+  for (const x of talking) x.hidden = x !== el;
 }
 
 function idle() {
@@ -174,8 +178,15 @@ function setVoice(v: Settings["voice"], word: Settings["wake_word"] = "my_dive")
   document.body.dataset.voice = v;
   if (orb.classList.contains("s-idle")) show("idle", idleHint());
 }
-api.getSettings().then((s) => setVoice(s.voice, s.wake_word));
+const setTextSize = (s: Settings) => {
+  document.body.dataset.text = s.text_size;
+};
+api.getSettings().then((s) => {
+  setTextSize(s);
+  setVoice(s.voice, s.wake_word);
+});
 onSettingsSaved(async (s) => {
+  setTextSize(s);
   await loadLanguage();
   setVoice(s.voice, s.wake_word);
   if (orb.classList.contains("s-idle")) show("idle", idleHint());
@@ -205,6 +216,8 @@ function countWait() {
   }, 1000);
 }
 
+/** From how many characters a message that is no result can be copied and enlarged. */
+const TOOLS_FROM = 60;
 /** The final word, or an error; it stays until clicked. `sub` says more, in small type. */
 function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
   stopCountdown();
@@ -213,8 +226,48 @@ function speak(state: OrbState, text: string, settingsLink = false, sub = "") {
   $("say-settings").hidden = !settingsLink;
   $("say-actions").hidden = true;
   say.className = `bubble say s-${state}`;
+  enlarge(false);
+  // Nothing to copy or to read at ease in a "Stopped".
+  $("say-tools").hidden = state !== "done" && text.length < TOOLS_FROM;
   only(say);
   show(state, text);
+}
+
+/** An answer to read at ease: wider, in larger type, and there until it is closed. */
+const large = () => say.classList.contains("big");
+function enlarge(on: boolean) {
+  say.classList.toggle("big", on);
+  say.title = on ? "" : t("say.close");
+  $("say-size").textContent = t(on ? "say.smaller" : "say.larger");
+  $("say-size").setAttribute("aria-pressed", String(on));
+  $("say-close").hidden = !on;
+  $("say-copy").textContent = t("say.copy");
+}
+$("say-size").onclick = (ev) => {
+  ev.stopPropagation();
+  enlarge(!large());
+};
+$("say-close").onclick = (ev) => {
+  ev.stopPropagation();
+  idle();
+};
+$("say-copy").onclick = async (ev) => {
+  ev.stopPropagation();
+  const copied = await copy($("say-text"));
+  $("say-copy").textContent = t(copied ? "say.copied" : "say.notCopied");
+};
+/** The page has no clipboard of its own everywhere: then what is selected is copied. */
+async function copy(el: HTMLElement): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(el.textContent ?? "");
+    return true;
+  } catch {
+    const s = window.getSelection();
+    s?.selectAllChildren(el);
+    const done = document.execCommand("copy");
+    s?.removeAllRanges();
+    return done;
+  }
 }
 
 // --- typing a task -------------------------------------------------------------
@@ -278,7 +331,8 @@ $("say-settings").onclick = (ev) => {
 say.onclick = () => {
   if (counting !== undefined) api.voiceCancel();
   else if (clickTalk) endTalking();
-  else if (!running) idle();
+  // Enlarged, or with words selected, a click is part of reading.
+  else if (!running && !large() && window.getSelection()?.isCollapsed !== false) idle();
 };
 /** Listening by mistake: nothing runs and the orb goes back to rest. */
 function dropTalking() {
@@ -318,6 +372,7 @@ function hearing(text: string) {
   $("say-sub").textContent = clickTalk ? t("voice.again") : "";
   $("say-settings").hidden = true;
   say.className = "bubble say s-listen";
+  $("say-tools").hidden = true;
   $("say-actions").hidden = voice !== "hold";
   only(say);
   show("listen", text || t("voice.listeningState"));
@@ -343,6 +398,7 @@ function stopCountdown() {
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
   if (counting !== undefined) api.voiceCancel();
+  else if (!say.hidden && large()) idle();
   else if (orb.classList.contains("s-listen") && voice === "hold") dropTalking();
 });
 
@@ -374,6 +430,7 @@ function follow(on: boolean) {
   if (!sub.textContent?.includes(followHint())) return;
   sub.textContent = subBeforeFollow;
   // Over: an answer kept on screen for the conversation goes, like a done one after a while.
+  if (large()) return;
   if (say.classList.contains("s-done") || say.classList.contains("s-listen")) idle();
 }
 
@@ -544,8 +601,9 @@ listen<{ step: number; at: [number, number] | null }>("guide-at", (e) => {
 
 // A pause (the user took the mouse) asks in the same bubble, in its own words: go on or stop.
 onConfirmRequest((r) => {
-  pending = r.id;
   shownAt = Date.now();
+  if (r.kind === "choice") return offer(r);
+  pending = r.id;
   const resume = r.kind === "resume";
   const goOn = r.kind === "go_on";
   const question = r.kind === "question" || goOn;
@@ -559,9 +617,62 @@ onConfirmRequest((r) => {
   else show("ask", question ? said(r.what) : t("confirm.state", { what: r.what.text }));
 });
 onConfirmDone((r) => {
-  pending = null;
+  pending = choosing = null;
   only(null);
-  show(r.allow ? "act" : "pause", r.allow ? t("confirm.yes") : t("confirm.no"));
+  show(r.allow ? "act" : "pause", t(r.allow ? "confirm.yes" : r.chose ? "choice.none" : "confirm.no"));
+});
+
+// --- a choice --------------------------------------------------------------------
+/** The choice on screen. Not `pending`: a click on the orb stops the run and answers nothing. */
+let choosing: number | null = null;
+function offer(r: ConfirmRequest) {
+  choosing = r.id;
+  $("choice-text").textContent = said(r.what);
+  // The model's words: text, never markup.
+  $("choice-ways").replaceChildren(
+    ...r.options.map((way, i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "way";
+      b.textContent = way;
+      b.onclick = () => choose(i, null);
+      return b;
+    }),
+  );
+  choiceWords.value = "";
+  // Nothing to pick from: the field is there at once, without taking the keys from who is typing.
+  const open = !r.options.length;
+  otherWords(open, false);
+  $("choice-else").hidden = open;
+  choiceWords.placeholder = t(open ? "choice.answer" : "choice.placeholder");
+  only(choice);
+  show("ask", said(r.what));
+}
+function choose(option: number | null, words: string | null) {
+  if (choosing === null || Date.now() - shownAt < 500) return;
+  api.choiceResponse(choosing, option, words);
+}
+/** The field for another way, in the place of the buttons. */
+function otherWords(on: boolean, focus = true) {
+  choiceWords.hidden = !on;
+  $("choice-ways").hidden = on;
+  $("choice-else").textContent = t(on ? "choice.back" : "choice.else");
+  if (!on || !focus) return;
+  fit(true);
+  requestAnimationFrame(() => choiceWords.focus());
+}
+choiceWords.addEventListener("pointerdown", () => fit(true));
+$("choice-else").onclick = () => otherWords(choiceWords.hidden);
+$("choice-none").onclick = () => choose(null, null);
+choiceWords.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey) {
+    ev.preventDefault();
+    const words = choiceWords.value.trim();
+    if (words) choose(null, words);
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    if (!$("choice-else").hidden) otherWords(false);
+  }
 });
 
 /** How long a finished task's answer stays in always mode before the orb listens again. */
@@ -589,7 +700,7 @@ $("deny").onclick = () => answer(false);
 
 onFinished((r) => {
   running = false;
-  pending = null;
+  pending = choosing = null;
   const state: OrbState = r.status === "done" ? "done" : PAUSED.has(r.status) ? "pause" : "block";
   // Done: the model's own words. Stopped: how, in plain words, and why underneath. Otherwise the
   // message, which says what went wrong.
@@ -600,10 +711,12 @@ onFinished((r) => {
     if (voice === "always") {
       const shown = $("say-text").textContent;
       window.setTimeout(() => {
-        if (!running && !following && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
+        if (!running && !following && !large() && say.classList.contains("s-done") && $("say-text").textContent === shown) idle();
       }, DONE_SHOWN_MS);
     }
   }
+  // What was asked, to answer it with the next task.
+  else if (r.status === "not_chosen") speak(state, said(r.message), false, statusLabel(r.status));
   else if (state === "pause") speak(state, statusLabel(r.status), false, r.status === "denied" ? said(r.message) : "");
   else if (r.message.text) speak(state, said(r.message), false, statusLabel(r.status));
   else speak(state, statusLabel(r.status));

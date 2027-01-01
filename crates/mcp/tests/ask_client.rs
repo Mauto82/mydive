@@ -108,6 +108,7 @@ fn decision(actions: Vec<Action>) -> Decision {
         done: actions.is_empty(),
         actions: actions.into_iter().enumerate().map(plan).collect(),
         message: "quitting".into(),
+        options: Vec::new(),
         notice: None,
         model_ms: 1.0,
         usage: Usage::default(),

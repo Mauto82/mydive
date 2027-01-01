@@ -17,7 +17,7 @@ use crate::action::{Action, ActionResult, Button, Direction, PlannedAction, Poin
 use crate::notice::Notice;
 use crate::os::Os;
 use crate::prompts::{
-    common_rules, limit_text, opening, progress_text, resume_text, today, verify_text,
+    chosen_text, common_rules, limit_text, opening, progress_text, resume_text, today, verify_text,
 };
 use crate::provider::{Decision, Progress, State, Stop, Usage, pause};
 use crate::screen::Shot;
@@ -250,6 +250,10 @@ pub struct JsonAgent<T: Transport> {
     schema: Value,
     /// Whether press, set_value and menu are on offer, set by start from the first screenshot.
     by_name: bool,
+    /// Whether a reply may offer ways to choose from (Provider::offer_choices).
+    pub choices: bool,
+    /// The last reply asked something beside its actions: the user did not see it.
+    unseen: bool,
     next_id: u32,
     /// Waits before asking again when the connection drops, once the model has answered.
     drops: &'static [Duration],
@@ -283,6 +287,8 @@ impl<T: Transport> JsonAgent<T> {
             opening: String::new(),
             schema: Value::Null,
             by_name: true,
+            choices: false,
+            unseen: false,
             next_id: 0,
             drops: DROPS,
             answered: false,
@@ -321,6 +327,10 @@ impl<T: Transport> JsonAgent<T> {
     ) -> Result<Decision> {
         self.by_name = shot.by_name;
         self.schema = schema(os, self.by_name);
+        if self.choices {
+            self.schema["properties"]["options"] =
+                json!({"type": "array", "items": {"type": "string"}});
+        }
         self.messages = vec![Msg {
             role: Role::System,
             text: system_prompt(os, shot.width, shot.height, self.by_name),
@@ -409,7 +419,10 @@ impl<T: Transport> JsonAgent<T> {
     }
 
     pub fn step(&mut self, results: &[ActionResult], shot: Option<&Shot>) -> Result<Decision> {
-        let (text, image) = results_text(results, std::mem::take(&mut self.cut), shot);
+        let (mut text, image) = results_text(results, std::mem::take(&mut self.cut), shot);
+        if std::mem::take(&mut self.unseen) {
+            text = format!("{UNSEEN}\n{text}");
+        }
         self.add_user(text, image);
         self.call(0)
     }
@@ -417,6 +430,14 @@ impl<T: Transport> JsonAgent<T> {
     pub fn verify(&mut self, task: &str, shot: &Shot) -> Result<Decision> {
         self.add_user(
             format!("{}\nCurrent screen:", verify_text(task)),
+            Some(shot),
+        );
+        self.call(0)
+    }
+
+    pub fn chosen(&mut self, picked: &str, shot: &Shot) -> Result<Decision> {
+        self.add_user(
+            format!("{}\nCurrent screen:", chosen_text(picked)),
             Some(shot),
         );
         self.call(0)
@@ -500,10 +521,20 @@ impl<T: Transport> JsonAgent<T> {
                         .iter_mut()
                         .for_each(|a| refuse_by_name(&mut a.action));
                 }
+                // Beside actions the question is not asked: they run, and the model hears of it.
+                let acts = !parsed.actions.is_empty();
+                let asks = !parsed.options.is_empty() || parsed.message.trim_end().ends_with('?');
+                self.unseen = self.choices && acts && asks;
+                let options = if self.choices && !acts {
+                    parsed.options
+                } else {
+                    Vec::new()
+                };
                 Ok(Decision {
                     actions: parsed.actions,
                     done: parsed.done,
                     message: parsed.message,
+                    options,
                     notice: None,
                     model_ms,
                     usage: reply.usage,
@@ -564,6 +595,10 @@ impl<T: Transport> JsonAgent<T> {
     }
 }
 
+/// Said after a question that came with actions.
+const UNSEEN: &str = "I did not see your question: actions came with it, and they were run. If you \
+still need to ask, do it in a reply with no actions.";
+
 /// What the last batch did, and the image to show: the fresh screen, or the last image a
 /// result carries when the batch ended with a screenshot or zoom. `cut` actions were over the limit.
 pub fn results_text<'a>(
@@ -610,6 +645,8 @@ pub struct Parsed {
     pub cut: usize,
     pub done: bool,
     pub message: String,
+    /// Ways to choose from.
+    pub options: Vec<String>,
 }
 
 /// Parse one reply. Trailing text after the object is tolerated (cloud models sometimes add it).
@@ -643,8 +680,17 @@ pub fn parse_reply(content: &str, next_id: &mut u32) -> std::result::Result<Pars
     let message = Some(text("message"))
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| text("observation"));
+    let options = data
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|list| {
+            let words = list.iter().filter_map(Value::as_str);
+            words.map(str::to_string).collect()
+        })
+        .unwrap_or_default();
     // "done" together with actions: run the actions and ask again.
     Ok(Parsed {
+        options,
         done: said_done && actions.is_empty(),
         actions,
         cut,
@@ -1070,6 +1116,48 @@ mod tests {
     }
 
     const GOOD: &str = r#"{"observation":"ok","actions":[],"done":true,"message":"fine"}"#;
+
+    #[test]
+    fn options_are_asked_for_and_read_only_when_offered() {
+        const ASKS: &str = r#"{"observation":"x","actions":[],"done":true,"message":"How?","options":["With Music","Names only",3]}"#;
+        let run = |choices| {
+            let mut agent = JsonAgent::new(Scripted {
+                replies: vec![ASKS, GOOD],
+                temps: vec![],
+                long: vec![],
+            });
+            agent.choices = choices;
+            let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
+            (agent, d)
+        };
+        let (mut agent, d) = run(true);
+        assert_eq!(d.options, ["With Music", "Names only"]);
+        assert!(agent.schema["properties"]["options"].is_object());
+        agent.chosen("Names only", &shot()).unwrap();
+        let said = &agent.messages()[agent.messages().len() - 2].text;
+        assert!(said.contains("My choice: \"Names only\"") && said.contains("allows nothing else"));
+        // Off: what is sent is what was measured, and an option nobody offered is not read.
+        let (agent, d) = run(false);
+        assert!(d.options.is_empty());
+        assert_eq!(agent.schema, schema(&TEST_OS, true));
+        // Beside actions nothing is asked: they run, and the model is told once.
+        const BOTH: &str = r#"{"observation":"","actions":[{"name":"wait"}],"done":false,"message":"How?","options":["a","b"]}"#;
+        for choices in [true, false] {
+            let mut agent = JsonAgent::new(Scripted {
+                replies: vec![BOTH, GOOD, GOOD],
+                temps: vec![],
+                long: vec![],
+            });
+            agent.choices = choices;
+            let d = agent.start(&TEST_OS, "task", None, &shot()).unwrap();
+            assert!(d.options.is_empty() && d.actions.len() == 1);
+            for told in [choices, false] {
+                agent.step(&[], Some(&shot())).unwrap();
+                let said = &agent.messages()[agent.messages().len() - 2].text;
+                assert_eq!(said.contains("did not see your question"), told);
+            }
+        }
+    }
 
     #[test]
     fn json_retry_then_success() {

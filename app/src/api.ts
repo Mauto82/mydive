@@ -38,6 +38,7 @@ export interface Settings {
   mic_gain: number;
   wake_word: "my_dive" | "computer";
   language: "auto" | "it" | "en";
+  text_size: "normal" | "large" | "larger";
   /** The active profile's file; null: none. */
   profile: string | null;
 }
@@ -116,9 +117,11 @@ export interface ConfirmRequest {
   id: number;
   /** "action": allow or deny `what`; "resume": go on after the user took the mouse;
    *  "go_on": `what` asks whether to go on (the step limit, a pause in a Claude run);
-   *  "question": `what` is the whole question (a program asking to use the Mac, scripts in Blender). */
-  kind: "action" | "resume" | "go_on" | "question";
+   *  "question": `what` is the whole question (a program asking to use the Mac, scripts in Blender);
+   *  "choice": the model offers `options`, ways to go on, and `what` is its question. */
+  kind: "action" | "resume" | "go_on" | "question" | "choice";
   what: Notice;
+  options: string[];
 }
 
 export interface Profile {
@@ -160,6 +163,9 @@ export const api = {
     invoke<void>("mic_test_start", { mic, gain, locale, word }),
   micTestStop: () => invoke<void>("mic_test_stop"),
   confirmResponse: (id: number, allow: boolean) => invoke<void>("confirm_response", { id, allow }),
+  /** One of the options, other words, or neither to leave it. */
+  choiceResponse: (id: number, option: number | null, words: string | null) =>
+    invoke<void>("choice_response", { id, option, words }),
   listProfiles: () => invoke<ProfileEntry[]>("list_profiles"),
   readProfile: (file: string) => invoke<Profile>("read_profile", { file }),
   saveProfile: (file: string | null, profile: Profile) => invoke<string>("save_profile", { file, profile }),
@@ -205,5 +211,7 @@ export const onHeard = (f: (h: Heard) => void): Promise<UnlistenFn> =>
   listen<Heard>("voice", (e) => f(e.payload));
 export const onSettingsSaved = (f: (s: Settings) => void): Promise<UnlistenFn> =>
   listen<Settings>("settings-saved", (e) => f(e.payload));
-export const onConfirmDone = (f: (r: { allow: boolean }) => void): Promise<UnlistenFn> =>
-  listen<{ allow: boolean }>("confirm-done", (e) => f(e.payload));
+/** `chose`: it was a choice, and `allow` says whether anything was picked. */
+export type ConfirmDone = { allow: boolean; chose: boolean };
+export const onConfirmDone = (f: (r: ConfirmDone) => void): Promise<UnlistenFn> =>
+  listen<ConfirmDone>("confirm-done", (e) => f(e.payload));

@@ -20,6 +20,11 @@
       <p id="say-sub" class="sub"></p>
       <div class="meter" aria-hidden="true"><i id="say-meter"></i></div>
       <button type="button" class="link" id="say-settings" data-i18n="say.settings" hidden>Open settings</button>
+      <div class="say-tools" id="say-tools" hidden>
+        <button type="button" class="link" id="say-copy" data-i18n="say.copy">Copy</button>
+        <button type="button" class="link" id="say-size" aria-pressed="false" data-i18n="say.larger">Enlarge</button>
+        <button type="button" class="link" id="say-close" data-i18n="say.closeIt" hidden>Close</button>
+      </div>
       <div class="say-actions" id="say-actions" hidden>
         <button type="button" class="pill" id="say-cancel" data-i18n="say.cancel">✕ Cancel</button>
         <button type="button" class="link" id="say-type" data-i18n="say.type">Type instead</button>
@@ -41,6 +46,15 @@
       <div class="bubble-actions">
         <button type="button" class="deny" id="deny" data-i18n="confirm.deny">Deny</button>
         <button type="button" class="allow" id="allow" data-i18n="confirm.allow">Allow</button>
+      </div>
+    </div>
+    <div id="choice" class="bubble choice" role="dialog" aria-labelledby="choice-text" hidden>
+      <p id="choice-text"></p>
+      <div id="choice-ways" class="ways"></div>
+      <textarea id="choice-words" rows="2" aria-labelledby="choice-text" placeholder="What would you like instead?" data-i18n-placeholder="choice.placeholder" spellcheck="false" hidden></textarea>
+      <div class="input-row">
+        <button type="button" class="link" id="choice-else" data-i18n="choice.else">Something else…</button>
+        <button type="button" class="link" id="choice-none" data-i18n="choice.leave">Leave it</button>
       </div>
     </div>
     <div id="guide" class="bubble guide" role="status" aria-live="polite" hidden>

@@ -1,5 +1,5 @@
 //! Questions to the user, in a bubble that comes out of the orb: from a run (an action to allow, a
-//! pause, the step limit) and from the socket's clients.
+//! pause, the step limit, a choice between ways to go on) and from the socket's clients.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Duration;
 
 use mydive_core::Notice;
-use mydive_core::executor::Confirmer;
+use mydive_core::executor::{Choice, Confirmer};
 use mydive_core::notice::{SCRIPTS, SCRIPTS_CLIENT};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -16,10 +16,17 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::AppState;
 use crate::system::KeepAwake;
 
+/// What comes back from the bubble. A choice is never a yes, nor a yes a choice.
+#[derive(Debug, Clone, PartialEq)]
+enum Reply {
+    Allow(bool),
+    Chose(Choice),
+}
+
 #[derive(Default)]
 pub struct Questions {
     /// Who waits for the answer to each question, by its id.
-    waiting: Mutex<HashMap<u64, Sender<bool>>>,
+    waiting: Mutex<HashMap<u64, Sender<Reply>>>,
     last: AtomicU64,
     /// The HUD has one bubble: questions take turns, so an answer always goes to the question
     /// shown.
@@ -32,15 +39,18 @@ pub struct Questions {
 pub struct ConfirmRequest {
     id: u64,
     /// "action" (allow or deny `what`), "resume" (go on after a pause), "go_on" (`what` asks
-    /// whether to go on: the step limit, a pause in a Claude run) or "question" (`what` is
-    /// the whole question).
+    /// whether to go on: the step limit, a pause in a Claude run), "question" (`what` is
+    /// the whole question) or "choice" (`what` is the model's question, `options` the ways).
     kind: &'static str,
     what: Notice,
+    options: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConfirmDone {
     allow: bool,
+    /// It was a choice.
+    chose: bool,
 }
 
 /// What the bubble does about a question.
@@ -55,16 +65,16 @@ impl Questions {
         self.up.load(Ordering::SeqCst)
     }
 
-    fn answer(&self, id: u64, allow: bool) {
+    fn answer(&self, id: u64, reply: Reply) {
         if let Some(tx) = self.waiting.lock().unwrap().remove(&id) {
-            let _ = tx.send(allow);
+            let _ = tx.send(reply);
         }
     }
 
     /// The run stops: a question that is up (a pause asking whether to go on) is answered no.
     pub fn no_to_all(&self) {
         for (_, tx) in self.waiting.lock().unwrap().drain() {
-            let _ = tx.send(false);
+            let _ = tx.send(Reply::Allow(false));
         }
     }
 
@@ -78,7 +88,24 @@ impl Questions {
         bubble: impl Fn(Bubble),
     ) -> bool {
         let _turn = self.bubble.lock().unwrap_or_else(|p| p.into_inner());
-        self.ask_now(kind, what, wait, stopped, bubble)
+        let reply = self.ask_now(kind, what, Vec::new(), wait, stopped, bubble);
+        reply == Some(Reply::Allow(true))
+    }
+
+    /// Which of the options, when the bubble is free: no answer in time picks nothing.
+    fn choose(
+        &self,
+        question: Notice,
+        options: Vec<String>,
+        wait: Duration,
+        stopped: impl Fn() -> bool,
+        bubble: impl Fn(Bubble),
+    ) -> Choice {
+        let _turn = self.bubble.lock().unwrap_or_else(|p| p.into_inner());
+        match self.ask_now("choice", question, options, wait, stopped, bubble) {
+            Some(Reply::Chose(choice)) => choice,
+            _ => Choice::Nothing,
+        }
     }
 
     /// A question only if no other is up: None when the bubble is busy.
@@ -88,35 +115,50 @@ impl Questions {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return None,
         };
-        Some(self.ask_now("question", what, wait, || false, bubble))
+        let reply = self.ask_now("question", what, Vec::new(), wait, || false, bubble);
+        Some(reply == Some(Reply::Allow(true)))
     }
 
     fn ask_now(
         &self,
         kind: &'static str,
         what: Notice,
+        options: Vec<String>,
         wait: Duration,
         stopped: impl Fn() -> bool,
         bubble: impl Fn(Bubble),
-    ) -> bool {
+    ) -> Option<Reply> {
         let id = self.last.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         self.waiting.lock().unwrap().insert(id, tx);
         // A stop just before this found no question to answer, and nobody would answer this one.
         if stopped() {
             self.waiting.lock().unwrap().remove(&id);
-            return false;
+            return None;
         }
         // Asked in the middle of a batch: Allow and Deny must take clicks all the same.
         self.up.store(true, Ordering::SeqCst);
-        bubble(Bubble::Shows(ConfirmRequest { id, kind, what }));
-        let allow = rx.recv_timeout(wait).unwrap_or(false);
+        bubble(Bubble::Shows(ConfirmRequest {
+            id,
+            kind,
+            what,
+            options,
+        }));
+        let reply = rx.recv_timeout(wait).ok();
         self.waiting.lock().unwrap().remove(&id);
         self.up.store(false, Ordering::SeqCst);
-        bubble(Bubble::Closes(ConfirmDone { allow }));
-        allow
+        let (allow, chose) = match &reply {
+            Some(Reply::Allow(yes)) => (*yes, false),
+            Some(Reply::Chose(choice)) => (*choice != Choice::Nothing, true),
+            None => (false, kind == "choice"),
+        };
+        bubble(Bubble::Closes(ConfirmDone { allow, chose }));
+        reply
     }
 }
+
+/// How long a choice waits: reading it and making up one's mind takes longer than an Allow.
+const CHOICE_WAIT: Duration = Duration::from_secs(600);
 
 /// A question of a run that works alone waits until the user is back.
 const UNTIL_BACK: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -211,6 +253,18 @@ impl Confirmer for HudConfirmer {
         self.request(kind, question.clone(), Duration::from_secs(120))
     }
 
+    fn choose(&self, question: &str, options: &[String]) -> Choice {
+        let state = self.app.state::<AppState>();
+        let stopped = || self.stop.as_ref().is_some_and(|s| s.load(Ordering::SeqCst));
+        state.questions.choose(
+            Notice::raw(question),
+            options.to_vec(),
+            CHOICE_WAIT,
+            stopped,
+            |b| self.bubble(b),
+        )
+    }
+
     fn resume(&self) -> bool {
         // The page has its own words for this one.
         self.request("resume", Notice::default(), Duration::from_secs(600))
@@ -219,7 +273,23 @@ impl Confirmer for HudConfirmer {
 
 #[tauri::command]
 pub fn confirm_response(state: State<AppState>, id: u64, allow: bool) {
-    state.questions.answer(id, allow);
+    state.questions.answer(id, Reply::Allow(allow));
+}
+
+/// The answer to a choice: one of its options, other words, or neither to leave it.
+#[tauri::command]
+pub fn choice_response(
+    state: State<AppState>,
+    id: u64,
+    option: Option<usize>,
+    words: Option<String>,
+) {
+    let choice = match (option, words) {
+        (Some(i), _) => Choice::Option(i),
+        (None, Some(w)) if !w.trim().is_empty() => Choice::Words(w),
+        _ => Choice::Nothing,
+    };
+    state.questions.answer(id, Reply::Chose(choice));
 }
 
 #[cfg(test)]
@@ -278,15 +348,21 @@ mod tests {
         assert!(saw2.recv_timeout(Duration::from_millis(200)).is_err());
         assert_eq!(q.ask_if_free(Notice::raw("who"), LONG, |_| {}), None);
         // An answer to a question that is not there changes nothing.
-        q.answer(one.id + 7, true);
-        q.answer(one.id, true);
+        q.answer(one.id + 7, Reply::Allow(true));
+        q.answer(one.id, Reply::Allow(true));
         assert!(first.join().unwrap());
-        assert_eq!(saw1.recv(), Ok(Bubble::Closes(ConfirmDone { allow: true })));
+        assert_eq!(
+            saw1.recv(),
+            Ok(Bubble::Closes(ConfirmDone {
+                allow: true,
+                chose: false
+            }))
+        );
         let two = shown(&saw2);
         assert_ne!(two.id, one.id);
         // A late second click on the first question does not answer this one.
-        q.answer(one.id, true);
-        q.answer(two.id, false);
+        q.answer(one.id, Reply::Allow(true));
+        q.answer(two.id, Reply::Allow(false));
         assert!(!second.join().unwrap());
         assert!(!q.up());
     }
@@ -307,12 +383,49 @@ mod tests {
         let answer = q.ask_if_free(Notice::raw("who"), LONG, |b| {
             if let Bubble::Shows(r) = b {
                 *tx.lock().unwrap() = Some(r.kind);
-                yes.answer(r.id, true);
+                yes.answer(r.id, Reply::Allow(true));
             }
         });
         assert_eq!(
             (answer, *tx.lock().unwrap()),
             (Some(true), Some("question"))
         );
+    }
+
+    /// Offers two ways and answers with `reply`; also how the bubble closed.
+    fn offered(reply: Reply) -> (Choice, ConfirmDone) {
+        let q = Questions::default();
+        let closed = Mutex::new(None);
+        let ways = vec!["With Music".to_string(), "Names only".to_string()];
+        let choice = q.choose(
+            Notice::raw("How?"),
+            ways.clone(),
+            LONG,
+            || false,
+            |b| match b {
+                Bubble::Shows(r) => {
+                    assert_eq!((r.kind, &r.options), ("choice", &ways));
+                    q.answer(r.id, reply.clone());
+                }
+                Bubble::Closes(done) => *closed.lock().unwrap() = Some(done),
+            },
+        );
+        (choice, closed.into_inner().unwrap().unwrap())
+    }
+
+    #[test]
+    fn a_choice_and_a_yes_do_not_stand_for_each_other() {
+        let (picked, done) = offered(Reply::Chose(Choice::Option(1)));
+        assert_eq!(picked, Choice::Option(1));
+        assert!(done.allow && done.chose);
+        // An Allow, and a stop, pick nothing.
+        for yes in [true, false] {
+            assert_eq!(offered(Reply::Allow(yes)).0, Choice::Nothing);
+        }
+        // A choice sent to a question of Allow or Deny is a no.
+        let q = Arc::new(Questions::default());
+        let (asked, saw) = asked(&q, "cmd+q", LONG);
+        q.answer(shown(&saw).id, Reply::Chose(Choice::Option(0)));
+        assert!(!asked.join().unwrap());
     }
 }

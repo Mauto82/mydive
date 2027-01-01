@@ -78,6 +78,7 @@ function readSettings(): Settings {
   s.wake_word = str("wake_word") as Settings["wake_word"];
   s.mic_gain = Math.max(25, Math.min(400, Math.round(Number(str("mic_gain"))) || 100));
   s.language = str("language") as Settings["language"];
+  s.text_size = str("text_size") as Settings["text_size"];
   s.hidden_apps = str("hidden_apps")
     .split(",")
     .map((a) => a.trim())

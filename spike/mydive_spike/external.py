@@ -36,10 +36,13 @@ def label(args) -> str:
     fmt = getattr(args, "image_format", "png")
     pixels = ":no-controls" if getattr(args, "no_controls", False) else ""
     alone = ":alone" if getattr(args, "alone", None) else ""
-    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels + alone
+    choices = ":choices" if getattr(args, "choices", False) else ""
+    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels + alone + choices
 
 
-def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) -> ExternalResult:
+def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None,
+                 choice: str = "") -> ExternalResult:
+    """`choice`: what the user says when asked which way to go (--choices); empty: picks nothing."""
     cmd = [args.agent_bin, "run", prompt, "--json", "--log-dir", str(log_dir),
            "--provider", args.provider, "--model", args.model, "--verify", str(args.verify),
            "--max-steps", str(args.max_steps), "--confirm", args.confirm, "--takeover", args.takeover,
@@ -50,6 +53,8 @@ def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) 
         cmd.append("--no-controls")
     if getattr(args, "alone", None):
         cmd += ["--alone", str(args.alone)]
+    if getattr(args, "choices", False):
+        cmd.append("--choices")
     if args.ollama_host:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:
@@ -57,7 +62,7 @@ def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None) 
     if profile:
         cmd += ["--profile", str(profile)]
     t0 = time.perf_counter()
-    out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out = subprocess.run(cmd, input=choice + "\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(out.stderr, end="", flush=True)  # the agent's progress lines
     try:
         d = json.loads(out.stdout.strip().splitlines()[-1])

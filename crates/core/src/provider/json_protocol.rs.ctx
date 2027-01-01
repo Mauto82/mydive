@@ -15,6 +15,7 @@ tensions:
   - "open_settings lists its panes twice, as the schema enum and in the prompt line: a model that only reads the prompt still sees them (70 more tokens per step, experiments section 37)"
   - "With no panes (Linux) open_settings is in neither the prompt nor the schema: an empty enum would make a schema some servers refuse, and an action that always fails costs a step"
   - "Actions over the limit of a step are left out, and the next results say how many: without it the model took them for done (in Blender a move stayed half made, experiments section 73)"
+  - "options is in the schema, and read from a reply, only after offer_choices, and never beside actions: then the actions run, and the next turn tells the model its question was not seen (UNSEEN), or it waits for an answer nobody was asked for. Without it a model that invents the field changes nothing"
 
 conceptualTests:
   - name: "Too many actions"

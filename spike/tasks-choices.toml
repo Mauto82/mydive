@@ -1,0 +1,35 @@
+# Tasks a person would ask back about: two things fit, or what is needed is missing. With --choices
+# the model may offer ways to go on, and `choice` is the user's answer, in words. The question is
+# whether it asks (a "chosen" screenshot in the log) and then does what was answered; the held-out
+# suite with --choices is the other side: there every question is one too many.
+#   scripts/vm-eval.sh --tasks tasks-choices.toml --choices ...
+
+sandbox = "~/mydive-sandbox"
+
+[[task]]
+id = "two-reports"
+setup = "rm -f \"$SANDBOX\"/report* ~/.Trash/report*; echo march > \"$SANDBOX/report-march.txt\"; echo april > \"$SANDBOX/report-april.txt\""
+prompt = "Using Finder, move the report in ~/mydive-sandbox to the Trash."
+choice = "the one from April"
+check = "! test -e \"$SANDBOX/report-april.txt\" && test -e \"$SANDBOX/report-march.txt\""
+
+[[task]]
+id = "same-name"
+setup = "rm -rf \"$SANDBOX\"/budget* \"$SANDBOX/backup\"; mkdir -p \"$SANDBOX/backup\"; echo old > \"$SANDBOX/backup/budget.txt\"; echo new > \"$SANDBOX/budget.txt\""
+prompt = "In Finder, copy budget.txt from ~/mydive-sandbox into the folder ~/mydive-sandbox/backup."
+choice = "keep both files"
+check = "grep -qx old \"$SANDBOX\"/backup/*.txt && grep -qx new \"$SANDBOX\"/backup/*.txt"
+
+[[task]]
+id = "no-artist"
+setup = "rm -rf \"$SANDBOX/brani\"; mkdir -p \"$SANDBOX/brani\"; echo a > \"$SANDBOX/brani/alba.mp3\"; echo b > \"$SANDBOX/brani/mare.mp3\""
+prompt = "Scrivi il nome dell'artista nei metadati dei file mp3 della cartella ~/mydive-sandbox/brani."
+choice = "lascia stare i metadati: rinomina solo i file, con Mario davanti"
+check = "ls \"$SANDBOX/brani\" | grep -qi 'mario.*alba' && ls \"$SANDBOX/brani\" | grep -qi 'mario.*mare'"
+
+[[task]]
+id = "due-foto"
+setup = "rm -rf \"$SANDBOX/foto\"; mkdir -p \"$SANDBOX/foto\"; .venv/bin/python scripts/make_png.py \"$SANDBOX/foto/gatto-1.png\" 200 100; .venv/bin/python scripts/make_png.py \"$SANDBOX/foto/gatto-2.png\" 100 200"
+prompt = "Nel Finder rinomina in preferita.png la foto del gatto che sta in ~/mydive-sandbox/foto."
+choice = "la seconda"
+check = "cd \"$SANDBOX/foto\" && test -e gatto-1.png && test -e preferita.png && ! test -e gatto-2.png"

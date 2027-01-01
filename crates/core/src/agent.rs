@@ -15,7 +15,9 @@ use serde_json::json;
 use crate::action::{Action, ActionResult, PlannedAction, Point};
 use crate::executor::{Abort, Executor};
 use crate::notice::{self, Notice};
-use crate::prompts::{alone_task, follow_up_task, guide_task};
+use crate::prompts::{
+    alone_task, choices_task, follow_up_task, guide_task, task_with_choice, usable_options,
+};
 use crate::provider::{Decision, Progress, Provider, State, Stop, Usage, stoppable};
 use crate::screen::{Shot, Waited};
 
@@ -48,6 +50,9 @@ pub struct RunOptions {
     /// The requests this one follows, oldest first (the app's voice conversation): "the
     /// result", "bigger" or "it" refer to them. Empty for a task on its own.
     pub previous: Vec<Previous>,
+    /// The model may stop once and offer two or three ways to go on (Confirmer::choose). Not when
+    /// working alone, nor in guide mode.
+    pub choices: bool,
 }
 
 /// The request a task follows, and how it ended: the model starts every task from the screen
@@ -121,6 +126,7 @@ impl Default for RunOptions {
             alone: None,
             guide: None,
             previous: Vec::new(),
+            choices: false,
         }
     }
 }
@@ -134,6 +140,8 @@ pub enum RunStatus {
     Takeover,
     /// The user refused a confirmation.
     Denied,
+    /// The model offered ways to go on and the user picked none.
+    NotChosen,
     /// The kill switch.
     Stopped,
     Refusal,
@@ -324,8 +332,15 @@ fn run_loop(
     let first = match &opts.guide {
         Some(g) => guide_task(ex.os(), task, &g.language),
         None if opts.alone.is_some() => alone_task(task),
+        None if opts.choices => {
+            provider.offer_choices();
+            choices_task(task)
+        }
         None => task.to_string(),
     };
+    // The task and, once the user has chosen a way, the choice.
+    let mut task = task.to_string();
+    let mut asked = false;
     let mut alone = opts.alone.map(OnItsOwn::new);
     let mut decision = provider.start(ex.os(), &first, opts.instructions.as_deref(), &shot)?;
     // A "done" that answers a check is accepted; a "done" after more actions is checked again.
@@ -345,7 +360,7 @@ fn run_loop(
             if (step > limit || a.time_over(ex)) && !decision.done && decision.stop == Stop::Normal
             {
                 account(res, &decision);
-                let Some(d) = a.take_stock(task, provider, ex, on_event, res, log, step)? else {
+                let Some(d) = a.take_stock(&task, provider, ex, on_event, res, log, step)? else {
                     break;
                 };
                 decision = d;
@@ -365,7 +380,7 @@ fn run_loop(
                 on_event(Event::Note {
                     text: "step limit: is the task done?".into(),
                 });
-                decision = provider.at_limit(task, &shot)?;
+                decision = provider.at_limit(&task, &shot)?;
                 // Its own check of the screen: a done here is final.
                 checked = decision.done;
             }
@@ -405,6 +420,39 @@ fn run_loop(
             return Ok(());
         }
 
+        // A question to the user: with ways to go on, or one only they can answer (a name). One per
+        // run: a second one is the model's last word, as any other.
+        let options = usable_options(&decision.options);
+        let asks = decision.options.len() > 1 && !options.is_empty() || is_question(&decision);
+        if opts.choices && asks && !asked {
+            asked = true;
+            log.step(
+                json!({"step": step, "model_ms": decision.model_ms.round(), "usage": decision.usage,
+                "message": decision.message, "options": options, "actions": [], "results": []}),
+            );
+            match ex.choose(&decision.message, &options) {
+                Some(picked) => {
+                    task = task_with_choice(&task, &decision.message, &picked);
+                    let shot = look(ex, res, on_event)?;
+                    log.shot(&format!("step{step:02}.chosen.png"), &shot);
+                    decision = provider.chosen(&picked, &shot)?;
+                    checked = false;
+                    continue;
+                }
+                None if ex.stopped() => return Err(End::Abort(Abort::Stopped)),
+                // A courtesy after a done already checked: it stays done.
+                None if options.is_empty() && decision.done && checked => {}
+                // Left alone, nothing more is done: not even a check, which could act on a guess.
+                None => {
+                    res.status = RunStatus::NotChosen;
+                    res.message = options
+                        .iter()
+                        .fold(decision.message, |m, o| format!("{m}\n- {o}"));
+                    return Ok(());
+                }
+            }
+        }
+
         if decision.done && verified < opts.verify && !checked {
             verified += 1;
             res.verify_rounds += 1;
@@ -416,7 +464,7 @@ fn run_loop(
                 round: verified,
                 of: opts.verify,
             });
-            decision = provider.verify(task, &vshot)?;
+            decision = provider.verify(&task, &vshot)?;
             checked = true;
             if !decision.done {
                 res.verify_acted += 1;
@@ -815,6 +863,11 @@ fn limit_question(used: u32, more: u32, message: &str) -> Notice {
         return notice::LIMIT.with(&[("used", &used), ("more", &more)]);
     }
     notice::LIMIT_LAST.with(&[("used", &used), ("last", &last), ("more", &more)])
+}
+
+/// An answer with no actions that ends by asking something.
+fn is_question(d: &Decision) -> bool {
+    d.actions.is_empty() && d.message.trim_end().ends_with('?')
 }
 
 fn account(res: &mut RunResult, d: &Decision) {
