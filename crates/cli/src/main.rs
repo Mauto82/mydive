@@ -144,6 +144,9 @@ struct RunArgs {
     /// read from standard input. An empty line or its end picks nothing and ends the run.
     #[arg(long, conflicts_with = "alone")]
     choices: bool,
+    /// The task was said aloud: a question is answered at once, in words to listen to.
+    #[arg(long)]
+    spoken: bool,
     #[arg(long, value_enum, default_value = "risky")]
     confirm: Confirm,
     #[arg(long, value_enum, default_value = "batch")]
@@ -430,6 +433,7 @@ fn run(a: RunArgs) -> Result<bool> {
             None => None,
         },
         choices: a.choices,
+        spoken: a.spoken,
         ..RunOptions::default()
     };
     let mut on_event = |e: Event| match e {

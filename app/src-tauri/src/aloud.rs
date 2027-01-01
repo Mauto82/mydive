@@ -1,5 +1,5 @@
-//! What myDive says aloud, and when: how a task ended and what it asks, in a sentence or two. The
-//! whole answer stays in the bubble. How it speaks is voice/mouth.rs.
+//! What myDive says aloud, and when: how a task ended and what it asks, The answer
+//! stays in the bubble too. How it speaks is voice/mouth.rs.
 
 use std::collections::HashMap;
 
@@ -9,10 +9,9 @@ use mydive_store::{ReadAloud, Settings};
 
 use crate::language::{ui_lang, words};
 
-/// A text is read up to the sentence that passes this many characters: "Done." alone says little.
-const ENOUGH: usize = 25;
-/// The most that is read of an answer.
-const AT_MOST: usize = 220;
+/// The most that is read of a text, in characters: about a minute. The answer to a spoken task is
+/// asked for in a few sentences (prompts.rs SPOKEN_TEXT); this is for the others.
+const AT_MOST: usize = 600;
 
 /// Something to say, and the language it is probably in ("" : the Mac's).
 #[derive(Debug, Clone, PartialEq)]
@@ -38,15 +37,18 @@ pub fn ending(settings: &Settings, status: &str, message: &Notice) -> Option<Wor
     let lang = ui_lang(settings.language);
     let ours = words(lang);
     if status == "done" && message.code.is_none() {
-        let text = brief(&message.text);
+        let (mut text, all) = brief(&message.text);
         if !text.is_empty() {
+            if !all && let Some(rest) = ours.get("aloud.rest") {
+                text.push_str(&format!(" {rest}"));
+            }
             return Some(by_the_model(settings, text));
         }
     }
     let label = || ours.get(&format!("status.{status}")).cloned();
     let text = said(&ours, message).or_else(label)?;
     Some(Words {
-        text: brief(&text),
+        text: brief(&text).0,
         language: lang.into(),
     })
 }
@@ -54,7 +56,7 @@ pub fn ending(settings: &Settings, status: &str, message: &Notice) -> Option<Wor
 /// A question with its ways, numbered as they can be answered.
 pub fn choice(settings: &Settings, question: &str, options: &[String]) -> Words {
     let ours = words(ui_lang(settings.language));
-    let mut text = brief(question);
+    let mut text = brief(question).0;
     for (i, option) in options.iter().enumerate() {
         let nth = ours.get(&format!("aloud.way{}", i + 1));
         let nth = nth.map(String::as_str).unwrap_or_default();
@@ -94,6 +96,8 @@ fn plain(text: &str) -> String {
         '*', '`', '#', '_', '|', '[', ']', '<', '>', '"', '“', '”', '«', '»',
     ];
     text.split_whitespace()
+        // A link is its words.
+        .map(|w| w.split_once("](").map_or(w, |(text, _)| text))
         .filter(|w| !w.contains("://"))
         .map(|w| match w.trim_matches(marks) {
             // A file's own underscores stay, and are read as a space.
@@ -105,31 +109,34 @@ fn plain(text: &str) -> String {
         .join(" ")
 }
 
-/// The first sentences of an answer, up to [`ENOUGH`], cut at a word past [`AT_MOST`].
-fn brief(text: &str) -> String {
+/// A text as it is read, and whether that is all of it: every sentence that fits in [`AT_MOST`].
+fn brief(text: &str) -> (String, bool) {
     let mut out = String::new();
+    // Where the last whole sentence ends.
+    let mut whole = 0;
     for line in text.lines().map(plain).filter(|l| !l.is_empty()) {
         for word in line.split(' ') {
-            if out.chars().count() + word.chars().count() > AT_MOST {
-                return out;
+            if out.chars().count() + word.chars().count() >= AT_MOST {
+                if whole > 0 {
+                    out.truncate(whole);
+                }
+                return (out, false);
             }
             if !out.is_empty() {
                 out.push(' ');
             }
             out.push_str(word);
-            if word.ends_with(['.', '!', '?']) && out.chars().count() >= ENOUGH {
-                return out;
+            if word.ends_with(['.', '!', '?']) {
+                whole = out.len();
             }
         }
         // A heading or a list's line ends there too.
-        if out.chars().count() >= ENOUGH {
-            return out;
-        }
         if !out.ends_with(['.', '!', '?', ':', ',', ';']) {
             out.push('.');
+            whole = out.len();
         }
     }
-    out
+    (out, true)
 }
 
 /// What was said to a choice: one of its ways by its number or its words, nothing, or other words
@@ -224,28 +231,30 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_is_read_by_its_first_sentences() {
-        let read = |text: &str| brief(text);
+    fn an_answer_is_read_whole_unless_it_is_very_long() {
+        let read = |text: &str| brief(text).0;
         assert_eq!(
             read("Fatto. report-march.txt è nel cestino. In prova5 resta report-aprile.txt."),
-            "Fatto. report-march.txt è nel cestino."
+            "Fatto. report-march.txt è nel cestino. In prova5 resta report-aprile.txt."
         );
-        assert_eq!(
-            read("Il totale è 84."),
-            "Il totale è 84.",
-            "a short answer is all of it"
-        );
+        assert_eq!(read("12 × 7 = 84"), "12 × 7 = 84.");
         assert_eq!(
             read("**Tre file** in `foto`:\n- gatto_1.png\n- [cane](https://example.com/a)"),
-            "Tre file in foto: gatto 1.png"
+            "Tre file in foto: gatto 1.png. cane."
         );
         assert_eq!(
             read("Vedi https://example.com/una/pagina per i dettagli della cosa."),
             "Vedi per i dettagli della cosa."
         );
         assert!(!read("[[volm 1.0]] ciao a tutti").contains(['[', ']']));
-        let long = read(&"parola ".repeat(100));
+        let long = read(&"parola ".repeat(200));
         assert!(long.chars().count() <= AT_MOST && long.ends_with("parola"));
+        // Cut at a sentence, and said so.
+        let sentences = "Questa è una frase. ".repeat(60);
+        let (part, all) = brief(&sentences);
+        assert!(!all && part.chars().count() > AT_MOST - 30 && part.ends_with("frase."));
+        let said = ending(&italian(), "done", &Notice::raw(&sentences)).unwrap();
+        assert!(said.text.ends_with("frase. Il resto è nel fumetto."));
         assert_eq!(read(" \n "), "");
     }
 
@@ -261,7 +270,7 @@ mod tests {
             ("Fatto.", "it")
         );
         let limit = ending("max_steps", &Notice::raw("half done")).unwrap();
-        assert_eq!(limit.text, "Mi sono arreso (limite di passi)");
+        assert_eq!(limit.text, "Mi sono arreso (limite di passi).");
         let own = ending("error", &notices::VOICE_MACOS.with(&[("version", &26)])).unwrap();
         assert!(own.text.contains("macOS 26"), "{}", own.text);
         for by_the_user in ["stopped", "takeover", "denied", "not_chosen"] {

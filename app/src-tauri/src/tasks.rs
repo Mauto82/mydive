@@ -241,6 +241,8 @@ fn execute(app: &AppHandle, job: &mut Job) -> anyhow::Result<RunResult> {
         previous: std::mem::take(&mut job.previous),
         // Alone there is nobody to choose; in guide mode the user already decides every step.
         choices: !alone && !job.guide,
+        // Guide mode has its own words for what it says.
+        spoken: job.spoken && !job.guide,
     };
     let guide = job.guide;
     let mut on_event = |e: Event| {

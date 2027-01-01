@@ -5,8 +5,8 @@
 //!   the orb is held; on release the words run. Another key while it is held drops them.
 //! - Always: listens whenever no task runs. After each pause ([`session::SILENCE`]) the phrase is settled
 //!   ("flush" to the helper, which keeps a phrase open across pauses). A settled phrase that
-//!   starts with "myDive" is a command ([`wake::Wake`]); talk.rs shows it with a countdown the user can
-//!   cancel before it runs. Anything else is forgotten. Settled, because a partial can drop the
+//!   starts with "myDive" is a command ([`wake::Wake`]); it shows with a countdown ([`session::COUNTDOWN`]) the user
+//!   can cancel, and what is said meanwhile goes on with it. Anything else is forgotten. Settled, because a partial can drop the
 //!   wake word that the settled phrase has ("Dive apri…" became "ma Dive apri…").
 //!
 //! The HUD follows along through `voice` events ([`Heard`]).

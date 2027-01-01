@@ -3,7 +3,6 @@
 //! of it that knows the app.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use mydive_store::{ReadAloud, Settings, Voice};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -41,11 +40,6 @@ impl Talk {
     }
 }
 
-/// How long a spoken command (always mode) shows before it runs: time to cancel it with a click
-/// on the orb, Esc or the kill switch. Anyone near the microphone, or a video or a call, can say
-/// "myDive, …".
-const COUNTDOWN: Duration = Duration::from_secs(3);
-
 /// Escape, registered only while a spoken command counts down or myDive speaks.
 pub fn escape() -> Shortcut {
     Shortcut::new(None, Code::Escape)
@@ -58,6 +52,15 @@ impl voice::Host for AppHandle {
 
     fn log(&self) -> voice::Log {
         voice::Log::open(self.path().app_log_dir().ok())
+    }
+
+    fn counting(&self, on: bool) {
+        let keys = self.global_shortcut();
+        if on {
+            let _ = keys.register(escape());
+        } else if !self.state::<AppState>().talk.mouth.speaking() {
+            let _ = keys.unregister(escape());
+        }
     }
 
     fn heard(&self, text: String, purpose: voice::Purpose) {
@@ -126,24 +129,6 @@ fn on_heard(app: &AppHandle, text: String, purpose: voice::Purpose) {
     if text.is_empty() {
         listen_always(app);
         return;
-    }
-    if purpose == voice::Purpose::Always {
-        let ms = COUNTDOWN.as_millis() as u64;
-        let _ = app.emit(
-            "voice",
-            voice::Heard::Countdown {
-                text: text.clone(),
-                ms,
-            },
-        );
-        let _ = app.global_shortcut().register(escape());
-        let go = state.talk.ears.countdown(COUNTDOWN);
-        let _ = app.global_shortcut().unregister(escape());
-        if !go {
-            let _ = app.emit("voice", voice::Heard::Off);
-            listen_always(app);
-            return;
-        }
     }
     // A choice is waiting: these words answer it, and no task starts.
     if state
@@ -259,8 +244,7 @@ pub fn settings_changed(app: &AppHandle, before: &Settings, after: &Settings) {
     if closes_always(before, after) && ears.purpose() == Some(voice::Purpose::Always) {
         ears.cancel();
     }
-    // A spoken command still counting down no longer holds the microphone: turning voice off
-    // cancels it too.
+    // A spoken command can count down after its listening ended: turning voice off cancels it too.
     if after.voice != Voice::Always {
         ears.cancel_countdown();
     }

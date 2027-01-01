@@ -136,6 +136,124 @@ fn ends_conversation(phrase: &str) -> bool {
     END_WORDS.contains(&w.join(" ").as_str())
 }
 
+/// Phrases that call off a command counting down, said whole. Not "grazie": said after a command,
+/// it is only polite.
+const CALL_OFF: &[&str] = &[
+    "annulla",
+    "no",
+    "no no",
+    "no annulla",
+    "lascia stare",
+    "lascia perdere",
+    "basta",
+    "fermati",
+    "stop",
+    "cancel",
+    "never mind",
+];
+
+pub fn calls_off(phrase: &str) -> bool {
+    let w: Vec<String> = words(phrase).into_iter().map(|(w, _)| w).collect();
+    CALL_OFF.contains(&w.join(" ").as_str())
+}
+
+/// Those that also call off the command they end, in one phrase with it ("Apri le note, annulla").
+/// Not "no", "basta" and "stop", which a command can well end with ("rispondi a Marco: no").
+const CALL_OFF_AT_END: &[&str] = &[
+    "annulla",
+    "no no",
+    "no annulla",
+    "lascia stare",
+    "no lascia stare",
+    "lascia perdere",
+    "no lascia perdere",
+    "fermati",
+    "cancel",
+    "no cancel",
+    "never mind",
+    "no never mind",
+];
+
+/// After these a word like "annulla" is what the command is about: "clicca su… Annulla".
+const LEADS_ON: &[&str] = &[
+    "su",
+    "sul",
+    "sulla",
+    "il",
+    "lo",
+    "la",
+    "un",
+    "una",
+    "di",
+    "a",
+    "e",
+    "o",
+    "con",
+    "che",
+    "tasto",
+    "pulsante",
+    "bottone",
+    "voce",
+    "comando",
+    "parola",
+    "scritta",
+    "premi",
+    "clicca",
+    "scegli",
+    "seleziona",
+    "scrivi",
+    "aggiungi",
+    "on",
+    "the",
+    "an",
+    "and",
+    "or",
+    "to",
+    "with",
+    "button",
+    "key",
+    "word",
+    "press",
+    "click",
+    "choose",
+    "select",
+    "type",
+    "write",
+    "tap",
+    "hit",
+    "say",
+    "menu",
+    "modifica",
+    "edit",
+];
+
+/// Whether `command`, taken from the settled phrase `text`, ends by calling itself off: with one
+/// of CALL_OFF_AT_END, after a pause (`pauses`, in characters of `text`) or a punctuation mark.
+/// "Annulla" needs neither: said 0.4 s after the command, the recognizer gives no pause.
+pub fn ends_called_off(command: &str, text: &str, pauses: &[usize]) -> bool {
+    let Some(from) = text.rfind(command) else {
+        return false;
+    };
+    let w = words(command);
+    (1..w.len()).any(|k| {
+        let tail: Vec<&str> = w[k..].iter().map(|(w, _)| w.as_str()).collect();
+        let (before, end) = &w[k - 1];
+        let tail = tail.join(" ");
+        if !CALL_OFF_AT_END.contains(&tail.as_str()) || LEADS_ON.contains(&before.as_str()) {
+            return false;
+        }
+        if matches!(tail.as_str(), "annulla" | "no annulla") {
+            return true;
+        }
+        let gap = command[*end..]
+            .find(char::is_alphanumeric)
+            .unwrap_or_default();
+        let at = text[..from + end + gap].chars().count();
+        pauses.contains(&at)
+            || command[*end..end + gap].contains([',', '.', ';', ':', '!', '?', '…'])
+    })
+}
+
 /// The wake word over settled phrases (always mode).
 #[derive(Clone, Default)]
 pub struct Wake {
@@ -282,6 +400,32 @@ mod tests {
             settle(&mine, "che bella giornata ma dive apri le note", &[19]),
             Settled::Command("apri le note".into())
         );
+    }
+
+    #[test]
+    fn a_command_can_end_by_calling_itself_off() {
+        let off = |text: &str, pauses: &[usize]| {
+            let command = wake_command_for(WakeWord::Computer, text).unwrap_or(text.into());
+            ends_called_off(&command, text, pauses)
+        };
+        // As the recognizer wrote it on the developer's Mac (2027-01-01).
+        assert!(off("Apri le note, annulla", &[]));
+        assert!(off("Computer, apri le note. No, annulla.", &[]));
+        assert!(off("Open Notes, never mind", &[]));
+        // No punctuation: the pause tells, in characters ("è" is two bytes).
+        assert!(off("computer cos'è il tè lascia stare", &[21]));
+        assert!(!off("computer cos'è il tè lascia stare", &[9]));
+        assert!(!off("Scrivi a Marco lascia stare", &[]));
+        // Right after the command there is no pause either.
+        assert!(off("Computer, apri le note annulla", &[]));
+        assert!(!off("vai nel menu Modifica, Annulla", &[]));
+        // What the command is about.
+        assert!(!off("Chiudi la finestra, poi clicca su, Annulla", &[]));
+        assert!(!off("premi il pulsante annulla", &[18]));
+        assert!(!off("Rispondi a Marco: no", &[18]));
+        // Nothing before it to call off.
+        assert!(!off("Computer, annulla", &[10]));
+        assert!(!off("annulla", &[0]));
     }
 
     #[test]

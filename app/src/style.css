@@ -127,8 +127,24 @@ body.hud[data-text="larger"] { --text: 1.4; }
 .bubble.say p { margin: 0; max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .bubble .link { min-height: 0; padding: 0; margin-top: 8px; border: 0; background: none; color: #46c8d8; font: 800 12px "JetBrains Mono", Menlo, monospace; text-decoration: underline; cursor: pointer; }
 .bubble.say .link[hidden] { display: none; }
-.say-tools { display: flex; gap: 14px; }
+/* What can be done with an answer: copying it on the left, the bubble itself on the right, so that
+   "Copied" moves nothing. */
+.say-tools { display: flex; gap: 6px; margin-top: 12px; }
 .say-tools[hidden] { display: none; }
+.bubble .tool {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px 0 8px; border-radius: 14px;
+  background: #2c2040; color: #d9ecec; border: 1px solid #4a3a66; font-size: 12px; white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.bubble .tool[hidden] { display: none; }
+.bubble .tool:hover { border-color: #46c8d8; color: #fff; background: #3a2b54; }
+.bubble .tool:active { background: #46c8d8; color: #160e24; }
+.bubble .tool svg { flex: none; width: 14px; height: 14px; fill: none; stroke: #46c8d8; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.bubble .tool:active svg { stroke: currentColor; }
+.bubble .tool:not(.on) .i-on, .bubble .tool.on .i-off { display: none; }
+#say-size { margin-left: auto; }
+#say-copy.on { background: #46c8d8; border-color: #46c8d8; color: #160e24; }
+#say-copy.on svg { stroke: currentColor; }
 /* Enlarged: as wide and as tall as the window leaves room for (hud.rs HUD_MAX). */
 .bubble.say.big { width: 346px; cursor: default; animation: none; }
 .bubble.say.big #say-text { max-height: 380px; font-size: calc(16px * var(--text)); line-height: 1.5; }
@@ -214,7 +230,7 @@ body.hud[data-text="larger"] { --text: 1.4; }
 @keyframes cloud-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) { .cloud, .cloud *, .think-dots i { animation: none; } }
 @keyframes bubble-out { from { opacity: 0; transform: translateX(40px) scale(0.3); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .bubble { animation: none; } .bubble .tool { transition: none; } }
 /* The grip to move the orb: a small disc on the orb's rim, top right, or top left when the orb
    is on the left of the screen (open-right), away from the bubbles. It shows when the mouse is
    over the orb and sits above it, so only the disc drags and a click on the orb still opens it.

@@ -131,7 +131,8 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
     held down, for example typing @ or #.
 - **Always listening.** Pause, then start with the wake word: "myDive, open Calculator".
   - The command shows in the bubble for 3 seconds before it runs. To cancel it, click the orb,
-    press Esc or press `⌘⇧⎋`.
+    press Esc, press `⌘⇧⎋` or say "cancel" (or "annulla").
+  - You can go on speaking during those 3 seconds: what you say is added, and the 3 seconds start again.
   - **One command after another.** When a spoken task is done, say the next command within 15
     seconds without the wake word: "make it bigger", "now close everything". The bubble says so
     while it waits. Each command knows the ones before it in the conversation: "draw a circle",
@@ -143,7 +144,10 @@ itself, and nothing is recorded. Choose in **Settings › Voice**:
 **Answers read aloud.** Off by default. **Read answers aloud** has three choices: never, only if you
 spoke the task, or always. It uses the Mac's own voices, and the text does not leave the Mac.
 
-- It reads the first sentence or two; the whole answer stays in the bubble.
+- It reads the whole answer, which stays in the bubble too. Of a very long one it reads about a minute
+  and says that the rest is in the bubble.
+- A question you speak ("what is 12 times 7?", "explain…") is answered at once, in a few sentences, without
+  opening an app. What has to be looked up, or is on your Mac, it still reads on the screen.
 - To stop it, click anywhere on the orb or its bubble, press Esc, or hold right ⌥ to speak. While it
   speaks the microphone is closed, or myDive would hear itself: always listening cannot be interrupted
   by voice, and starts again when it has finished.

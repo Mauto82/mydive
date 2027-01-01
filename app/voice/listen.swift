@@ -13,6 +13,8 @@
 //   {"kind":"level","text":"0.42"}      how loud the input is, 0 to 1, about 12 times a second
 //   {"kind":"silent"}                   instead of a level: the input is digital silence (a muted
 //                                       microphone, input volume at zero), not a quiet room
+//   {"kind":"talking"}, {"kind":"quiet"}  somebody began to speak, or stopped: at once, while the
+//                                       first word comes out about 1.3 s after it starts
 //   {"kind":"error","code":"..."}       nothing more will come; "text" instead: macOS's own words
 //   {"kind":"done"}                     the last line, after "stop" or the end of a file
 //
@@ -537,6 +539,8 @@ final class Feeder {
     }
 
     var lastLevel = Date.distantPast
+    /// Whether somebody was speaking at the last look: told when it changes.
+    var talking = false
 
     /// How loud the input is, from -60 dBFS (0) to 0 dBFS (1): the HUD shows it, so the user
     /// sees whether the microphone hears them.
@@ -547,6 +551,10 @@ final class Feeder {
         let rms = (sum / Float(buffer.frameLength)).squareRoot()
         let db = 20 * log10(max(rms, 1e-7))
         pauses.heard(db, for: Double(buffer.frameLength) / buffer.format.sampleRate)
+        if talking == pauses.quiet {
+            talking.toggle()
+            emit(talking ? "talking" : "quiet")
+        }
         guard Date().timeIntervalSince(lastLevel) >= 0.08 else { return }
         lastLevel = Date()
         // Below -120 dBFS no microphone hears a room, however quiet: it is muted or at zero.

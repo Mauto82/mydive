@@ -1,7 +1,7 @@
 purpose: "What is read aloud and when: how a task ended, a choice with its ways, a call for a permission; and which way a spoken answer picks"
 
 tensions:
-  - "An answer is read by its first sentences, up to ENOUGH characters and never past AT_MOST: a long answer read whole was the reason to want it off. A sentence ends at a word that ends with a stop, so 'report-march.txt' is one word"
+  - "An answer is read whole, up to the last sentence within AT_MOST (600 characters, about a minute), and then it says that the rest is in the bubble. It read only the first sentence or two until a user took that for half an answer (2027-01-01). What keeps it short is the model: a spoken task asks for a few sentences (core prompts.rs SPOKEN_TEXT). A sentence ends at a word that ends with a stop, so 'report-march.txt' is one word"
   - "An ending the user caused (stop, mouse, no, leave it) is not read: they know"
   - "A permission's text is fixed and names no action: what the model wants to do is written by the model, and a voice that read it would sound like myDive's own advice. The bubble shows it"
   - "A number picks a way only when it is all that was said ('the first', 'option 2'): 'la prima settimana' is an answer in the user's words, and goes to the model as it is"

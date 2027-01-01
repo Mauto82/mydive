@@ -16,7 +16,8 @@ use crate::action::{Action, ActionResult, PlannedAction, Point};
 use crate::executor::{Abort, Executor};
 use crate::notice::{self, Notice};
 use crate::prompts::{
-    alone_task, choices_task, follow_up_task, guide_task, task_with_choice, usable_options,
+    alone_task, choices_task, follow_up_task, guide_task, spoken_task, task_with_choice,
+    usable_options,
 };
 use crate::provider::{Decision, Progress, Provider, State, Stop, Usage, stoppable};
 use crate::screen::{Shot, Waited};
@@ -53,6 +54,9 @@ pub struct RunOptions {
     /// The model may stop once and offer two or three ways to go on (Confirmer::choose). Not when
     /// working alone, nor in guide mode.
     pub choices: bool,
+    /// The task was said, and its answer is for the ears: a question the model can answer by itself
+    /// is answered in the first reply, which is not checked against the screen.
+    pub spoken: bool,
 }
 
 /// The request a task follows, and how it ended: the model starts every task from the screen
@@ -127,6 +131,7 @@ impl Default for RunOptions {
             guide: None,
             previous: Vec::new(),
             choices: false,
+            spoken: false,
         }
     }
 }
@@ -325,6 +330,13 @@ fn run_loop(
         followed = follow_up_task(task, &opts.previous);
         followed.as_str()
     };
+    let said;
+    let task = if opts.spoken {
+        said = spoken_task(task);
+        said.as_str()
+    } else {
+        task
+    };
     ex.wait_unlocked(&mut || say_locked(on_event))?;
     let shot = ex.screen.capture()?;
     res.capture_s += shot.capture_ms / 1000.0;
@@ -453,7 +465,9 @@ fn run_loop(
             }
         }
 
-        if decision.done && verified < opts.verify && !checked {
+        // A spoken question answered at once did nothing the screen could show.
+        let answered = opts.spoken && step == 1;
+        if decision.done && verified < opts.verify && !checked && !answered {
             verified += 1;
             res.verify_rounds += 1;
             let vshot = look(ex, res, on_event)?;

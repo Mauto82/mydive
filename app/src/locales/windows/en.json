@@ -20,6 +20,6 @@
   "notice.resume_killed": "myDive stopped because you pressed Ctrl+Alt+Esc.\n\nLet it continue using the mouse and keyboard?",
   "notice.keys_taken": "myDive cannot start: another program uses Ctrl+Alt+Esc, the keys that stop myDive at any time. Close that program and open myDive again.",
   "notice.client_asks": "{name} ({path}) wants to use this PC through myDive: see the screen and use the mouse and keyboard, with myDive's safety rules. Everything started from {name} counts as {name}.\n\nAllow it from now on?",
-  "set.readAloudWhy": "in short, with this PC's voices · a click or Esc stops it",
+  "set.readAloudWhy": "with this PC's voices · a click or Esc stops it",
   "aloud.answerHold": "you can also say the answer"
 }

@@ -239,11 +239,18 @@ const large = () => say.classList.contains("big");
 function enlarge(on: boolean) {
   say.classList.toggle("big", on);
   say.title = on ? "" : t("say.close");
-  $("say-size").textContent = t(on ? "say.smaller" : "say.larger");
-  $("say-size").setAttribute("aria-pressed", String(on));
+  tool("say-size", on ? "say.smaller" : "say.larger", on);
   $("say-close").hidden = !on;
-  $("say-copy").textContent = t("say.copy");
+  tool("say-copy", "say.copy", false);
 }
+/** A button under an answer: its word, and which of its two icons shows. */
+function tool(id: string, word: Key, on: boolean) {
+  $(id).classList.toggle("on", on);
+  $(id).querySelector("span")!.textContent = t(word);
+}
+/** How long "Copied" shows before the button says "Copy" again. */
+const COPIED_MS = 2000;
+let copiedTimer: number | undefined;
 $("say-size").onclick = (ev) => {
   ev.stopPropagation();
   enlarge(!large());
@@ -255,7 +262,9 @@ $("say-close").onclick = (ev) => {
 $("say-copy").onclick = async (ev) => {
   ev.stopPropagation();
   const copied = await copy($("say-text"));
-  $("say-copy").textContent = t(copied ? "say.copied" : "say.notCopied");
+  tool("say-copy", copied ? "say.copied" : "say.notCopied", copied);
+  window.clearTimeout(copiedTimer);
+  copiedTimer = window.setTimeout(() => tool("say-copy", "say.copy", false), COPIED_MS);
 };
 /** The page has no clipboard of its own everywhere: then what is selected is copied. */
 async function copy(el: HTMLElement): Promise<boolean> {
@@ -330,7 +339,7 @@ $("say-settings").onclick = (ev) => {
   api.showSettings();
 };
 say.onclick = () => {
-  if (counting !== undefined) api.voiceCancel();
+  if (commanding) api.voiceCancel();
   else if (clickTalk) endTalking();
   // Enlarged, or with words selected, a click is part of reading.
   else if (!running && !large() && window.getSelection()?.isCollapsed !== false) idle();
@@ -381,6 +390,9 @@ function hearing(text: string) {
 
 /** A spoken command waiting to run: it shows, with the seconds left to cancel it. */
 let counting: number | undefined;
+/** From its first countdown until it runs or is cancelled: more words stop the count, and a click or
+ * Esc still cancels it. */
+let commanding = false;
 function countdown(text: string, ms: number) {
   hearing(text);
   const end = Date.now() + ms;
@@ -400,7 +412,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
   // Usually taken before it gets here (talk.rs escape), unless another app holds the key.
   if (aloud) api.voiceHush();
-  else if (counting !== undefined) api.voiceCancel();
+  else if (commanding) api.voiceCancel();
   else if (!say.hidden && large()) idle();
   else if (orb.classList.contains("s-listen") && voice === "hold") dropTalking();
 });
@@ -479,6 +491,8 @@ function unmute() {
   mutedShown = false;
 }
 onHeard((h) => {
+  if (h.kind === "countdown") commanding = true;
+  else if (["run", "off", "error"].includes(h.kind)) commanding = false;
   if (h.kind === "aloud") {
     aloud = h.on;
     if (!aloud && fades) fadeDone();
@@ -579,6 +593,7 @@ onAgentEvent((e) => {
   switch (e.kind) {
     case "started":
       stopCountdown();
+      commanding = false;
       running = true;
       intent = "";
       return think(t("run.look"));
@@ -787,7 +802,7 @@ orb.onclick = () => {
     swallowClick = false;
     return;
   }
-  if (counting !== undefined) {
+  if (commanding) {
     api.voiceCancel();
   } else if (running) {
     answer(false);

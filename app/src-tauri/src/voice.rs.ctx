@@ -2,18 +2,29 @@ purpose: "Voice mode: turns what the mydive-listen helper hears into tasks and a
 
 tensions:
   - "One file per question: session.rs what a listening means (no system in it), ears.rs the process and threads, helper.rs the helper's program and lines, wake.rs which phrases are for myDive, silence.rs an input with no sound, hold.rs the right Option key, mics.rs the inputs, mic_test.rs the settings' test, mouth.rs the reading aloud (what is said is aloud.rs, outside voice/). Nothing under voice/ reads the app's state: talk.rs gives the settings (Setup) and takes the news (Host)"
-  - "A spoken command in always mode shows for COUNTDOWN (3 s, talk.rs) before it runs, and a click on the orb, Esc (a global shortcut registered only meanwhile) or the kill switch cancels it: anyone the microphone hears, a call or a video included, can say 'myDive, …', and the executor asks only for risky key combos. It then follows the orb's guide toggle like a typed task (tasks.rs set_guide_mode, kept there since the toggle lives in the HUD): with guide mode on it shows the steps and does not act"
+  - "A spoken command in always mode shows for COUNTDOWN (3 s, session.rs) before it runs, and a click on the orb, Esc (a global shortcut registered only meanwhile) or the kill switch cancels it: anyone the microphone hears, a call or a video included, can say 'myDive, …', and the executor asks only for risky key combos. It then follows the orb's guide toggle like a typed task (tasks.rs set_guide_mode, kept there since the toggle lives in the HUD): with guide mode on it shows the steps and does not act"
   - "Hold mode runs whatever was said on release, right away, as the user chose; risky actions still ask in the orb's bubble like typed tasks. The right Option key opens the microphone only after HOLD_DELAY held alone, and another key or click while it is down drops what was heard (HoldKey): Option also types @, # and accents. A hold longer than HOLD_LIMIT is dropped, not run: its release was missed. After a helper error nothing runs, not even the words already shown"
   - "What the helper did goes to Logs/org.mydive.desktop/voice.log, with the loudest level: the only way to tell 'it does not hear me' from 'it hears and does not understand' on someone's Mac. Not what it heard, only how many characters: in always mode the microphone hears every conversation in the room all day. Past VOICE_LOG_MAX it starts over (voice.old.log)"
   - "The microphone and the voice never overlap (talk.rs listen asks mouth.speaking()): in always mode myDive would take its own voice for the user's. So always mode cannot be interrupted by voice, only by a click, Esc or right Option. Recognizing its own voice and subtracting it was not tried"
   - "What is said answers a choice and never a permission (questions.rs answer_choice): anyone the microphone hears could say yes, and a permission is what stands between the model and a deletion. The voice only calls the user to the screen"
 
+  - "The microphone stays open while a command counts down, and what is said then goes on with it, the countdown starting again: a pause between two sentences is as long as the one that settles a phrase, and 'quanto fa 12 per 7? Spiegami come si calcola' ran as its first half (a real Mac, 2027-01-01). A word comes out 1.3 s after it starts, so the helper also tells when somebody begins to speak, and a countdown that ends in that moment waits for the word, 1.6 s at most (WORD_LAG): noise never holds it longer. So other talk in the room can end up in the command: it shows, it can be cancelled, and after 30 s (GROWS) nothing more is added. 'Annulla' or 'no' said alone calls it off; 'grazie' does not, it is only polite. 'Annulla' said within SILENCE of the command settles in one phrase with it ('Apri le note, annulla' ran, the same day), so it also counts at the end of a phrase, after a pause or a punctuation mark ('annulla' without them too: said 0.4 s later, the recognizer gives no pause), unless the word before leads on to it ('clicca su… Annulla'); 'no', 'basta' and 'stop' count only alone, a command can end with them. After a cancel the same listening goes on: opening the microphone again took up to 9 s on that Mac"
+
 conceptualTests:
+  - name: "A command in two sentences"
+    steps:
+      - {action: "voice set to always; say 'Computer, quanto fa 12 per 7?', stop for two seconds, then 'Spiegami come si calcola a mente'", expect: "the countdown stops at the first new word, the bubble shows both sentences, and one task runs with both"}
+      - {action: "say 'Computer, apri le note' and, while it counts down, 'annulla'", expect: "nothing runs, and the next 'Computer, …' is taken at once"}
+      - {action: "say 'Computer, apri le note' and 'annulla' right after it, before the countdown shows", expect: "nothing runs and no countdown shows"}
+      - {action: "say 'Computer, clicca su', hesitate, 'Annulla'", expect: "the countdown shows 'clicca su Annulla' and it runs"}
   - name: "Answers read aloud"
     steps:
       - {action: "voice set to always, read aloud set to 'only if I spoke'; say 'Computer, quanto fa 12 per 7?' near the speakers", expect: "the answer's first sentence is read once; nothing it says shows up as words heard; then the orb listens again"}
       - {action: "type the same task", expect: "nothing is read"}
       - {action: "read aloud set to always; while an answer is read, click the orb, or press Esc, or hold right Option", expect: "silence at once; the click also does what it always does"}
+  - name: "A spoken question"
+    steps:
+      - {action: "say 'Computer, quanto fa 12 per 7? Spiegami come si calcola a mente'", expect: "no app opens; the whole answer is read, and nothing but the answer: no word about checks or requirements. The bubble shows the same answer"}
   - name: "A choice answered by voice"
     steps:
       - {action: "two reports in a folder; say 'Computer, sposta il report nel cestino', wait for the question to be read, say 'la seconda'", expect: "the words show in the choice's bubble with a 3 s countdown, then the second report is the one it works on"}

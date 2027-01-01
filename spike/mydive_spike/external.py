@@ -37,7 +37,8 @@ def label(args) -> str:
     pixels = ":no-controls" if getattr(args, "no_controls", False) else ""
     alone = ":alone" if getattr(args, "alone", None) else ""
     choices = ":choices" if getattr(args, "choices", False) else ""
-    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels + alone + choices
+    spoken = ":spoken" if getattr(args, "spoken", False) else ""
+    return f"rust:{args.provider}:{args.model}" + ("" if fmt == "png" else f":{fmt}") + pixels + alone + choices + spoken
 
 
 def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None,
@@ -55,6 +56,8 @@ def run_external(args, prompt: str, log_dir: Path, profile: Path | None = None,
         cmd += ["--alone", str(args.alone)]
     if getattr(args, "choices", False):
         cmd.append("--choices")
+    if getattr(args, "spoken", False):
+        cmd.append("--spoken")
     if args.ollama_host:
         cmd += ["--ollama-host", args.ollama_host]
     if args.allow_terminal:

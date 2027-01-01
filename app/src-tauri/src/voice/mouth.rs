@@ -12,7 +12,7 @@ use super::helper::{self, Helper};
 use super::log::Log;
 
 /// A text read for longer than this is cut: the helper is stuck, and the microphone waits for it.
-const SPEAK_LIMIT: Duration = Duration::from_secs(40);
+const SPEAK_LIMIT: Duration = Duration::from_secs(100);
 
 /// A text being read, for [`Mouth::wait`].
 pub struct Speaking {
